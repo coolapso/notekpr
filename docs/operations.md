@@ -928,14 +928,21 @@ reads and, after holding them, refuses changes. Run one.
   histogram buckets are configured), `notekpr_updates_total`,
   `notekpr_attachment_bytes_total`, `notekpr_ws_connections` (live
   connections) and `notekpr_ws_connected_users` (people with at least
-  one), `notekpr_rate_limited_total{scope}`, `notekpr_read_only` (1 while
+  one), `notekpr_rate_limited_total{scope}` (requests refused by a limit:
+  `api` and `auth` per address, `person` and `ws` per person, `writes` the
+  write allowance), `notekpr_suspensions_total` (people the server
+  suspended for going on past their limits, not those an administrator
+  did), `notekpr_read_only` (1 while
   the server refuses changes), `notekpr_storage_used_bytes` (what
   `max_storage_mb` is compared with), `notekpr_storage_full` (1 while it is
   reached: every vault is full) and `notekpr_vaults_full` (how many
   vaults are at their storage limit, counted every 10 seconds;
   Administration → Vaults shows which — the metrics never name a vault),
   and on Linux the process's own `process_cpu_seconds_total` (a gauge) and
-  `process_resident_memory_bytes`. Keep it internal (§4).
+  `process_resident_memory_bytes`. The counters and
+  `notekpr_ws_connections` appear the first time they change: until someone
+  uploads, there's no `notekpr_attachment_bytes_total`. Keep it internal
+  (§4).
 * Logs: one line per request (method, redacted path, status, latency) plus
   lifecycle events; `--log-format json` for log shippers. The commands a
   deployment runs unattended (`migrate`, `backup`, `admin-client ensure`)

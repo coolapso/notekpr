@@ -814,8 +814,8 @@ tasks:
         msg: "copr-cli is missing, which publishes the CLI to Fedora's COPR (Arch: sudo pacman -S copr-cli; or task tools:copr)"
       - sh: 'test -n "${COPR_CONFIG:-}${CI:-}" || test -f ~/.config/copr'
         msg: "No configuration for copr-cli: save the one https://copr.fedorainfracloud.org/api/ gives you as ~/.config/copr"
-      # The docs site goes out last (docs:deploy): wrangler is checked now,
-      # so that a release doesn't stop there with everything else published.
+      # The docs site goes out with the release (docs:deploy): wrangler is
+      # checked now, so that a release isn't published without it.
       - sh: command -v wrangler >/dev/null
         msg: "wrangler is missing, which publishes the docs site (Arch: wrangler)"
       - sh: 'test -n "${CLOUDFLARE_API_TOKEN:-}" || wrangler whoami 2>/dev/null | grep -q "You are logged in"'
@@ -847,26 +847,29 @@ tasks:
         trap 'rm -f "$metadata"' EXIT
         semrel release --env-file "" {{.FLAGS}} {{if .VERSION}}--next-version {{.VERSION}}{{end}} --output-file "$metadata"
         if jq -e '.released == true and .dry_run == false' "$metadata" >/dev/null; then
-          version=$(jq -er '.version' "$metadata")
-          task docker:push VERSION="$version"
-          task docker:push:demo VERSION="$version"
-          task release:clients
-          # Last, once the release is out: the docs site.
-          task docs:deploy
+          task release:publish
         else
           echo 'No release published; skipping the images, the CLI and the docs site.'
         fi
 
   release:
-    desc: "Release from main: CI's checks, then tag the next version, create the GitHub Release, push both images, publish the CLI with it and, last, the docs site (VERSION=x.y.z to choose the version; the first one: task release VERSION=0.1.0)"
+    desc: "Release from main: CI's checks, then tag the next version, create the GitHub Release and publish it (release:publish: the images, the CLI and the desktop app, the macOS files and the docs site) (VERSION=x.y.z to choose the version; the first one: task release VERSION=0.1.0)"
     deps: [release:check, release:prepare]
     cmds:
       - task: release:run
         vars:
           FLAGS: ""
 
+  release:publish:
+    desc: "Publish the release tagged at HEAD (task release does, once tagged), three parts at once: both images, then the CLI and the desktop app (release:clients), then their COPR builds (release:copr); the macOS files (release:macos:dispatch); the docs site (docs:deploy). A step that fails stops only what comes after it in its part; at the end, it lists the tasks to run again (scripts/release-publish.sh)"
+    preconditions:
+      - sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD
+        msg: "HEAD has no release tag: task release publishes a release"
+    cmds:
+      - scripts/release-publish.sh
+
   release:clients:
-    desc: "Publish the CLI and the desktop app for the release tagged at HEAD (task release does, after the images; run it again if it failed there): their files and packages on the GitHub Release (the app's Flatpak too: release:flatpak), the AUR packages, the COPR builds (release:copr), then the macOS files (release:macos:dispatch)"
+    desc: "Publish the CLI and the desktop app for the release tagged at HEAD (release:publish does, after the images; run it again if it failed there): their files and packages on the GitHub Release (the app's Flatpak too: release:flatpak) and the AUR packages — their COPR builds (release:copr) and macOS files (release:macos:dispatch) are tasks of their own"
     preconditions:
       - sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD
         msg: "HEAD has no release tag: the CLI is published for a release (task release)"
@@ -906,10 +909,6 @@ tasks:
           export AUR_KEY
         fi
         packaging/run.sh goreleaser release --clean
-      - packaging/run.sh packaging/rpm/srpm.sh dist/clients
-      - task: release:copr
-      # Last: the macOS files come from GitHub's macOS runner.
-      - task: release:macos:dispatch
 
   release:macos:
     desc: "On a Mac: the macOS release files for the release tagged at HEAD (build:macos), attached to its GitHub Release with their checksums (notekpr_macos_checksums.txt) — GitHub's macOS runner runs this (release:macos:dispatch)"
@@ -938,7 +937,7 @@ tasks:
         gh release upload {{.TAG}} --repo coolapso/notekpr --clobber $files "$sums"
 
   release:macos:dispatch:
-    desc: "Have GitHub's macOS runner make the macOS release files for the release tagged at HEAD and attach them (.github/workflows/macos.yml runs release:macos), and wait for it — release:clients does, last; run it again if it failed there"
+    desc: "Have GitHub's macOS runner make the macOS release files for the release tagged at HEAD and attach them (.github/workflows/macos.yml runs release:macos), and wait for it — release:publish does, beside the rest; run it again if it failed there (a run still going for the tag is waited for, not started again)"
     vars:
       TAG:
         sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null || true
@@ -951,30 +950,41 @@ tasks:
       - |
         set -eu
         repo=coolapso/notekpr
-        since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-        gh workflow run macos.yml --repo "$repo" --ref {{.TAG}} -f tag={{.TAG}}
-        # The run just asked for: the workflow's newest for this tag since.
-        id=
-        for _ in $(seq 30); do
-          id=$(gh run list --repo "$repo" --workflow macos.yml --event workflow_dispatch --created ">=$since" \
-            --json databaseId,displayTitle --jq 'map(select(.displayTitle | endswith(" {{.TAG}}")))[0].databaseId // empty')
-          [ -n "$id" ] && break
-          sleep 2
-        done
+        # A run for this tag still going (waiting for it stopped): wait for that one.
+        id=$(gh run list --repo "$repo" --workflow macos.yml --event workflow_dispatch \
+          --json databaseId,displayTitle,status \
+          --jq 'map(select((.displayTitle | endswith(" {{.TAG}}")) and .status != "completed"))[0].databaseId // empty')
         if [ -z "$id" ]; then
-          echo "The macOS build didn't start: gh run list --repo $repo --workflow macos.yml" >&2
-          exit 1
+          since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          gh workflow run macos.yml --repo "$repo" --ref {{.TAG}} -f tag={{.TAG}}
+          # The run just asked for: the workflow's newest for this tag since.
+          for _ in $(seq 30); do
+            id=$(gh run list --repo "$repo" --workflow macos.yml --event workflow_dispatch --created ">=$since" \
+              --json databaseId,displayTitle --jq 'map(select(.displayTitle | endswith(" {{.TAG}}")))[0].databaseId // empty')
+            [ -n "$id" ] && break
+            sleep 2
+          done
+          if [ -z "$id" ]; then
+            echo "The macOS build didn't start: gh run list --repo $repo --workflow macos.yml" >&2
+            exit 1
+          fi
         fi
         echo "The macOS build: https://github.com/$repo/actions/runs/$id"
         gh run watch "$id" --repo "$repo" --exit-status > /dev/null
 
   release:copr:
-    desc: "Have COPR ({{.COPR_PROJECT}}) build the CLI and the desktop app from dist/clients' source RPMs and wait for them — release:clients does, after GoReleaser"
+    desc: "Have COPR ({{.COPR_PROJECT}}) build the CLI and the desktop app for the release tagged at HEAD, from the source archive on its GitHub Release (release:clients puts it there), and wait for them — release:publish does, after release:clients. Run again, it waits for the builds it started before (dist/copr/<version>/builds) and starts again only those that failed"
+    vars:
+      TAG:
+        sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null || true
+      VERSION: '{{trimPrefix "v" .TAG}}'
     preconditions:
       - sh: command -v copr-cli
         msg: "copr-cli is missing (Arch: sudo pacman -S copr-cli; or task tools:copr)"
-      - sh: ls dist/clients/*.src.rpm > /dev/null 2>&1
-        msg: "No source RPM in dist/clients: task release:clients first"
+      - sh: test -n "{{.TAG}}"
+        msg: "HEAD has no release tag: the COPR builds are made for a release (task release)"
+      - sh: 'test -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" || gh auth status >/dev/null 2>&1'
+        msg: Set GITHUB_TOKEN, or sign in with gh auth login.
     cmds:
       # copr-cli's configuration (its API token): COPR_CONFIG's contents if
       # set; in CI the `copr` secret from Infisical; elsewhere your own,
@@ -997,7 +1007,38 @@ tasks:
           echo "No configuration for copr-cli: save the one https://copr.fedorainfracloud.org/api/ gives you as ~/.config/copr" >&2
           exit 1
         fi
-        copr-cli --config "$config" build --enable-net on {{.COPR_PROJECT}} dist/clients/*.src.rpm
+        # The source RPMs, from the source archive on the release: COPR
+        # builds what was published, whatever dist/clients holds.
+        dir=dist/copr/{{.VERSION}}
+        mkdir -p "$dir"
+        gh release download {{.TAG}} --repo coolapso/notekpr --pattern 'notekpr-{{.VERSION}}.tar.gz' --dir "$dir" --clobber
+        packaging/run.sh packaging/rpm/srpm.sh "$dir"
+        # One build per package, kept in $dir/builds ("<package> <build>")
+        # as soon as COPR takes it: run again, this waits for those, and
+        # starts one again only where there is none or it failed.
+        ids=
+        for srpm in "$dir"/*.src.rpm; do
+          name=${srpm##*/}
+          name=${name%-*-*}
+          id=$(awk -v name="$name" '$1 == name { id = $2 } END { print id }' "$dir/builds" 2>/dev/null || true)
+          if [ -n "$id" ]; then
+            state=$(copr-cli --config "$config" status "$id")
+            echo "$name: build $id, $state"
+            case $state in failed|canceled) id= ;; esac
+          fi
+          if [ -z "$id" ]; then
+            out=$(copr-cli --config "$config" build --nowait --enable-net on {{.COPR_PROJECT}} "$srpm") || exit 1
+            printf '%s\n' "$out"
+            id=$(printf '%s\n' "$out" | sed -n 's/^Created builds: //p')
+            if [ -z "$id" ]; then
+              echo "COPR gave no build number for $srpm" >&2
+              exit 1
+            fi
+            echo "$name $id" >> "$dir/builds"
+          fi
+          ids="$ids $id"
+        done
+        copr-cli --config "$config" watch-build $ids
 
   release:prepare:
     internal: true

@@ -7,7 +7,7 @@
 # `task release:clients` adds it to the release semrel made and publishes
 # the AUR packages. What GoReleaser has no pipe for is made beside it: the
 # Windows installers by its build hooks (packaging/windows), COPR's source
-# RPMs after it (packaging/rpm/srpm.sh). The server is released as
+# RPMs after it (packaging/rpm/srpm.sh, task release:copr). The server is released as
 # container images only.
 #
 # The files' names have no version (notekpr-desktop_amd64.deb), so that

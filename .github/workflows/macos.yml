@@ -2,7 +2,7 @@ name: macos
 run-name: macOS ${{ inputs.tag && format('release files for {0}', inputs.tag) || format('check of {0}', github.ref_name) }}
 on:
   # With a tag: task release:macos:dispatch, which task release runs
-  # (release:clients, last), once the release is on GitHub. Without one, by
+  # (release:publish, beside the rest), once the release is on GitHub. Without one, by
   # hand (gh workflow run macos.yml): a check that touches no release.
   workflow_dispatch:
     inputs:

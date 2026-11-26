@@ -4,7 +4,8 @@
 # filled in) with GoReleaser's source archive notekpr-<version>.tar.gz from
 # DIR. Writes <package>-<version>-1.src.rpm into DIR. Runs in the build
 # image, which has rpmbuild (packaging/run.sh packaging/rpm/srpm.sh
-# dist/clients).
+# dist/clients; task release:copr: dist/copr/<version>, the archive
+# downloaded from the release).
 set -eu
 cd "$(dirname "$0")/../.."
 dir=${1:?usage: packaging/rpm/srpm.sh DIR}

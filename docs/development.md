@@ -419,14 +419,22 @@ task release            # the same, then the release
 ```
 
 `task release` tags the next version (`v0.2.0`), pushes the tag, creates
-the GitHub Release with the notes, then pushes both images for amd64 and
-arm64, `ghcr.io/coolapso/notekpr` and `ghcr.io/coolapso/notekpr-demo`,
-tagged `0.2.0` and `latest`, and publishes the CLI and the desktop app
-(below). Last, once all
-that is out, it publishes the docs site (`task docs:deploy`, see "The docs
-site"); it checks that wrangler is there and signed in before it releases
-anything, and if publishing the site fails, `task docs:deploy` again is
-all it takes. Without commits that make a release it does nothing. It doesn't push `main`: push it as
+the GitHub Release with the notes, then publishes it (`task
+release:publish`, `scripts/release-publish.sh`) in three parts at once,
+as none waits for another:
+
+- both images for amd64 and arm64, `ghcr.io/coolapso/notekpr` and
+  `ghcr.io/coolapso/notekpr-demo`, tagged `0.2.0` and `latest`; then the
+  CLI and the desktop app (below: `release:clients`); then their COPR
+  builds (`release:copr`), one after the other;
+- the macOS files, on GitHub's macOS runner (`release:macos:dispatch`);
+- the docs site (`task docs:deploy`, see "The docs site").
+
+A step that fails stops only what comes after it in its own part. At the
+end, it lists what isn't out as the tasks to run again, once fixed, on the
+tagged commit; each can run on its own. It checks that copr-cli and
+wrangler are there and signed in before it releases anything. Without
+commits that make a release it does nothing. It doesn't push `main`: push it as
 usual. The working tree must be clean, untracked files included: GoReleaser
 refuses to publish otherwise.
 
@@ -463,12 +471,13 @@ task test:packages      # then: install the CLI's .deb in Debian and .rpm in Alm
                         # amd64, and arm64 where Docker can emulate it (qemu-user, binfmt)
 task test:srpm          # and: build both source RPMs in Fedora, as COPR does, install them, check them
 task ci:clients         # all three, as CI runs them
-task release:clients    # publish for the release tag at HEAD (task release does it), the Flatpak file too
-task release:copr       # only the COPR builds, again (release:clients does it)
+task release:publish    # publish the release tagged at HEAD (task release does it): all of what follows
+task release:clients    # the files and packages on the GitHub Release, the Flatpak file too, and the AUR's
+task release:copr       # the COPR builds (again: waits for those already started)
 task copr:project       # once: create the COPR project
 task build:macos        # on a Mac: the macOS files into dist/clients (a snapshot)
 task ci:macos           # on a Mac: every Rust test, then build:macos (gh workflow run macos.yml: on GitHub's)
-task release:macos:dispatch  # the macOS files for the release tag at HEAD, again (release:clients does it)
+task release:macos:dispatch  # the macOS files for the release tag at HEAD (again: waits for a run still going)
 ```
 
 A release adds to the GitHub Release semrel made (its notes stay):
@@ -526,9 +535,10 @@ storage needs: `MACOSX_DEPLOYMENT_TARGET`, and the same in
 `packaging/macos/package.sh` puts the app in `notekpr.app` with its
 Info.plist and icon (`crates/desktop/icons/icon.icns`, from
 `scripts/logo.py`), signs it ad hoc, and makes the disk image and the
-CLI's archive. For a release, `release:clients` has GitHub's macOS runner
-do it last (`task release:macos:dispatch` starts
-`.github/workflows/macos.yml` for the tag and waits for it): the
+CLI's archive. For a release, `release:publish` has GitHub's macOS runner
+do it while the rest goes out (`task release:macos:dispatch` starts
+`.github/workflows/macos.yml` for the tag and waits for it; run again
+while that run is still going, it waits for it instead): the
 workflow installs the tools and runs `task release:macos`, the task a Mac
 of our own would run, which attaches the two files to the release with
 their checksums (`notekpr_macos_checksums.txt`: GoReleaser's list
@@ -543,12 +553,16 @@ aren't signed with an Apple Developer ID or notarized (#33), so macOS asks
 people to allow the app once (*Privacy & Security → Open Anyway*), and the
 CLI runs only when downloaded with curl, not a browser.
 
-Last, COPR builds the CLI and the desktop app for Fedora in
+After GoReleaser, COPR builds the CLI and the desktop app for Fedora in
 `coolapso/notekpr` (both architectures), and the release waits for its
 builds (Ctrl+C stops waiting, not the builds). GoReleaser has no pipe for
-COPR: `packaging/rpm/srpm.sh` makes a source RPM for each spec in
-`packaging/rpm` (`notekpr-cli-<v>-1.src.rpm` and `notekpr-desktop-<v>-1.src.rpm`
-in `dist/clients`, with the release's source) and `copr-cli` uploads them.
+COPR: `task release:copr` downloads the source archive GoReleaser put on
+the release, `packaging/rpm/srpm.sh` makes a source RPM for each spec in
+`packaging/rpm` with it (`notekpr-cli-<v>-1.src.rpm` and
+`notekpr-desktop-<v>-1.src.rpm` in `dist/copr/<v>`), and `copr-cli`
+uploads them. It keeps the builds' numbers in `dist/copr/<v>/builds`: run
+again (waiting for them failed, or a build did), it waits for those
+already started and starts again only the ones that failed.
 COPR builds them with each Fedora release's own Rust (at least
 `Cargo.toml`'s `rust-version`; the desktop app's web client needs
 `crates/diagram`'s); cargo fetches the crates `Cargo.lock` pins and the
@@ -565,10 +579,11 @@ configuration are there before it releases anything.
 rawhide, amd64 and arm64; COPR adds each new release when Fedora branches
 it.
 
-If publishing fails halfway, fix it and run
-`task release:clients` again on the tagged commit (the working tree clean):
-it builds again and replaces the files already on the release (the macOS
-ones too, from the runner). Snapshots are named like the images' versions
+If publishing fails halfway, fix it and run the tasks `task
+release:publish` listed at its end, on the tagged commit (the working tree
+clean): `task release:clients` builds again and replaces the files
+already on the release, `task release:macos:dispatch` the macOS ones.
+Snapshots are named like the images' versions
 (`0.2.0-3-gabc1234`).
 
 Between releases, `task docker:push` and `task docker:push:demo` push an
@@ -769,8 +784,8 @@ Cloudflare's command line (Arch: `wrangler`), signed in once with `wrangler
 login` (or with `CLOUDFLARE_API_TOKEN` in the environment), to the Pages
 project `notekpr-docs`. From `main` it is the site itself; from another
 branch, a preview at its own address. The first deploy creates the project
-and asks for its production branch: `main`. Every release publishes it, as
-its last step (`task release`); between releases, `task docs:deploy` from
+and asks for its production branch: `main`. Every release publishes it,
+beside the images and packages (`task release`); between releases, `task docs:deploy` from
 `main` publishes the docs as they are.
 
 ## Feature lists and the website

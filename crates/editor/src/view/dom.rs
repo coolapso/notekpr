@@ -349,15 +349,46 @@ pub fn root_child(root: &Node, node: &Node) -> Option<Node> {
     }
 }
 
-/// UTF-16 length of the text from the start of `line` to `(node, offset)`.
+/// Whether text node `n` is a widget's (`[data-w]`), not source text.
+fn in_widget(n: &Node) -> bool {
+    n.parent_element()
+        .is_some_and(|p| p.closest("[data-w]").ok().flatten().is_some())
+}
+
+/// UTF-16 length of the source text from the start of `line` to
+/// `(node, offset)`: widget text (a date's label, a formula) left out, as
+/// [`line_text`] leaves it out. A point inside a widget is where it starts.
 pub fn prefix_utf16(line: &Element, node: &Node, offset: u32) -> Option<usize> {
     let range = document().create_range().ok()?;
     range.set_start(line, 0).ok()?;
     if range.set_end(node, offset).is_err() {
         return None;
     }
-    let prefix: String = range.to_string().into();
-    Some(prefix.encode_utf16().count())
+    let walker = document()
+        .create_tree_walker_with_what_to_show(line, 4) // SHOW_TEXT
+        .ok()?;
+    let mut acc = 0usize;
+    while let Ok(Some(n)) = walker.next_node() {
+        let widget = in_widget(&n);
+        if n.is_same_node(Some(node)) {
+            if !widget {
+                acc += offset as usize;
+            }
+            break;
+        }
+        let len = n
+            .node_value()
+            .map(|v| v.encode_utf16().count())
+            .unwrap_or(0);
+        // Text that ends past the point (the point is between elements).
+        if range.compare_point(&n, len as u32).ok() != Some(0) {
+            break;
+        }
+        if !widget {
+            acc += len;
+        }
+    }
+    Some(acc)
 }
 
 /// Byte offset in `text` (the line's source) of `(node, offset)` inside `line`.
@@ -379,9 +410,7 @@ pub fn offset_to_dom(line: &HtmlElement, text: &str, offset: usize) -> (Node, u3
     let mut acc = 0usize;
     let mut last: Option<(Node, u32)> = None;
     while let Ok(Some(n)) = walker.next_node() {
-        if n.parent_element()
-            .is_some_and(|p| p.closest("[data-w]").ok().flatten().is_some())
-        {
+        if in_widget(&n) {
             continue;
         }
         let len = n

@@ -439,6 +439,66 @@ fn tables_are_built_with_enter_and_tab() {
     );
 }
 
+/// Tab and Shift+Tab go from cell to cell past dates, whose labels are
+/// text on the page but not in the note.
+#[wasm_bindgen_test]
+fn tab_moves_past_dates_in_tables() {
+    let text =
+        "|A|Date|B|C|\n|---|---|---|---|\n| x | @2026-11-30  |  |  |\n| y | - | @2026-12-02 | |";
+    let f = setup(text);
+    // Where Tab puts the caret in each body cell: after its pipe and a space.
+    let (r1, r2) = (text.find("| x").unwrap(), text.find("| y").unwrap());
+    let cells: Vec<usize> = [2, 6, 21, 24]
+        .map(|c| r1 + c)
+        .into_iter()
+        .chain([2, 6, 10, 24].map(|c| r2 + c))
+        .collect();
+    caret_at(&f, cells[0]);
+    for &want in &cells[1..] {
+        key(&f, "Tab", false, false);
+        assert_eq!(f.ed.selection(), (want, want), "Tab");
+    }
+    for &want in cells[..cells.len() - 1].iter().rev() {
+        key(&f, "Tab", false, true);
+        assert_eq!(f.ed.selection(), (want, want), "Shift+Tab");
+    }
+    assert_text(&f, text);
+}
+
+/// A caret the browser puts inside a widget, or beside one between
+/// elements, is where the widget is in the source: typing goes there.
+#[wasm_bindgen_test]
+fn a_caret_in_or_beside_a_widget_types_at_its_place() {
+    let text = "Due @2001-02-03 ok";
+    let f = setup(text);
+    let mut want = text.to_string();
+    want.insert(text.find(" ok").unwrap(), 'X');
+    let points: [fn(web_sys::Node) -> (web_sys::Node, u32); 4] = [
+        |w| (w.first_child().unwrap(), 3),
+        |w| (w, 1),
+        |w| (w.parent_node().unwrap(), index_of(&w)),
+        |w| (w.parent_node().unwrap(), index_of(&w) + 1),
+    ];
+    for (k, point) in points.iter().enumerate() {
+        let w = lines(&f)[0].query_selector(".dw").unwrap().unwrap();
+        let (node, offset) = point(w.into());
+        let sel = document().get_selection().unwrap().unwrap();
+        sel.collapse_with_offset(Some(&node), offset).unwrap();
+        type_str(&f, "X");
+        assert_eq!(dom_text(&f), want, "point {k}");
+        input(&f, "deleteContentBackward", None);
+        assert_text(&f, text);
+    }
+}
+
+/// The index of `n` among its parent's children.
+fn index_of(n: &web_sys::Node) -> u32 {
+    let kids = n.parent_node().unwrap().child_nodes();
+    (0..kids.length())
+        .find(|&i| kids.item(i).unwrap().is_same_node(Some(n)))
+        .unwrap()
+}
+
 #[wasm_bindgen_test]
 async fn a_composition_merges_with_text_that_arrived_meanwhile() {
     let f = setup("Shopping: milk\neggs");
@@ -540,12 +600,15 @@ async fn no_full_rebuild_at_the_end_of_a_composition() {
 /// Every offset maps to a DOM position and back: typing there inserts there.
 #[wasm_bindgen_test]
 fn selection_maps_between_the_dom_and_offsets() {
-    let text = "# Wel**come** 👋\n\n- [ ] task [[Exists]] and [[Nope|alias]]\n![[pic.png]]\n| a | b |\n| - | - |\n| 日 | x |\n```rust title=\"a b.rs\" hl=1\nlet x = \"é\";\n    let y = 1;\n\n\tz\n```\nend `c` ==hl==";
+    let text = "# Wel**come** 👋\n\n- [ ] task [[Exists]] and [[Nope|alias]]\n![[pic.png]]\n| a | b |\n| - | - |\n| 日 | x |\n| @2001-02-03 | y |\n```rust title=\"a b.rs\" hl=1\nlet x = \"é\";\n    let y = 1;\n\n\tz\n```\nend `c` ==hl== @2001-02-03 and $x^2$ ok";
     let f = setup(text);
     assert!(
         root(&f).query_selector(".w img").unwrap().is_some(),
         "image widget"
     );
+    // Widgets with text of their own, which isn't the source's.
+    assert_eq!(root(&f).query_selector_all(".dw").unwrap().length(), 2);
+    assert!(root(&f).query_selector(".mw").unwrap().is_some());
     // Indentation guides, also on the blank line between indented ones.
     assert_eq!(root(&f).query_selector_all(".igs").unwrap().length(), 3);
     let offsets: Vec<usize> = text

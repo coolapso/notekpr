@@ -65,7 +65,7 @@ notify = { version = "8", default-features = false, features = ["macos_fsevent"]
 [dev-dependencies]
 notekpr-server = { path = "../server" }
 # Tests play a compromised server by changing its database directly.
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tempfile = "3"
 proptest = { version = "1", default-features = false, features = ["std"] }
 # Server answers made up in unit tests (already in the tree through reqwest).

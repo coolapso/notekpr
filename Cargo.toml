@@ -39,9 +39,6 @@ strip = true
 [profile.dev.package.yrs]
 debug-assertions = false
 
-# yrs with fixes for panics on crafted updates (see vendor/yrs/NOTEKPR.md);
-# sqlx-sqlite taking a libsqlite3-sys with a fixed SQLite (see
-# vendor/sqlx-sqlite/NOTEKPR.md).
+# yrs with fixes for panics on crafted updates (see vendor/yrs/NOTEKPR.md).
 [patch.crates-io]
 yrs = { path = "vendor/yrs" }
-sqlx-sqlite = { path = "vendor/sqlx-sqlite" }

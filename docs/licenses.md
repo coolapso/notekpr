@@ -1123,7 +1123,7 @@ authorization of the copyright holder.
 
 ## Crates
 
-The 788 Rust crates notekpr's programs are built from, Rust's standard library's among them, and which programs have each. Their licence texts follow, each with the crates it is for.
+The 789 Rust crates notekpr's programs are built from, Rust's standard library's among them, and which programs have each. Their licence texts follow, each with the crates it is for.
 
 | Crate | Version | Licence | In |
 |---|---|---|---|
@@ -1532,6 +1532,7 @@ The 788 Rust crates notekpr's programs are built from, Rust's standard library's
 | [objc2-quartz-core](https://crates.io/crates/objc2-quartz-core/0.3.2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT | desktop app |
 | [objc2-security](https://crates.io/crates/objc2-security/0.3.2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT | desktop app |
 | [objc2-service-management](https://crates.io/crates/objc2-service-management/0.3.2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT | desktop app |
+| [objc2-system-configuration](https://crates.io/crates/objc2-system-configuration/0.3.2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT | desktop app |
 | [objc2-user-notifications](https://crates.io/crates/objc2-user-notifications/0.3.2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT | desktop app |
 | [objc2-web-kit](https://crates.io/crates/objc2-web-kit/0.3.2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT | desktop app |
 | [object](https://crates.io/crates/object/0.39.1) | 0.39.1 | Apache-2.0 OR MIT | Rust's standard library |
@@ -1721,13 +1722,13 @@ The 788 Rust crates notekpr's programs are built from, Rust's standard library's
 | [spinning\_top](https://crates.io/crates/spinning_top/0.3.0) | 0.3.0 | MIT/Apache-2.0 | server and desktop app |
 | [spki](https://crates.io/crates/spki/0.7.3) | 0.7.3 | Apache-2.0 OR MIT | server and desktop app |
 | [spki](https://crates.io/crates/spki/0.8.1) | 0.8.1 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
-| [sqlx](https://crates.io/crates/sqlx/0.9.0) | 0.9.0 | MIT OR Apache-2.0 | server and desktop app |
-| [sqlx-core](https://crates.io/crates/sqlx-core/0.9.0) | 0.9.0 | MIT OR Apache-2.0 | server and desktop app |
-| [sqlx-macros](https://crates.io/crates/sqlx-macros/0.9.0) | 0.9.0 | MIT OR Apache-2.0 | server and desktop app |
-| [sqlx-macros-core](https://crates.io/crates/sqlx-macros-core/0.9.0) | 0.9.0 | MIT OR Apache-2.0 | server and desktop app |
-| [sqlx-mysql](https://crates.io/crates/sqlx-mysql/0.9.0) | 0.9.0 | MIT OR Apache-2.0 | server and desktop app |
-| [sqlx-postgres](https://crates.io/crates/sqlx-postgres/0.9.0) | 0.9.0 | MIT OR Apache-2.0 | server and desktop app |
-| [sqlx-sqlite](https://github.com/coolapso/notekpr/tree/main/vendor/sqlx-sqlite) | 0.9.0 | MIT OR Apache-2.0 | server and desktop app |
+| [sqlx](https://crates.io/crates/sqlx/0.9.1) | 0.9.1 | MIT OR Apache-2.0 | server and desktop app |
+| [sqlx-core](https://crates.io/crates/sqlx-core/0.9.1) | 0.9.1 | MIT OR Apache-2.0 | server and desktop app |
+| [sqlx-macros](https://crates.io/crates/sqlx-macros/0.9.1) | 0.9.1 | MIT OR Apache-2.0 | server and desktop app |
+| [sqlx-macros-core](https://crates.io/crates/sqlx-macros-core/0.9.1) | 0.9.1 | MIT OR Apache-2.0 | server and desktop app |
+| [sqlx-mysql](https://crates.io/crates/sqlx-mysql/0.9.1) | 0.9.1 | MIT OR Apache-2.0 | server and desktop app |
+| [sqlx-postgres](https://crates.io/crates/sqlx-postgres/0.9.1) | 0.9.1 | MIT OR Apache-2.0 | server and desktop app |
+| [sqlx-sqlite](https://crates.io/crates/sqlx-sqlite/0.9.1) | 0.9.1 | MIT OR Apache-2.0 | server and desktop app |
 | [stable-arena](https://crates.io/crates/stable-arena/0.3.0) | 0.3.0 | Apache-2.0 OR MIT | web app |
 | [stable\_deref\_trait](https://crates.io/crates/stable_deref_trait/1.2.1) | 1.2.1 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
 | [static\_assertions](https://crates.io/crates/static_assertions/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | web app |
@@ -1916,7 +1917,7 @@ The 788 Rust crates notekpr's programs are built from, Rust's standard library's
 | [zvariant\_derive](https://crates.io/crates/zvariant_derive/5.15.1) | 5.15.1 | MIT | desktop app |
 | [zvariant\_utils](https://crates.io/crates/zvariant_utils/4.2.0) | 4.2.0 | MIT | desktop app |
 
-Copies notekpr changed, whose source is in notekpr's: sqlx-sqlite 0.9.0 ([vendor/sqlx-sqlite](https://github.com/coolapso/notekpr/tree/main/vendor/sqlx-sqlite)), yrs 0.28.0 ([vendor/yrs](https://github.com/coolapso/notekpr/tree/main/vendor/yrs)).
+Copies notekpr changed, whose source is in notekpr's: yrs 0.28.0 ([vendor/yrs](https://github.com/coolapso/notekpr/tree/main/vendor/yrs)).
 
 ## Source of the MPL-2.0 crates
 
@@ -15194,7 +15195,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-**sqlx 0.9.0** (LICENSE-MIT), **sqlx-sqlite 0.9.0** (LICENSE-MIT):
+**sqlx 0.9.1** (LICENSE-MIT), **sqlx-core 0.9.1** (LICENSE-MIT), **sqlx-macros 0.9.1** (LICENSE-MIT), **sqlx-macros-core 0.9.1** (LICENSE-MIT), **sqlx-mysql 0.9.1** (LICENSE-MIT), **sqlx-postgres 0.9.1** (LICENSE-MIT), **sqlx-sqlite 0.9.1** (LICENSE-MIT):
 
 ```
 Copyright (C) SQLx Contributors
@@ -15223,12 +15224,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-```
-
-**sqlx-core 0.9.0** (LICENSE-MIT), **sqlx-macros 0.9.0** (LICENSE-MIT), **sqlx-macros-core 0.9.0** (LICENSE-MIT), **sqlx-mysql 0.9.0** (LICENSE-MIT), **sqlx-postgres 0.9.0** (LICENSE-MIT):
-
-```
-../LICENSE-MIT
 ```
 
 **stable-arena 0.3.0** (LICENSE\_MIT):
@@ -17173,7 +17168,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-These crates are under MIT but ship no text of it: this is the standard one, their authors (as their Cargo.toml names them) holding the copyright: **any\_spawner 0.3.0** (Greg Johnston), **block2 0.6.2** (Mads Marquart), **const\_str\_slice\_concat 0.1.0** (Greg Johnston), **convert\_case\_extras 0.2.0** (rutrum), **crc-catalog 2.5.0** (Akhil Velagapudi), **dispatch2 0.3.1** (Mads Marquart, Mary), **dlopen2 0.8.2** (Szymon Wieloch, Ahmed Masud, OpenByte), **dlopen2\_derive 0.4.3** (Szymon Wieloch, OpenByte), **drain\_filter\_polyfill 0.1.3** (its authors), **either\_of 0.1.9** (Greg Johnston), **erased 0.1.2** (Jonathan Brouwer, Jonathan Dönszelmann), **gloo-net 0.6.0** (Rust and WebAssembly Working Group, Elina), **gloo-utils 0.2.0** (Rust and WebAssembly Working Group), **governor 0.10.4** (Andreas Fuchs), **hydration\_context 0.3.2** (Greg Johnston), **leptos 0.8.22** (Greg Johnston), **leptos\_config 0.8.10** (Greg Johnston), **leptos\_dom 0.8.8** (Greg Johnston), **leptos\_hot\_reload 0.8.7** (Greg Johnston), **leptos\_macro 0.8.19** (Greg Johnston), **leptos\_server 0.8.8** (Greg Johnston), **libappindicator-sys 0.9.0** (its authors), **math-core 0.9.0** (Hiromu Sugiura, Thomas MK), **math-core-renderer-internal 0.9.0** (Hiromu Sugiura, Thomas MK), **next\_tuple 0.1.0** (Greg Johnston), **objc2 0.6.5** (Mads Marquart), **objc2-app-kit 0.3.2** (its authors), **objc2-core-foundation 0.3.2** (its authors), **objc2-core-graphics 0.3.2** (its authors), **objc2-encode 4.1.0** (Mads Marquart), **objc2-exception-helper 0.1.1** (Mads Marquart), **objc2-foundation 0.3.2** (its authors), **objc2-io-surface 0.3.2** (its authors), **objc2-quartz-core 0.3.2** (its authors), **objc2-security 0.3.2** (its authors), **objc2-service-management 0.3.2** (its authors), **objc2-user-notifications 0.3.2** (its authors), **objc2-web-kit 0.3.2** (its authors), **oco\_ref 0.2.1** (Danik Vitek, Greg Johnston), **or\_poisoned 0.1.0** (Greg Johnston), **reactive\_graph 0.2.16** (Greg Johnston), **reactive\_stores 0.4.4** (Greg Johnston), **reactive\_stores\_macro 0.4.4** (Greg Johnston), **rstml 0.13.1** (vldm, stoically), **server\_fn 0.8.13** (Greg Johnston, Ben Wishovich), **server\_fn\_macro 0.8.12** (Greg Johnston), **server\_fn\_macro\_default 0.8.6** (Greg Johnston), **tachys 0.2.19** (Greg Johnston), **tauri-plugin 2.7.2** (Tauri Programme within The Commons Conservancy), **throw\_error 0.3.1** (Greg Johnston), **wasm\_split\_helpers 0.2.3** (Greg Johnston, Jeremy Maitin-Shepard, Martin Molzer), **wasm\_split\_macros 0.2.2** (Greg Johnston, Jeremy Maitin-Shepard, Martin Molzer), **webview2-com 0.39.1** (its authors), **webview2-com-macros 0.8.1** (its authors), **webview2-com-sys 0.39.1** (its authors), **yrs 0.28.0** (Kevin Jahns, Bartosz Sypytkowski).
+These crates are under MIT but ship no text of it: this is the standard one, their authors (as their Cargo.toml names them) holding the copyright: **any\_spawner 0.3.0** (Greg Johnston), **block2 0.6.2** (Mads Marquart), **const\_str\_slice\_concat 0.1.0** (Greg Johnston), **convert\_case\_extras 0.2.0** (rutrum), **crc-catalog 2.5.0** (Akhil Velagapudi), **dispatch2 0.3.1** (Mads Marquart, Mary), **dlopen2 0.8.2** (Szymon Wieloch, Ahmed Masud, OpenByte), **dlopen2\_derive 0.4.3** (Szymon Wieloch, OpenByte), **drain\_filter\_polyfill 0.1.3** (its authors), **either\_of 0.1.9** (Greg Johnston), **erased 0.1.2** (Jonathan Brouwer, Jonathan Dönszelmann), **gloo-net 0.6.0** (Rust and WebAssembly Working Group, Elina), **gloo-utils 0.2.0** (Rust and WebAssembly Working Group), **governor 0.10.4** (Andreas Fuchs), **hydration\_context 0.3.2** (Greg Johnston), **leptos 0.8.22** (Greg Johnston), **leptos\_config 0.8.10** (Greg Johnston), **leptos\_dom 0.8.8** (Greg Johnston), **leptos\_hot\_reload 0.8.7** (Greg Johnston), **leptos\_macro 0.8.19** (Greg Johnston), **leptos\_server 0.8.8** (Greg Johnston), **libappindicator-sys 0.9.0** (its authors), **math-core 0.9.0** (Hiromu Sugiura, Thomas MK), **math-core-renderer-internal 0.9.0** (Hiromu Sugiura, Thomas MK), **next\_tuple 0.1.0** (Greg Johnston), **objc2 0.6.5** (Mads Marquart), **objc2-app-kit 0.3.2** (its authors), **objc2-core-foundation 0.3.2** (its authors), **objc2-core-graphics 0.3.2** (its authors), **objc2-encode 4.1.0** (Mads Marquart), **objc2-exception-helper 0.1.1** (Mads Marquart), **objc2-foundation 0.3.2** (its authors), **objc2-io-surface 0.3.2** (its authors), **objc2-quartz-core 0.3.2** (its authors), **objc2-security 0.3.2** (its authors), **objc2-service-management 0.3.2** (its authors), **objc2-system-configuration 0.3.2** (its authors), **objc2-user-notifications 0.3.2** (its authors), **objc2-web-kit 0.3.2** (its authors), **oco\_ref 0.2.1** (Danik Vitek, Greg Johnston), **or\_poisoned 0.1.0** (Greg Johnston), **reactive\_graph 0.2.16** (Greg Johnston), **reactive\_stores 0.4.4** (Greg Johnston), **reactive\_stores\_macro 0.4.4** (Greg Johnston), **rstml 0.13.1** (vldm, stoically), **server\_fn 0.8.13** (Greg Johnston, Ben Wishovich), **server\_fn\_macro 0.8.12** (Greg Johnston), **server\_fn\_macro\_default 0.8.6** (Greg Johnston), **tachys 0.2.19** (Greg Johnston), **tauri-plugin 2.7.2** (Tauri Programme within The Commons Conservancy), **throw\_error 0.3.1** (Greg Johnston), **wasm\_split\_helpers 0.2.3** (Greg Johnston, Jeremy Maitin-Shepard, Martin Molzer), **wasm\_split\_macros 0.2.2** (Greg Johnston, Jeremy Maitin-Shepard, Martin Molzer), **webview2-com 0.39.1** (its authors), **webview2-com-macros 0.8.1** (its authors), **webview2-com-sys 0.39.1** (its authors), **yrs 0.28.0** (Kevin Jahns, Bartosz Sypytkowski).
 
 ```
 Permission is hereby granted, free of charge, to any person obtaining a copy

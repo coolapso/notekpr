@@ -127,7 +127,7 @@ native build per architecture.
 
 ```sh
 cargo build --release --locked -p notekpr-server
-./scripts/build-web.sh                 # needs the wasm32 target and wasm-bindgen 0.2.128
+./scripts/build-web.sh                 # needs the wasm32 target and wasm-bindgen 0.2.130
 sudo install -Dm755 target/release/notekpr-server /usr/local/bin/notekpr-server
 sudo mkdir -p /usr/local/share/notekpr && sudo cp -r dist/web /usr/local/share/notekpr/
 ```

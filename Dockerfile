@@ -11,7 +11,7 @@
 # The browser client. WebAssembly is the same on every architecture, so a
 # multi-platform build makes it once.
 FROM --platform=$BUILDPLATFORM rust:1.99-slim-trixie AS web
-ARG WASM_BINDGEN_VERSION=0.2.128
+ARG WASM_BINDGEN_VERSION=0.2.130
 RUN rustup target add wasm32-unknown-unknown
 # wasm-opt makes the browser bundle much smaller.
 RUN apt-get update && apt-get install -y --no-install-recommends binaryen && rm -rf /var/lib/apt/lists/*

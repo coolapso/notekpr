@@ -73,7 +73,7 @@ how to use the app.
 ## Try it (development mode, no identity provider needed)
 
 You need Rust ≥ 1.95 with the `wasm32-unknown-unknown` target and the
-`wasm-bindgen` CLI 0.2.128. On Arch: `pacman -S rust rust-wasm wasm-bindgen go-task`.
+`wasm-bindgen` CLI 0.2.130. On Arch: `pacman -S rust rust-wasm wasm-bindgen go-task`.
 See [development dependencies](docs/development.md#development-dependencies)
 for everything else (browser tests, Docker, …). No Node.js or npm.
 

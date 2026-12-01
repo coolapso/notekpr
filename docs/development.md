@@ -37,7 +37,7 @@ get it.
 |---|---|---|---|
 | Rust ≥ 1.95 (`rustc`, `cargo`, `clippy`) | everything (1.94 without the diagram module) | `rust` | distro package or rustup |
 | `wasm32-unknown-unknown` target | the browser client | `rust-wasm` | `rustup target add wasm32-unknown-unknown` |
-| `wasm-bindgen` CLI **0.2.128** exactly | the browser client | `wasm-bindgen` (if it is 0.2.128) | `cargo install wasm-bindgen-cli --version 0.2.128 --locked` |
+| `wasm-bindgen` CLI **0.2.130** exactly | the browser client | `wasm-bindgen` (if it is 0.2.130) | `cargo install wasm-bindgen-cli --version 0.2.130 --locked` |
 | go-task | the `task …` shortcuts (optional) | `go-task` | taskfile.dev |
 | `wasm-opt` | smaller release web builds (optional) | `binaryen` | binaryen releases |
 | Chromium + chromedriver, Python 3 | browser tests (`task test:e2e`) | `chromium` (includes chromedriver), `python` | matching Chrome/Chromium + chromedriver |
@@ -51,7 +51,7 @@ get it.
 | Hugo ≥ 0.168 (the standard edition is enough) | the docs site (`task docs:serve`, `task docs:check`, `task ci`) | `hugo` | a single binary from Hugo's GitHub releases |
 
 The `wasm-bindgen` CLI must match the `wasm-bindgen` crate pinned
-(`=0.2.128`) in `crates/web/Cargo.toml`, `crates/editor/Cargo.toml` and
+(`=0.2.130`) in `crates/web/Cargo.toml`, `crates/editor/Cargo.toml` and
 `crates/load-ui/Cargo.toml`; the Dockerfile installs the CLI version in its
 `ARG WASM_BINDGEN_VERSION`. `scripts/build-web.sh` and
 `scripts/build-load-ui.sh` check the CLI against their crate's pin. When you

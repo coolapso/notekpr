@@ -1448,7 +1448,7 @@ The 792 Rust crates notekpr's programs are built from, Rust's standard library's
 | [jiff-tzdb](https://crates.io/crates/jiff-tzdb/0.1.9) | 0.1.9 | Unlicense OR MIT | desktop app |
 | [jiff-tzdb-platform](https://crates.io/crates/jiff-tzdb-platform/0.1.3) | 0.1.3 | Unlicense OR MIT | desktop app |
 | [jobserver](https://crates.io/crates/jobserver/0.1.35) | 0.1.35 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
-| [js-sys](https://crates.io/crates/js-sys/0.3.105) | 0.3.105 | MIT OR Apache-2.0 | web app |
+| [js-sys](https://crates.io/crates/js-sys/0.3.107) | 0.3.107 | MIT OR Apache-2.0 | web app |
 | [json-patch](https://crates.io/crates/json-patch/4.2.0) | 4.2.0 | MIT/Apache-2.0 | desktop app |
 | [json5](https://crates.io/crates/json5/1.3.7) | 1.3.7 | MIT | web app |
 | [jsonptr](https://crates.io/crates/jsonptr/0.7.1) | 0.7.1 | MIT OR Apache-2.0 | desktop app |
@@ -1847,15 +1847,15 @@ The 792 Rust crates notekpr's programs are built from, Rust's standard library's
 | [vswhom-sys](https://crates.io/crates/vswhom-sys/0.1.3) | 0.1.3 | MIT | desktop app |
 | [walkdir](https://crates.io/crates/walkdir/2.5.0) | 2.5.0 | Unlicense/MIT | server, web app, CLI and desktop app |
 | [want](https://crates.io/crates/want/0.3.2) | 0.3.2 | MIT | server, CLI and desktop app |
-| [wasm-bindgen](https://crates.io/crates/wasm-bindgen/0.2.128) | 0.2.128 | MIT OR Apache-2.0 | web app |
-| [wasm-bindgen-futures](https://crates.io/crates/wasm-bindgen-futures/0.4.78) | 0.4.78 | MIT OR Apache-2.0 | web app |
-| [wasm-bindgen-macro](https://crates.io/crates/wasm-bindgen-macro/0.2.128) | 0.2.128 | MIT OR Apache-2.0 | web app |
-| [wasm-bindgen-macro-support](https://crates.io/crates/wasm-bindgen-macro-support/0.2.128) | 0.2.128 | MIT OR Apache-2.0 | web app |
-| [wasm-bindgen-shared](https://crates.io/crates/wasm-bindgen-shared/0.2.128) | 0.2.128 | MIT OR Apache-2.0 | web app |
+| [wasm-bindgen](https://crates.io/crates/wasm-bindgen/0.2.130) | 0.2.130 | MIT OR Apache-2.0 | web app |
+| [wasm-bindgen-futures](https://crates.io/crates/wasm-bindgen-futures/0.4.80) | 0.4.80 | MIT OR Apache-2.0 | web app |
+| [wasm-bindgen-macro](https://crates.io/crates/wasm-bindgen-macro/0.2.130) | 0.2.130 | MIT OR Apache-2.0 | web app |
+| [wasm-bindgen-macro-support](https://crates.io/crates/wasm-bindgen-macro-support/0.2.130) | 0.2.130 | MIT OR Apache-2.0 | web app |
+| [wasm-bindgen-shared](https://crates.io/crates/wasm-bindgen-shared/0.2.130) | 0.2.130 | MIT OR Apache-2.0 | web app |
 | [wasm-streams](https://crates.io/crates/wasm-streams/0.5.0) | 0.5.0 | MIT OR Apache-2.0 | web app |
 | [wasm\_split\_helpers](https://crates.io/crates/wasm_split_helpers/0.2.3) | 0.2.3 | MIT OR Apache-2.0 | web app |
 | [wasm\_split\_macros](https://crates.io/crates/wasm_split_macros/0.2.2) | 0.2.2 | MIT OR Apache-2.0 | web app |
-| [web-sys](https://crates.io/crates/web-sys/0.3.105) | 0.3.105 | MIT OR Apache-2.0 | web app |
+| [web-sys](https://crates.io/crates/web-sys/0.3.107) | 0.3.107 | MIT OR Apache-2.0 | web app |
 | [web-time](https://crates.io/crates/web-time/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | server and desktop app |
 | [web\_atoms](https://crates.io/crates/web_atoms/0.2.6) | 0.2.6 | MIT OR Apache-2.0 | desktop app |
 | [web\_atoms](https://crates.io/crates/web_atoms/0.3.0) | 0.3.0 | MIT OR Apache-2.0 | web app |
@@ -4443,7 +4443,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-**cc 1.8.0** (LICENSE-MIT), **cfg-if 1.0.4** (LICENSE-MIT), **cfg-if 1.0.5** (LICENSE-MIT), **cmake 0.1.58** (LICENSE-MIT), **dlmalloc 0.2.14** (LICENSE-MIT), **find-msvc-tools 0.1.14** (LICENSE-MIT), **futures-timer 3.0.4** (LICENSE-MIT), **jobserver 0.1.35** (LICENSE-MIT), **js-sys 0.3.105** (LICENSE-MIT), **oauth2 5.0.0** (LICENSE-MIT), **openssl-probe 0.2.1** (LICENSE-MIT), **pkg-config 0.3.34** (LICENSE-MIT), **rustc-demangle 0.1.28** (LICENSE-MIT), **socket2 0.6.5** (LICENSE-MIT), **toml\_datetime 0.6.3** (LICENSE-MIT), **wasm-bindgen 0.2.128** (LICENSE-MIT), **wasm-bindgen-futures 0.4.78** (LICENSE-MIT), **wasm-bindgen-macro 0.2.128** (LICENSE-MIT), **wasm-bindgen-macro-support 0.2.128** (LICENSE-MIT), **wasm-bindgen-shared 0.2.128** (LICENSE-MIT), **web-sys 0.3.105** (LICENSE-MIT):
+**cc 1.8.0** (LICENSE-MIT), **cfg-if 1.0.4** (LICENSE-MIT), **cfg-if 1.0.5** (LICENSE-MIT), **cmake 0.1.58** (LICENSE-MIT), **dlmalloc 0.2.14** (LICENSE-MIT), **find-msvc-tools 0.1.14** (LICENSE-MIT), **futures-timer 3.0.4** (LICENSE-MIT), **jobserver 0.1.35** (LICENSE-MIT), **js-sys 0.3.107** (LICENSE-MIT), **oauth2 5.0.0** (LICENSE-MIT), **openssl-probe 0.2.1** (LICENSE-MIT), **pkg-config 0.3.34** (LICENSE-MIT), **rustc-demangle 0.1.28** (LICENSE-MIT), **socket2 0.6.5** (LICENSE-MIT), **toml\_datetime 0.6.3** (LICENSE-MIT), **wasm-bindgen 0.2.130** (LICENSE-MIT), **wasm-bindgen-futures 0.4.80** (LICENSE-MIT), **wasm-bindgen-macro 0.2.130** (LICENSE-MIT), **wasm-bindgen-macro-support 0.2.130** (LICENSE-MIT), **wasm-bindgen-shared 0.2.130** (LICENSE-MIT), **web-sys 0.3.107** (LICENSE-MIT):
 
 ```
 Copyright (c) 2014 Alex Crichton

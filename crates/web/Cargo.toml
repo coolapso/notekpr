@@ -16,7 +16,7 @@ notekpr-editor = { path = "../editor" }
 notekpr-notion = { path = "../notion" }
 notekpr-sync = { path = "../sync" }
 leptos = { version = "0.8", features = ["csr"] }
-wasm-bindgen = "=0.2.128"
+wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 serde = { version = "1", features = ["derive"] }

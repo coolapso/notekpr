@@ -831,19 +831,9 @@ tasks:
         msg: "flatpak is missing, which builds the desktop app's Flatpak for the release (Arch: sudo pacman -S flatpak; then task flatpak:deps)"
       - sh: command -v copr-cli
         msg: "copr-cli is missing, which publishes the CLI to Fedora's COPR (Arch: sudo pacman -S copr-cli; or task tools:copr)"
-      - sh: 'test -n "${COPR_CONFIG:-}${CI:-}" || test -f ~/.config/copr'
-        msg: "No configuration for copr-cli: save the one https://copr.fedorainfracloud.org/api/ gives you as ~/.config/copr"
-      # The docs site goes out with the release (docs:deploy): wrangler is
-      # checked now, so that a release isn't published without it.
+      # The docs site goes out with the release (docs:deploy).
       - sh: command -v wrangler >/dev/null
         msg: "wrangler is missing, which publishes the docs site (Arch: wrangler)"
-      - sh: 'test -n "${CLOUDFLARE_API_TOKEN:-}" || wrangler whoami 2>/dev/null | grep -q "You are logged in"'
-        msg: "wrangler isn't signed in, so the docs site couldn't be published: wrangler login (or CLOUDFLARE_API_TOKEN in the environment)"
-      # The images are pushed with GHCR's password from Infisical
-      # (docker:login): checked now, since publishing can't ask for a
-      # sign-in. No input, so that signed out it fails at once.
-      - sh: 'test -n "${GHCR_PASSWORD:-}" || infisical secrets get --plain --silent --domain="https://eu.infisical.com" --projectId {{.CI_INFISICAL_PROJECT_ID}} --env ci ghcr </dev/null >/dev/null 2>&1'
-        msg: "Infisical isn't signed in (or its CLI is missing), which pushing the images needs (docker:login: GHCR's password): infisical login"
     cmds:
       # Nothing is released unless the code passes its tests on Linux and
       # on macOS: a release with broken macOS files would need another to
@@ -891,24 +881,34 @@ tasks:
         fi
 
   release:
-    desc: "Release from main: CI's checks, then tag the next version, create the GitHub Release and publish it (release:publish: the images, the CLI and the desktop app, the macOS files and the docs site) (VERSION=x.y.z to choose the version; the first one: task release VERSION=0.1.0)"
+    desc: "Release from main: the logins it needs (release:logins), CI's checks, then tag the next version, create the GitHub Release and publish it (release:publish: the images, the CLI and the desktop app, the macOS files and the docs site) (VERSION=x.y.z to choose the version; the first one: task release VERSION=0.1.0)"
+    cmds:
+      # Before anything starts: a login that has expired stops it here.
+      - task: release:logins
+      - task: release:checked
+
+  release:checked:
+    internal: true
     deps: [release:check, release:prepare]
     cmds:
       - task: release:run
         vars:
           FLAGS: ""
 
+  release:logins:
+    desc: "Check every login a release needs, without asking anything: GitHub, the images' registry (its password from Infisical), the AUR's SSH key, COPR's token, Cloudflare's for the docs site (task release and release:publish check first)"
+    env:
+      CI_INFISICAL_PROJECT_ID: "{{.CI_INFISICAL_PROJECT_ID}}"
+    cmds:
+      - scripts/release-logins.sh
+
   release:publish:
     desc: "Publish the release tagged at HEAD (task release does, once tagged), three parts at once: both images, then the CLI and the desktop app (release:clients), then their COPR builds (release:copr); the macOS files (release:macos:dispatch); the docs site (docs:deploy). A step that fails stops only what comes after it in its part; at the end, it lists the tasks to run again (scripts/release-publish.sh)"
     preconditions:
       - sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD
         msg: "HEAD has no release tag: task release publishes a release"
-      # The images are pushed with GHCR's password from Infisical
-      # (docker:login): checked now, since publishing can't ask for a
-      # sign-in. No input, so that signed out it fails at once.
-      - sh: 'test -n "${GHCR_PASSWORD:-}" || infisical secrets get --plain --silent --domain="https://eu.infisical.com" --projectId {{.CI_INFISICAL_PROJECT_ID}} --env ci ghcr </dev/null >/dev/null 2>&1'
-        msg: "Infisical isn't signed in (or its CLI is missing), which pushing the images needs (docker:login: GHCR's password): infisical login"
     cmds:
+      - task: release:logins
       - scripts/release-publish.sh
 
   release:clients:

@@ -396,7 +396,8 @@ Before 1.0.0 it bumped the minor one (a `version_ceiling` in
 task tools:release      # once: semrel (needs Go); also needs jq, and gh signed in (or GITHUB_TOKEN)
 task release:plugins    # once: semrel's plugins, pinned in .semrel.lock, into .semrel/
 task release:check      # CI's checks here and the macOS ones on a Mac at once, then a preview of the next version and its notes
-task release            # the same, then the release
+task release:logins     # every login the release needs (task release checks it first)
+task release            # the logins, the same checks, then the release
 ```
 
 `task release` first runs CI's checks on this machine and, at the same
@@ -419,8 +420,13 @@ as none waits for another:
 
 A step that fails stops only what comes after it in its own part. At the
 end, it lists what isn't out as the tasks to run again, once fixed, on the
-tagged commit; each can run on its own. It checks that copr-cli and
-wrangler are there and signed in before it releases anything. Without
+tagged commit; each can run on its own. Before anything starts,
+`task release` (and `task release:publish`) checks every login the
+release needs, without asking for any (`release:logins`,
+`scripts/release-logins.sh`): GitHub, the images' registry (its password
+from Infisical, so Infisical's sign-in too), the AUR's SSH key, COPR's
+API token (it lasts 180 days) and Cloudflare's, for the docs site. One
+that fails stops it there, saying how to sign in again. Without
 commits that make a release it does nothing. It doesn't push `main`: push it as
 usual. The working tree must be clean, untracked files included: GoReleaser
 refuses to publish otherwise.

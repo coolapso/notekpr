@@ -196,8 +196,8 @@ third-party notices, `Cargo.lock` files, the emoji table and `vendor/`;
 
 ## Commands
 
-Requires Rust ≥ 1.95 (1.94 without the web client's diagram module) with
-the `wasm32-unknown-unknown` target and the `wasm-bindgen` CLI **exactly**
+Requires Rust ≥ 1.96 (`Cargo.toml`'s `rust-version`, what the editor's
+math needs) with the `wasm32-unknown-unknown` target and the `wasm-bindgen` CLI **exactly**
 matching the crate pin in `crates/web/Cargo.toml` (currently 0.2.130). The
 same pin is in `crates/editor`, `crates/load-ui`, `crates/diagram` and the
 Dockerfile's `WASM_BINDGEN_VERSION`: upgrade them all together with the

@@ -17,7 +17,9 @@ version=${src##*/notekpr-}
 version=${version%.tar.gz}
 
 rust=$(sed -nE 's/^rust-version = "([0-9.]+)".*/\1/p' Cargo.toml)
-web_rust=$(sed -nE 's/^rust-version = "([0-9.]+)".*/\1/p' crates/diagram/Cargo.toml)
+# The web client is the workspace's crates and the diagram module: whichever
+# needs the newer Rust.
+web_rust=$(printf '%s\n' "$rust" "$(sed -nE 's/^rust-version = "([0-9.]+)".*/\1/p' crates/diagram/Cargo.toml)" | sort -V | tail -1)
 wasm_bindgen=$(sed -nE 's/^wasm-bindgen = "=([0-9.]+)".*/\1/p' crates/web/Cargo.toml)
 
 top=$(mktemp -d)

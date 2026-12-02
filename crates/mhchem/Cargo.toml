@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 # A port of mhchemParser, which is Apache-2.0 (LICENSE.txt), not the workspace's AGPL.
 license = "Apache-2.0"
+rust-version.workspace = true
+repository.workspace = true
 publish = false
 
 [dependencies]

@@ -16,8 +16,8 @@ License:        AGPL-3.0-or-later
 URL:            https://notekpr.md
 Source0:        notekpr-@VERSION@.tar.gz
 
-# @WEB_RUST_VERSION@: what the web client needs (crates/diagram/Cargo.toml's
-# rust-version).
+# @WEB_RUST_VERSION@: what the web client needs (Cargo.toml's or
+# crates/diagram/Cargo.toml's rust-version, whichever is higher).
 BuildRequires:  rust >= @WEB_RUST_VERSION@
 BuildRequires:  cargo
 BuildRequires:  gcc

@@ -4,6 +4,8 @@ description = "Live-preview Markdown editor of the notekpr web client: a documen
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 publish = false
 
 [dependencies]

@@ -12,7 +12,7 @@ get it.
 
 | Tool | Needed for | Arch package | Elsewhere |
 |---|---|---|---|
-| Rust ≥ 1.95 (`rustc`, `cargo`, `clippy`) | everything (1.94 without the diagram module) | `rust` | distro package or rustup |
+| Rust ≥ 1.96 (`rustc`, `cargo`, `clippy`) | everything | `rust` | distro package or rustup |
 | `wasm32-unknown-unknown` target | the browser client | `rust-wasm` | `rustup target add wasm32-unknown-unknown` |
 | `wasm-bindgen` CLI **0.2.130** exactly | the browser client | `wasm-bindgen` (if it is 0.2.130) | `cargo install wasm-bindgen-cli --version 0.2.130 --locked` |
 | go-task | the `task …` shortcuts (optional) | `go-task` | taskfile.dev |
@@ -575,8 +575,8 @@ uploads them. It keeps the builds' numbers in `dist/copr/<v>/builds`: run
 again (waiting for them failed, or a build did), it waits for those
 already started and starts again only the ones that failed.
 COPR builds them with each Fedora release's own Rust (at least
-`Cargo.toml`'s `rust-version`; the desktop app's web client needs
-`crates/diagram`'s); cargo fetches the crates `Cargo.lock` pins and the
+`Cargo.toml`'s `rust-version`; for the desktop app, `crates/diagram`'s if
+that is higher); cargo fetches the crates `Cargo.lock` pins and the
 app's build installs the wasm-bindgen CLI, so the builds have internet
 access. `copr-cli` runs on
 the machine releasing (Arch: `copr-cli`; elsewhere `task tools:copr`

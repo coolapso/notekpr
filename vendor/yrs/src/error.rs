@@ -15,4 +15,7 @@ pub enum Error {
 pub enum UpdateError {
     #[error("block parent {0} must be deleted or shared ref type. Type: {1}")]
     InvalidParent(ID, u8),
+    /// notekpr patch: see `BlockStore::fits`.
+    #[error("block {0} doesn't fit its client's blocks")]
+    Misplaced(ID),
 }

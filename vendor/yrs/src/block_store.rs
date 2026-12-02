@@ -225,9 +225,14 @@ impl ClientBlockList {
                 if let Block::Item(right) = right {
                     if let Some(parent_sub) = &right.parent_sub {
                         if let Some(mut parent) = right.parent.as_branch().copied() {
-                            let e = parent.map.get_mut(parent_sub).unwrap();
-                            if &**e == &**right {
-                                *e = left.as_item().unwrap(); // already confirmed they're the same_type
+                            // notekpr patch: a crafted update can leave the
+                            // parent without this key (the original
+                            // unwrapped it); then no entry points at
+                            // `right` and there is nothing to move.
+                            if let Some(e) = parent.map.get_mut(parent_sub) {
+                                if &**e == &**right {
+                                    *e = left.as_item().unwrap(); // already confirmed they're the same_type
+                                }
                             }
                         }
                     }
@@ -298,6 +303,28 @@ impl BlockStore {
         }
     }
 
+    /// notekpr patch: whether [`Self::push`] can place `block`: after its
+    /// client's last block, or inside a skip that covers all of it. A
+    /// crafted update can claim anything else; `Update::integrate` refuses
+    /// such a block before `integrate_item` links it into its neighbours.
+    pub(crate) fn fits(&self, block: &Block) -> bool {
+        let Some(list) = self.clients.get(&block.id().client) else {
+            return true;
+        };
+        match list.last() {
+            Some(last) if last.as_ref().next_clock() != block.clock_start() => {
+                match list.find_index(block.clock_start()) {
+                    Some(index) => {
+                        let skip = unsafe { &*list.inner[index].get() };
+                        matches!(skip, Block::Skip(_)) && skip.next_clock() >= block.next_clock()
+                    }
+                    None => false,
+                }
+            }
+            _ => true,
+        }
+    }
+
     pub fn push(&mut self, block: Block) {
         let id = block.id();
         match self.clients.entry(id.client) {
@@ -307,17 +334,24 @@ impl BlockStore {
                     Some(last) if last.as_ref().next_clock() != block.clock_start() => {
                         // this replaces an integrated skip
                         let clock_start = block.clock_start();
-                        // notekpr patch: only a skip that covers the
-                        // whole block can be replaced; a crafted update
-                        // claiming anything else panicked here (unwrap,
-                        // underflowing differences). Such a block is ignored.
-                        let Some(mut index) = list.find_index(clock_start) else {
-                            return;
+                        // notekpr patch: only a skip that covers the whole
+                        // block can be replaced (the original unwrapped the
+                        // lookup and underflowed the differences). Callers
+                        // check `fits` first: an item reaching here is
+                        // already linked into its neighbours, so dropping
+                        // it would leave them pointing at freed memory;
+                        // anything else stops the program.
+                        let covering = list.find_index(clock_start).filter(|&i| {
+                            let s = unsafe { &*list.inner[i].get() };
+                            matches!(s, Block::Skip(_)) && s.next_clock() >= block.next_clock()
+                        });
+                        let Some(mut index) = covering else {
+                            // Not a panic: unwinding would free the block
+                            // all the same, and commit the transaction
+                            // over it.
+                            std::process::abort();
                         };
                         let skip = unsafe { &*list.inner[index].get() };
-                        if !matches!(skip, Block::Skip(_)) || skip.next_clock() < block.next_clock() {
-                            return;
-                        }
                         let diff_start = clock_start - skip.clock_start();
                         let diff_end = skip.next_clock() - block.next_clock();
                         if diff_start > 0 {

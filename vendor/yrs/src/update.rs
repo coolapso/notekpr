@@ -341,7 +341,6 @@ impl Update {
                     let local_clock = state
                         .entry(id.client)
                         .or_insert_with(|| txn.store.blocks.get_clock(&id.client));
-                    let offset = (*local_clock as i32) - (id.clock as i32);
 
                     if let Some(missing) =
                         Self::missing_dependency(&mut stack_head, &mut txn.store)?
@@ -351,17 +350,27 @@ impl Update {
                         continue;
                     } else {
                         // block has no missing dependencies, therefore we can integrate it right away
-                        if offset < 0 {
+                        // notekpr patch: the gap in unsigned clocks (the
+                        // original subtracted them as i32, which flipped
+                        // its sign from clock 2^31 on).
+                        if id.clock > *local_clock {
                             // Block was send out of order (previous blocks from the same client are
                             // missing), however since it has no dependency on them, it's still safe
                             // to integrate. For that we prepend the missing hole with a Skip block.
                             txn.integrate_skip(
                                 BlockRange::new(
                                     ID::new(id.client, *local_clock),
-                                    offset.abs() as u32,
+                                    id.clock - *local_clock,
                                 ),
                                 0,
                             );
+                        }
+                        // notekpr patch: a block the store can't place is
+                        // refused here, while it is still only ours:
+                        // integrate_item links it into its neighbours
+                        // before handing it to the store.
+                        if !txn.store.blocks.fits(&stack_head) {
+                            return Err(UpdateError::Misplaced(id));
                         }
                         txn.integrate(stack_head, 0);
                         *local_clock = (*local_clock).max(id.clock + len);
@@ -834,6 +843,13 @@ impl Encode for Update {
     }
 }
 
+/// notekpr patch: blocks from others end at this clock at most. Anyone can
+/// send blocks under another app's client id (it is in that app's updates);
+/// clocks up to u32::MAX left that app's next edit no room (its clock
+/// overflowed). 2^31 leaves any client room for more than it can ever
+/// write, and keeps yrs's i32 clock arithmetic positive.
+pub(crate) const MAX_CLOCK: u32 = 1 << 31;
+
 impl Decode for Update {
     fn decode<D: Decoder>(decoder: &mut D) -> Result<Self, Error> {
         // read blocks
@@ -868,13 +884,14 @@ impl Decode for Update {
                     // even though they had no effect on the document store
                     // notekpr patch: no empty blocks of any kind (their
                     // clock range is inverted; decode_block refuses only
-                    // empty skip and GC blocks) and no clocks past u32::MAX
-                    // (they wrapped).
+                    // empty skip and GC blocks) and no clocks from
+                    // MAX_CLOCK on.
                     if block.len() == 0 {
                         return Err(Error::Malformed(MalformedKind::EmptyBlock));
                     }
                     clock = clock
                         .checked_add(block.len())
+                        .filter(|&end| end <= MAX_CLOCK)
                         .ok_or(Error::UnexpectedValue)?;
                     blocks.push_back(block);
                 }

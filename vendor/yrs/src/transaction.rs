@@ -934,14 +934,49 @@ impl<'doc> TransactionMut<'doc> {
             let store = self.store_mut();
             if let Some(pending) = store.pending.take() {
                 let ds = store.pending_ds.take().unwrap_or_default();
+                // notekpr patch: kept to put back if the retry fails (the
+                // original dropped both, and with them others' changes still
+                // waiting). Applying them again later is safe: an update's
+                // blocks the store has already are trimmed off first.
+                let kept = (
+                    pending.update.encode_v1(),
+                    pending.missing.clone(),
+                    ds.clone(),
+                );
                 let mut ds_update = Update::new();
                 ds_update.delete_set = ds;
-                self.apply_update(pending.update)?;
+                if let Err(e) = self.apply_update(pending.update) {
+                    self.keep_pending(kept);
+                    return Err(e);
+                }
                 self.apply_update(ds_update)?;
             }
         }
 
         Ok(())
+    }
+
+    /// notekpr patch: puts a pending update and delete set back after a failed
+    /// retry, merged with any stored meanwhile.
+    fn keep_pending(&mut self, (update, missing, ds): (Vec<u8>, StateVector, IdSet)) {
+        use crate::updates::decoder::Decode;
+        let store = self.store_mut();
+        if let Ok(update) = Update::decode_v1(&update) {
+            store.pending = Some(match store.pending.take() {
+                Some(mut p) => {
+                    for (&client, &clock) in missing.iter() {
+                        p.missing.set_min(client, clock);
+                    }
+                    p.update = Update::merge_updates(vec![p.update, update]);
+                    p
+                }
+                None => crate::update::PendingUpdate { update, missing },
+            });
+        }
+        match &mut store.pending_ds {
+            Some(d) => d.merge_with(ds),
+            None => store.pending_ds = Some(ds),
+        }
     }
 
     pub(crate) fn create_item<T: Prelim>(

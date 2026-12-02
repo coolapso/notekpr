@@ -1168,6 +1168,111 @@ mod tests {
         ];
         let _ = NoteDoc::new().apply_update(crash);
         let _ = IndexDoc::new().apply_update(crash);
+        // Unwrapped a missing map entry while squashing blocks on commit
+        // (patched in vendor/yrs).
+        let crash: &[u8] = &[
+            3, 3, 1, 1, 7, 1, 1, 122, 1, 1, 83, 1, 1, 1, 1, 41, 1, 1, 39, 1, 152, 1, 203, 1, 65, 1,
+            3, 1, 1, 0, 0, 52, 20, 1, 1, 0, 91, 59, 1, 73, 0, 2, 2, 2, 2, 3, 3, 3, 50, 1, 0, 4, 0,
+            0, 0, 3, 3, 1, 0, 0, 0, 0, 3, 0, 23, 3, 1, 3, 17, 5, 126, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+            5, 5, 5, 5, 5, 5, 5, 5, 5, 69, 5, 5, 36, 2, 3, 49, 1, 16, 0, 0, 1, 16, 0, 0, 0, 3, 1,
+            1, 1, 1, 3, 1, 1, 1, 0, 0, 3, 3, 1, 0, 0, 1, 1, 1, 1, 0, 0, 7, 1, 1, 3, 15, 1, 1, 1, 0,
+            0, 0, 0, 0, 0, 23, 3, 3, 1, 1, 0, 0, 0, 1, 0, 3, 71, 16, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
+            1, 1, 1, 1, 1, 3, 1, 1, 3, 3, 1, 1, 1, 1, 1, 0, 0, 7, 1, 1, 3, 15, 1, 1, 0, 3, 23, 3,
+            3, 0, 0, 1, 1, 3, 5, 40, 1, 17, 126, 5, 5, 5, 5, 5, 5, 5, 1, 1, 0, 16, 2, 1, 1, 0, 4,
+            1, 6, 0, 51, 0, 6, 0, 0, 0, 0, 2, 2, 2, 0, 128, 0, 0, 0, 0,
+        ];
+        let _ = NoteDoc::new().apply_update(crash);
+        let _ = IndexDoc::new().apply_update(crash);
+    }
+
+    #[test]
+    fn an_update_cannot_use_up_someone_elses_clock() {
+        // Found by review: an editor could send blocks under another app's
+        // client id (it is in every update that app sends) ending at
+        // u32::MAX, so that app's next edit overflowed its clock (patched
+        // in vendor/yrs: Update::decode takes clocks below 2^31 only).
+        fn var(mut v: u64, out: &mut Vec<u8>) {
+            while v >= 0x80 {
+                out.push(v as u8 | 0x80);
+                v >>= 7;
+            }
+            out.push(v as u8);
+        }
+        let n = NoteDoc::new();
+        let mine = n.set_text("a").unwrap();
+        // The update's one client: [clients, blocks, client id, …].
+        let (mut client, mut shift) = (0u64, 0);
+        for &b in &mine[2..] {
+            client |= u64::from(b & 0x7f) << shift;
+            shift += 7;
+            if b & 0x80 == 0 {
+                break;
+            }
+        }
+        let mut crafted = vec![1, 2];
+        var(client, &mut crafted);
+        var(1, &mut crafted); // after "a", the client's clock 0
+        crafted.push(10); // a skip …
+        var(u64::from(u32::MAX - 2), &mut crafted);
+        crafted.push(0x84); // … then "z" after "a", ending at u32::MAX
+        var(client, &mut crafted);
+        var(0, &mut crafted);
+        crafted.extend([1, b'z', 0]); // and no deletions
+        assert!(n.apply_update(&crafted).is_err());
+        n.set_text("ab").unwrap();
+        assert_eq!(n.text(), "ab");
+    }
+
+    #[test]
+    fn a_failed_retry_keeps_others_waiting_changes() {
+        // Found by review: when what pending changes waited for arrived,
+        // yrs took them out to retry them, and a failing one dropped them
+        // all: here bob's "hello", waiting for alice's "a", would be gone
+        // from the note's state (and from any snapshot of it) (patched in
+        // vendor/yrs: TransactionMut::keep_pending).
+        let (alice, bob, carol) = (10, 20, 30); // carol is retried first
+        let one = |client: u8, block: &[u8]| [&[1, 1, client, 0][..], block, &[0]].concat();
+        // alice: "a" in the note's text.
+        let a = one(alice, b"\x04\x01\x07content\x01a");
+        // bob: "hello" after alice's "a".
+        let hello = one(bob, &[0x84, alice, 0, 5, b'h', b'e', b'l', b'l', b'o']);
+        // carol: text whose parent is alice's "a", which isn't a type.
+        let bad = one(carol, &[0x04, 0x00, alice, 0, 1, b'p']);
+        let n = NoteDoc::new();
+        n.apply_update(&hello).unwrap();
+        n.apply_update(&bad).unwrap();
+        let _ = n.apply_update(&a);
+        let state = n.encode_state();
+        assert!(state.windows(5).any(|w| w == b"hello"));
+    }
+
+    #[test]
+    fn a_block_from_clock_2_31_on_is_refused() {
+        // Found by fuzzing: a block at clock 2^31 or more, past a gap. yrs
+        // subtracted clocks as i32, so it saw no gap and had nowhere to put
+        // the block; dropped there, it was freed while the note still pointed
+        // at it, and reading the note looped forever or crashed (patched in
+        // vendor/yrs: Update::integrate, BlockStore::fits; such clocks are
+        // refused while decoding now, see MAX_CLOCK). Run on a thread: the
+        // old code never returns.
+        let update: &'static [u8] = &[
+            1, 9, 1, 0, 1, 0, 1, 0, 0, 33, 1, 1, 1, 1, 1, 255, 115, 196, 1, 65, 1, 65, 1, 115, 196,
+            1, 38, 1, 65, 1, 3, 1, 1, 0, 0, 0, 61, 10, 170, 170, 170, 170, 170, 170, 170, 1, 167,
+            1, 0, 1, 119, 1, 53, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 3, 1, 1, 91, 1,
+        ];
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let n = NoteDoc::new();
+            assert!(n.apply_update(update).is_err());
+            let _ = n.text();
+            let i = IndexDoc::new();
+            assert!(i.apply_update(update).is_err());
+            let _ = i.resolved_paths();
+            done.send(()).unwrap();
+        });
+        ended
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("applying the update ended");
     }
 
     #[test]

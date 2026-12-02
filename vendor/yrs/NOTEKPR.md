@@ -1,6 +1,6 @@
-# yrs 0.28.0, patched
+# yrs 0.28.2, patched
 
-This is yrs 0.28.0 (https://github.com/y-crdt/y-crdt, MIT license — see the
+This is yrs 0.28.2 (https://github.com/y-crdt/y-crdt, MIT license — see the
 upstream repository's LICENSE) with fixes for panics found by fuzzing
 notekpr (`fuzz/`, target `crdt`). A panic in the browser build aborts the
 whole app, and CRDT updates come from other people, so any vault member (or a
@@ -18,13 +18,20 @@ Wired in through `[patch.crates-io]` in the workspace `Cargo.toml` (and
   subtracted clocks without checks).
 * `update.rs` `Update::decode` and `id_set.rs` `Range::decode`: refuse what
   breaks the store's invariants later (and panicked while committing or
-  encoding): a client listed twice, empty skip/GC blocks, clocks or delete
-  ranges past `u32::MAX`.
+  encoding): a client listed twice, empty blocks of any kind (upstream
+  refuses only empty skip and GC blocks, in `decode_block`), clocks or
+  delete ranges past `u32::MAX`.
 * Decoders (`update.rs`, `any.rs`, `block.rs`, `state_vector.rs`): reserve at
   most `encoding::read::PREALLOC_LIMIT` elements up front for counts read
   from input (a fallible reservation still allocated and initialised
   gigabytes for a few bytes declaring a huge count); collections grow as
   elements are read.
+* `lib.rs`: `#![allow(warnings)]`, built like a registry dependency (whose
+  warnings cargo caps), so its own warnings don't drown ours.
 
-Drop this directory once upstream releases equivalent fixes (and report them
-upstream).
+The crate's files are as published (its `Cargo.lock` and
+`.cargo_vcs_info.json` aren't copied). To upgrade: diff this directory
+against the release it was copied from (above), apply that diff to the new
+release, and check each change still fits the code around it.
+
+Drop this directory once upstream releases equivalent fixes.

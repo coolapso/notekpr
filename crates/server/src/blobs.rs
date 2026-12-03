@@ -36,7 +36,7 @@ use object_store::{ObjectStore, ObjectStoreExt, PutPayload};
 use crate::config::{Config, FileStore};
 use crate::db::{self, Db};
 use crate::error::{AppError, AppResult, conflict};
-use crate::repo::attachments;
+use crate::repo::{attachments, public};
 
 /// An upload never claimed by a row is deleted this long after it started.
 const UNCLAIMED_MS: i64 = 3600 * 1000;
@@ -60,9 +60,12 @@ pub enum Stored {
     AlreadyThere,
 }
 
-/// An attachment on its way in ([`Blobs::stage`]).
+/// An attachment on its way in ([`Blobs::stage`]), or a public copy's
+/// file ([`Blobs::stage_public`]).
 pub struct Staged {
     vault_id: String,
+    /// A public link's file: the link (`id` is the file's).
+    link: Option<String>,
     id: String,
     size: usize,
     /// The database store's bytes, written by [`Blobs::commit`].
@@ -148,8 +151,31 @@ impl Blobs {
     /// [`commit`](Self::commit) claims it); the database store's bytes
     /// wait for `commit`.
     pub async fn stage(&self, vault_id: &str, id: &str, data: Bytes) -> AppResult<Staged> {
+        self.stage_in(vault_id, None, id, data).await
+    }
+
+    /// [`stage`](Self::stage) for one of a public link's files
+    /// (docs/protocol.md §5.7), `id` the hash of its bytes.
+    pub async fn stage_public(
+        &self,
+        vault_id: &str,
+        link_id: &str,
+        id: &str,
+        data: Bytes,
+    ) -> AppResult<Staged> {
+        self.stage_in(vault_id, Some(link_id), id, data).await
+    }
+
+    async fn stage_in(
+        &self,
+        vault_id: &str,
+        link: Option<&str>,
+        id: &str,
+        data: Bytes,
+    ) -> AppResult<Staged> {
         let mut staged = Staged {
             vault_id: vault_id.to_string(),
+            link: link.map(str::to_string),
             id: id.to_string(),
             size: data.len(),
             data: None,
@@ -159,10 +185,11 @@ impl Blobs {
             staged.data = Some(data);
             return Ok(staged);
         };
-        let key = format!(
-            "{vault_id}/{id}.{}",
-            data_encoding::HEXLOWER.encode(&notekpr_core::crypto::random_bytes::<8>())
-        );
+        let rand = data_encoding::HEXLOWER.encode(&notekpr_core::crypto::random_bytes::<8>());
+        let key = match link {
+            None => format!("{vault_id}/{id}.{rand}"),
+            Some(link) => format!("{vault_id}/public/{link}/{id}.{rand}"),
+        };
         attachments::record_upload(&self.db, &key, db::now()).await?;
         files
             .store
@@ -175,6 +202,9 @@ impl Blobs {
 
     /// Second step, under the write lock: the attachment's row.
     pub async fn commit(&self, staged: &Staged, author_id: &str) -> AppResult<Stored> {
+        if let Some(link) = &staged.link {
+            return self.commit_public(staged, link).await;
+        }
         let (v, id) = (staged.vault_id.as_str(), staged.id.as_str());
         let now = db::now();
         let created = match (&staged.key, &staged.data) {
@@ -212,6 +242,37 @@ impl Blobs {
         }
     }
 
+    /// [`commit`](Self::commit) for a public link's file: its row (its id is
+    /// its hash, so one stored already is the same).
+    async fn commit_public(&self, staged: &Staged, link: &str) -> AppResult<Stored> {
+        let (v, id) = (staged.vault_id.as_str(), staged.id.as_str());
+        let now = db::now();
+        let created = match (&staged.key, &staged.data) {
+            (Some(key), _) => {
+                let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
+                if !attachments::claim_upload(&mut *tx, key).await? {
+                    return Err(AppError::Unavailable(
+                        "the upload took too long: send it again".into(),
+                    ));
+                }
+                let row = public::insert_stored_file(&mut *tx, link, id, v, staged.size, key, now);
+                if !row.await? {
+                    false
+                } else {
+                    tx.commit().await?;
+                    true
+                }
+            }
+            (None, Some(data)) => public::insert_file(&self.db, link, id, v, data, now).await?,
+            (None, None) => unreachable!("staged without bytes"),
+        };
+        Ok(if created {
+            Stored::Created
+        } else {
+            Stored::AlreadyThere
+        })
+    }
+
     /// Let go of a staged attachment that wasn't stored: its file is
     /// deleted now (or, failing that, with the unclaimed ones).
     pub async fn discard(&self, staged: Staged) {
@@ -230,6 +291,20 @@ impl Blobs {
     /// An attachment's size and bytes (streamed from a file store).
     pub async fn get(&self, vault_id: &str, id: &str) -> AppResult<(u64, Body)> {
         let (key, data) = attachments::stored(&self.db, vault_id, id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let Some(key) = key else {
+            return Ok((data.len() as u64, Body::from(data)));
+        };
+        let files = self.files(&key)?;
+        let file = files.get(&key).await?;
+        let size = file.meta.size;
+        Ok((size, Body::from_stream(file.into_stream())))
+    }
+
+    /// One of a public link's files: its size and bytes.
+    pub async fn get_public(&self, link_id: &str, id: &str) -> AppResult<(u64, Body)> {
+        let (key, data) = public::stored_file(&self.db, link_id, id)
             .await?
             .ok_or(AppError::NotFound)?;
         let Some(key) = key else {

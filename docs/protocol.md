@@ -58,6 +58,7 @@ probed.
 | Object | id (random; the index's is always `index`), vault, creator, created/updated time, size of ciphertexts, whether it is a drawing (§5.5) | its path, title or content |
 | Update / snapshot | ciphertext, author (for updates also the author's device), sequence number, time | content |
 | Attachment | id, size, uploader, upload time | name, type, path, content |
+| Public link (§5.7) | its id and public key, which note it is for, who made it and when; each copy's size and time, its files' sizes and how many | the read key (the link's part after `#`), so the copy's name, icon, text and files |
 
 Each vault has exactly one **index object** (`object_id = "index"`), a CRDT map
 from entry id to `{path, kind, created, modified, trashed?, size?, mime?, icon?, order?}`
@@ -127,12 +128,16 @@ Defined in `crates/core/src/crypto.rs` and `keys.rs`.
   encrypted under it (purpose `ObjectMeta`: `{title, icon?, picture?}` JSON;
   `picture`: `{mime, data}` with `data` base64, as in the index). The vault index and attachments stay under the vault
   key.
+* **Public links** (§5.7): a note's public copy and its files are under the
+  link's own read key (purposes `PublicCopy`, `PublicFile`), the copy signed
+  with the link's Ed25519 key; the link's secrets are sealed for whoever
+  made it under their account key (purpose `PublicLink`).
 
 ## 3. Authentication
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /info` | server name, `version` (the release it was built as; `dev` for builds not made for a release), `dev_mode`, `oidc_enabled`, `oidc_display_name` (the login button's label; null without OIDC), size limits (`max_attachment_bytes`, `max_update_bytes`, `max_snapshot_bytes`; older servers omit the last: it is `max(16 × max_update_bytes, 32 MiB)`), `note_keys` (notes can have their own keys, §5.1), `read_only` (`manual` while the server refuses changes, §9; absent otherwise; older servers also said `storage_full`), `purge_undo_days` (how long deleting something for good can be undone, §6; 0 or absent: not at all), `app_sign_in` (apps can sign in through the system browser, below: false without OIDC; absent on older servers), `account_page` (`{url, label}`: where people manage their account elsewhere, §9 — what the link says, by default `Account at <host>`; absent when the server has none) (no auth) |
+| `GET /info` | server name, `version` (the release it was built as; `dev` for builds not made for a release), `dev_mode`, `oidc_enabled`, `oidc_display_name` (the login button's label; null without OIDC), size limits (`max_attachment_bytes`, `max_update_bytes`, `max_snapshot_bytes`; older servers omit the last: it is `max(16 × max_update_bytes, 32 MiB)`), `note_keys` (notes can have their own keys, §5.1), `read_only` (`manual` while the server refuses changes, §9; absent otherwise; older servers also said `storage_full`), `purge_undo_days` (how long deleting something for good can be undone, §6; 0 or absent: not at all), `app_sign_in` (apps can sign in through the system browser, below: false without OIDC; absent on older servers), `account_page` (`{url, label}`: where people manage their account elsewhere, §9 — what the link says, by default `Account at <host>`; absent when the server has none), `public_notes` (notes can be made public now, §5.7; absent on older servers) (no auth) |
 | `GET /auth/oidc/start?return_to=/path` | 303 to the identity provider (authorization code + PKCE + nonce); sets an HttpOnly, SameSite=Lax `notekpr_login` cookie that binds the login to this browser. An app's sign-in adds `redirect_uri`, `code_challenge` and `code_challenge_method` (below) |
 | `GET /auth/oidc/callback` | provider redirect target; requires the `notekpr_login` cookie of the browser that started the login (otherwise `#error=login_failed`, which closes login CSRF); redirects to `/auth/complete#code=…&return_to=…`, or for an app's sign-in to the page confirming it (below) |
 | `GET /auth/oidc/app`, `POST /auth/oidc/app {approve}` | an app's sign-in, confirmed by the person comparing a code (below) |
@@ -652,6 +657,109 @@ its inviter stops being an owner of the vault; its address is then
 forgotten. The server keeps an ended one, without it, for a day (the daily
 limit counts it), then deletes it.
 
+### 5.7 Public links
+
+An owner can make a note readable by anyone who has its **public link**,
+without an account. The link carries the key; the server stores and hands
+out an encrypted **copy** of the note, which it can't read. The copy holds
+the note's name (not its folder), icon and text, and the files it shows or
+links to — never its comments, history, other notes, members or anything
+else of the vault. Whoever made the link keeps it current: their apps put
+up a new copy whenever the note changes, whoever changed it (below). Notes
+in quick notes can't be made public (`400`: they are never shared), nor can
+a note shared on its own with someone who can edit it, and a public note
+isn't shared on its own with an editor (`409` both ways): such a person,
+who can't see the vault's other files, could otherwise link one into the
+note and have it published.
+
+**The link.** The owner's app makes two random 32-byte secrets: the *read
+key* `R`, and the *signing seed* `W` of an Ed25519 key pair whose public key
+is `P`. The link's id is `hex(BLAKE3-derive-key("notekpr v1 public link id",
+P)[..16])`, and the link is
+
+    <server>/p/<id>#<R, base64url without padding>
+
+The part after `#` never reaches the server (browsers don't send it). The
+app seals `R || W` under its person's own account key — `seal_sym(account
+sym key, 0, PublicLink, [user_id, vault_id, object_id, id])`, the
+`key_envelope` — and only they get it back: nobody else, members and
+owners included, ever holds the link's keys. A note has at most one link.
+Turning it off deletes it, and the server keeps its id so it can never be
+made again; turning it on again makes a new link.
+
+**The copy.** A `PublicNote` (JSON, `crates/core/src/public.rs`): `{v: 1,
+title, icon? | picture?, text, files: {<file id>: {name, mime, size, of}},
+gone?, published_at}`. `title` is the note's name without `.md`; `icon` and
+`picture` as in shared notes' metadata (§2); `text` the Markdown source with its internal links rewritten
+(below); `gone: true`, with no text or files, while the note is in the
+trash. It is encrypted as `seal_sym(R, 1, PublicCopy, [id])` and signed
+with `W`: Ed25519 over `statement("notekpr/v1/sig/public-copy", [id,
+ciphertext])`. Each file is `seal_sym(R, 1, PublicFile, [id], bytes)`, and
+its id is the BLAKE3 hash of that ciphertext (hex), so the signed copy
+vouches for its files and a file can't be stored twice under one id. `of`
+is the vault's attachment it was made from (attachments never change), so
+the maker's apps reuse a file stored already instead of uploading it again.
+A note that was ever shared on its own with someone who could edit it, as
+far as the vault's verified membership log goes back, carries no files:
+they couldn't see the vault's other files, but may have linked one into
+it, to be published later. Its links to files then read as their text.
+
+**Links in the text.** Before encrypting, the app rewrites every internal
+link and embed — wiki and Markdown links, reference definitions (`[x]:
+path`, the address also on the next line), and the `src` and `href` of
+HTML (a tag also across lines), anywhere but in code: in quotes, lists and
+nested lists, and inside another link's label — so that no folder or
+other note's name the reader can't see is in the copy: a
+link or embed that finds one of the vault's attachments becomes one to its
+file, by the file's id with the attachment's extension (`<file id>.png`),
+and keeps its text; any other internal link (a note, a drawing, a folder,
+nothing) becomes its text alone — the alias if it has one, else the
+target's name without its folder; a reference definition or an HTML
+address that finds no file becomes an empty one. A link to a heading of
+the note itself stays. Web and mail links, and code, stay as they are.
+
+**Keeping it current.** The apps of the owner who made the link (browser,
+desktop app, CLI: `notekpr sync` and the commands that change notes) put
+up a new copy when the stored one no longer matches the note — its name,
+icon, text, files, or whether it is in the trash —, once they have caught
+up with the vault's log and their own changes to the note are
+acknowledged: 3 s after the last change (while changes keep coming, at
+most every 30 s), and when they start. Each copy names `covers_seq`, how
+far in the vault's log the app was; the server keeps it only if the stored
+one doesn't cover more. While none of those apps runs, the page shows the
+last copy, with its date. The apps never put up a copy for a link the
+person turned off on them, or that their synced settings say they turned
+off (they keep its id there, and never forget one), nor for one whose
+`key_envelope` doesn't open for that note.
+
+| Endpoint | Role |
+|---|---|
+| `POST /vaults/{v}/objects/{o}/public` `CreatePublicLink {id, verify_key, key_envelope}` | owner, while the instance allows public notes (`403` otherwise, §9); a note of a vault that isn't quick notes (`400`; a drawing, the index or comments `400`; a note the vault doesn't have `404`), with no link yet (`409`), not shared on its own with an editor and with no open invitation to it as one (`409`). `id` must be derived from `verify_key` (`400`) and never used before (`409`). Readers get nothing until a first copy is stored. `201 PublicLinkInfo` |
+| `PUT /public/{id}/files/{file}` body: the encrypted file | whoever made the link, while they own the vault (`403` for other members, `404` for anyone else): `file` must be the BLAKE3 hash of the body (`400`); again: nothing to do. At most `max_attachment_mb`; counts against the vault's storage and the person's daily writes (`vault_full`, `write_limit`, as attachments do) |
+| `PUT /public/{id}/copy` `PublicCopyUpdate {copy, signature, files, covers_seq}` | whoever made it, as above: the new copy. `signature` must verify with the link's key (`400`); `covers_seq` at most the vault's head (`400`) and not below the stored copy's (`409`). Each file in `files` must be stored (`409`, naming the missing ones); stored files not in it are deleted. At most `max_snapshot_kb`; counts like a file. Announced to members (`object_event public_changed`, §7) |
+| `DELETE /vaults/{v}/objects/{o}/public` | any owner: turns it off; the copy and its files are deleted at once. Allowed while the server is read-only (it takes access away, §9) |
+| `GET /vaults/{v}/public` | member: `PublicLinksResponse {links}`, the vault's public notes: `PublicLinkInfo {object_id, id, created_by, created_at, updated_at?, covers_seq?}`, and for whoever made it also `verify_key`, `key_envelope` and `files` (the ids stored) |
+| `GET /public/{id}` | anyone, without signing in (per-address limits only): `PublicCopyResponse {id, verify_key, copy, signature, updated_at}`; `404` if there's no such link, no copy yet, or the instance doesn't allow public notes now |
+| `GET /public/{id}/files/{file}` | anyone: a file stored for the link — those its copy names (the others go when a copy no longer names them), and any put up for its next copy — as stored (`application/octet-stream`); `404` otherwise |
+
+The page at `/p/{id}` is the web app, which shows the copy in its reading
+view, without signing in. It checks that the id in the address is derived
+from `verify_key`, then the signature, then each file's hash, before
+decrypting anything with `R`; what doesn't check out shows as a damaged
+link. Web and mail links work as in the app; pictures, videos and sounds
+show in place, and other files download (`application/octet-stream`),
+never opened as pages. The server answers `/p/…` with `X-Robots-Tag:
+noindex`.
+
+A link ends — deleted as when turned off — when its note is deleted for
+good (undoing that doesn't bring it back), its vault is deleted, or whoever
+made it stops being an owner of the vault. A note in the trash keeps its
+link, its copy `gone`. A note moved to another vault leaves its link
+behind, with the note left there. An administrator can take a link down
+(§9). When an administrator allows public notes again (§9), every link
+shows nothing until its maker's apps put up a new copy, so nothing that
+went stale meanwhile shows.
+
 ## 6. The encrypted log
 
 Each vault has one monotonically increasing sequence counter. Every accepted
@@ -758,7 +866,7 @@ Server → client: `ready {user_id, session_id, conn_id}`,
 `purged {vault_id, object_id, seq}`, `restored {vault_id, object_id, seq}` (deleting it for good was undone, §6),
 `awareness {vault_id, object_id, from_user, from_conn, payload}` (empty payload = that connection left),
 `vault_event {vault_id, event}` (`members_changed`, `key_rotated`, `meta_changed`, `deleted`, `access_revoked`, `role_changed`),
-`object_event {vault_id, object_id, event}` (`shared`, `key_rotated`, `meta_changed`, `shares_changed`, `access_revoked`, `deleted`),
+`object_event {vault_id, object_id, event}` (`shared`, `key_rotated`, `meta_changed`, `shares_changed`, `access_revoked`, `deleted`; to members only: `public_changed`, a note's public link made, turned off, taken down or given a new copy, §5.7),
 `user_event {event}` (`device_pending`, `devices_changed`, `vaults_changed`, `shares_changed`, `invitations_changed` — §5.6 —, `session_revoked`),
 `error {code, message, vault_id?, retry_after?}` (`retry_after`: seconds,
 with `write_limit` and `suspended`), `pong {nonce}`.
@@ -894,7 +1002,9 @@ role can't be given: `400`): only admin clients administer it.
 | `PATCH /admin/users/{id} {disabled?, is_admin?, vault_allowance?, agent_allowance?, quick_note_allowance?, quick_notes_storage_allowance?, rate_allowance?, write_allowance?, suspended_until?}` | `accounts` (`admins` for `is_admin`): disable (ends the person's sessions and their agents') or enable (counts against `max_users`), (un)make administrator, set a person's own limits: `"default"` (the instance's), `"unlimited"` or a number (`rate_allowance` at least 1). Agents have no allowance (`400`): theirs are their owner's. A new quick-note allowance is announced to the person's apps (`vaults_changed`); their quick notes' subscribers get `vault_full` if a new storage allowance fills them or makes room. `suspended_until`: suspend the person (and their agents) until then (ms; ends their connections), or lift a suspension (a time past, such as `0`); not for agents, nor oneself (`400`) |
 | `GET /admin/vaults?id=&owner=` | `read`: vaults by size, the largest first (at most 200): `AdminVault {id, owner_id, owner_name, storage_bytes, storage_allowance, drawing_count, drawing_allowance, created_at}` — never a name, member or anything in them; not quick notes (their limits are the person's, above). `id` finds the one with that id (its members read it in its settings), `owner` (an account id) those someone owns |
 | `PATCH /admin/vaults/{id} {storage_allowance?, drawing_allowance?}` | `accounts`: give a vault its own storage limit in MiB, or its own drawings limit: `"default"` (the instance's `storage_per_vault_mb`, `drawings_per_vault`), `"unlimited"` or a number (`404`: no such vault, or someone's quick notes). Its subscribers get `vault_full` if a storage limit fills it or makes room; a drawings limit is announced to its members' apps (`vaults_changed`) |
-| `GET /admin/stats` | `read`: the server's `version` (as in `GET /info`), counts of users, agents, vaults, objects, updates, snapshots and attachments, and the instance's storage (`storage_bytes`: the database's pages in use plus the attachments in the file store) |
+| `GET /admin/stats` | `read`: the server's `version` (as in `GET /info`), counts of users, agents, vaults, objects, updates, snapshots, attachments and public links, and the instance's storage (`storage_bytes`: the database's pages in use plus the attachments in the file store) |
+| `GET /admin/public/{id}` | `read`: a public link (§5.7) someone reported, by the id in its address — the apps take it from the link and send only that, never the part after `#`: `AdminPublicLink {id, vault_id, object_id, owner_id, owner_name, created_by, created_at, updated_at?, size}` (`size`: its copy's and files'). Never its content: the server can't read it. `404` for none |
+| `DELETE /admin/public/{id}` | `accounts`: take it down — deleted as when its owner turns it off, recorded in the vault's activity log (`public_link_taken_down`, for its owners and admins) and announced to its members (`public_changed`). Their apps say an administrator took it down; making it public again makes a new link |
 | `GET /admin/settings` | `read`: `{settings, read_only?, storage_bytes, storage_full}`: the instance settings below, whether (and why) the server refuses changes now, the database's size, and whether it reached `max_storage_mb` |
 | `PATCH /admin/settings {…}` | `settings`: change any of the settings; the rest stay. Answers like `GET`. Takes effect at once (no restart) and is kept in the database |
 | `GET /admin/clients` | the admin clients: `id`, `name`, `scopes`, `created_at`, `managed`, `tokens` (`id`, `hint` — the last characters —, `created_at`, `last_used_at`; never the tokens) |
@@ -944,6 +1054,7 @@ and nothing of it is kept:
 | `person_rate_limit_rps` | requests per second per person — an account with its agents, from every address — unless they have their own `rate_allowance` (default 50, bursts of 4 ×, at least 1; below) |
 | `writes_per_day_mb` | MiB of changes a person (with their agents) may send in a day, unless they have their own `write_allowance` (default unlimited; below) |
 | `auto_suspend_minutes` | how long the server suspends someone whose apps keep sending requests their limits refuse, not waiting as told (default 60; `0`: it never does; below) |
+| `public_notes` | `true` (the default): owners can make notes public (§5.7); `false`: no new public links, no new copies, and every link answers `404`. The links are kept; once it is `true` again each shows nothing until its maker's apps put up a new copy |
 | `user_directory` | whom `GET /users/search` suggests when sharing: `"private"` (the default) people the caller already shares a vault or a note with; `"search"`, for families and companies: anyone, by display-name prefix or exact e-mail (and they can be looked up, `GET /users/{id}`). The stored `"exact_email"` of older releases reads as `"private"` |
 | `invitations_pending` | invitations a person may have waiting for an answer at once (default 50, §5.6) |
 | `invitations_per_day` | invitations a person may send in a day, cancelled ones too (default 50) |
@@ -961,14 +1072,15 @@ that creates it; lowering one takes nothing away.
 read_only` — pushes (REST and WebSocket), snapshots, attachments, keys,
 vaults, members, shares, agents. What keeps working: reading and syncing
 down, signing in and out (but no new accounts), devices (register, approve,
-rename, remove), revoking sessions and agents, account key and recovery
-setup, preferences, and administration (which switches it off). It is
+rename, remove), revoking sessions and agents, turning a public link off
+(§5.7), account key and recovery setup, preferences, and administration
+(which switches it off). It is
 separate from a full server (`max_storage_mb`): switching it off leaves the
 vaults full.
 
 **Storage per vault.** The server counts what each vault's encrypted
-content takes: the payloads of its log, its snapshots (history) and its
-files — not what was deleted for good, which it keeps for the undo period
+content takes: the payloads of its log, its snapshots (history), its
+files and its public notes' copies and their files (§5.7) — not what was deleted for good, which it keeps for the undo period
 but which no longer counts, so emptying the trash makes room at once. At its
 limit (its own `storage_allowance`, else `storage_per_vault_mb`) a vault is
 full: new content is refused with `507 vault_full` — pushes (REST and

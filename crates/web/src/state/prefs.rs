@@ -168,7 +168,14 @@ pub(super) fn keep_trust(theirs: &mut Prefs, mine: &Prefs) -> bool {
     let pins = keep_known(&mut theirs.pins, &mine.pins);
     let roots = keep_known(&mut theirs.share_roots, &mine.share_roots);
     let heads = keep_heads(&mut theirs.log_heads, &mine.log_heads);
-    pins || roots || heads
+    let mut off = false;
+    for id in &mine.public_links_off {
+        if !theirs.public_links_off.contains(id) {
+            theirs.public_links_off.push(id.clone());
+            off = true;
+        }
+    }
+    pins || roots || heads || off
 }
 
 /// Save the preferences soon (changes come in bursts).

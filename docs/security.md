@@ -30,6 +30,7 @@ in an issue or a discussion: [SECURITY.md](../SECURITY.md).
 | Quick notes (text, names, attachments) | a vault of their own, encrypted like any other | which vault holds someone's quick notes, how many notes are in it, and — from a new note in a vault at about the time one leaves the quick notes — roughly when one moved where |
 | Drawings (what they show, their names, their pictures) | encrypted like notes, in their vault | which objects are drawings — never what they show or what they're called —, so how many each vault holds (it counts them against the vault's limit) |
 | A person's saved shapes (kept to drop into drawings) | in their Personal storage's encrypted index (their quick notes' vault) | that it changed (the size and time of the index update), never what it holds |
+| Public notes (a note's copy for its public link: name, icon, text, the files it shows) | encrypted under the link's own read key, which only the link holds (after its `#`, which browsers never send); signed with the link's own key, which only whoever made the link holds (sealed under their account key) | which notes are public, who made them so and when; each copy's size and when it changed; how many files it has and their sizes (which may tell which of the vault's attachments they are); when someone reads it, and the reader's address (in memory only, for limits). Never what it says — unless the link reaches whoever runs the server: anyone with it can read it, that's what public means |
 | Vault keys | HPKE to each member's account key | no |
 | Document keys (every note has its own) | wrapped under the vault key for members, HPKE to each person a note is shared with | no; it learns which notes are shared, with whom, and when sharing started |
 | Account secrets | HPKE to each device, and to the recovery key | no |
@@ -85,6 +86,7 @@ What the database holds, besides ciphertext and public keys:
 | `attachments`, `file_deletions` | each attachment's size, who uploaded it, when; when it was deleted for good; the name of its file in the file store (vault and attachment ids and a random part); files to delete from the store, and since when |
 | `device_grants` | device sign-ins waiting for approval: the client's name, when it asked, and the address it asked from — the address only until the code is approved, denied or expires (it is shown to whoever approves the code, so one asked for by someone else stands out) |
 | `object_shares`, `object_keys` | which notes are shared individually, with whom, with which role, by whom and since when |
+| `public_links`, `public_files`, `public_links_gone` | which notes are public (their public links' ids and public keys), who made each and when, when its copy last changed, the sizes of the copy and its files; the ids of links turned off or taken down |
 | `invitations` | who invited whom (an account, or an e-mail address as typed, which may have no account here) to which vault or note, as what, when, until when; whether they accepted (declined ones look unanswered), and both signatures. An address is kept only until the invitation ends (done, cancelled, expired — `invitation_days`, default 14 — or its inviter stopped being an owner); an ended one is deleted a day after it was sent |
 | `user_prefs` | when someone's encrypted preferences last changed, and their size |
 | `instance_settings` | the instance's limits and read-only switch, and when they last changed |
@@ -160,7 +162,14 @@ as notekpr's own — it is someone else, for everyone on it:
   limits — how often, never what for — and can give them more room or
   less, suspend or disable them. The counts are kept in memory only; a
   suspension is kept in the database and in the person's own audit log,
-  and their apps say until when. Limits per address count an IPv6 address
+  and their apps say until when.
+* **Public links** let anyone with an account put content anyone can read
+  — and the server's operator can't, unless they have the link. Someone
+  who reports one gives its link to an administrator, who can read it with
+  the link and take it down: the apps send the server only its id
+  (protocol.md §9). The administrator sees whose it is, and can suspend or
+  disable that account. An instance can also turn public notes off
+  (`public_notes`): every link then stops working until they're on again. Limits per address count an IPv6 address
   by its /64 network, which is what one connection usually gets.
 
 ## Cryptography
@@ -311,6 +320,21 @@ primitives. Formats:
   reloaded; it is never applied unchecked. (In vaults made before
   signatures were required from a vault's start, see
   [residual risks](#residual-risks-and-planned-hardening), 2.)
+* **Reads or changes a public note?** A public link's read key is the
+  part of the address after `#`, which browsers never send: the server
+  stores copies it can't read, unless it comes across the link (anyone who
+  has it can read the note; that's what public means). It can't change
+  what a link shows either: each copy is signed with the link's own key,
+  whose public half the link's id is derived from, and the page checks it
+  (and the copy's files against their ids, which are their hashes) before
+  showing anything. Nor can it get the note's content put under a link it
+  knows: the link's keys are sealed under the account key of whoever made
+  it, so it can't hand their apps keys of its own, and their apps never use
+  again a link they turned off (they keep its id in their synced settings,
+  and never forget one). It can show an older copy, or none (protocol.md
+  §5.7). What it can hide is a link being turned off: from the maker's
+  devices that haven't seen their settings since, and from all of them when
+  *another* owner turned it off (residual risks, 9).
 * **Learns metadata** (see above). Mitigation: minimal metadata by design.
 
 ### Stolen credentials
@@ -438,6 +462,26 @@ primitives. Formats:
   with vault members, what they already downloaded stays with them. Images embedded from
   vault attachments are not shown to them (the attachments aren't shared).
 
+* **Public links** (protocol.md §5.7) are made and turned off by owners
+  only, and only the apps of the owner who made a link put up its copies:
+  nobody else ever holds its keys. What the page shows follows the note,
+  so whoever may write the note — editors too — changes what it shows, as
+  they change the note; nobody can put anything else on it. A note shared
+  on its own with someone who can edit it can't be public (nor shared so
+  while it is): they don't see the vault's other files, and could
+  otherwise link one into the note for the owner's apps to publish.
+  A note that was ever shared so, as far as the vault's membership log goes
+  back, carries no files when public: links such a person left in it can't
+  publish files they never had.
+  Anyone who has the link can pass it on, and whoever made it keeps its
+  keys, even once no longer an owner (the link then ends): with the
+  server's help they could show readers a copy of their own. A copy holds
+  only the note's name (not its folder), icon, text and the files it shows
+  or links to — never its comments, history or other notes. Internal links
+  are rewritten before it is encrypted: to a file of the copy, or to their
+  text alone, so no folder or other note's name the note doesn't spell out
+  in its own words is in it.
+
 ### Compromised device
 
 A compromised, unlocked device exposes everything that device can decrypt
@@ -523,6 +567,16 @@ reported, never applied partially. Duplicate deliveries are no-ops.
   External images are not loaded (also prevents tracking pixels), and there
   are no embeds (`iframe`, video) for the same reason: whoever writes a note
   would choose what your browser loads.
+* **Public pages** (`/p/…`, protocol.md §5.7) show content by whoever
+  writes a note to anyone with its link — also to people signed in to the
+  same server in the same browser, who would otherwise see it only if it
+  were shared with them. The page is the same app, under the same
+  Content-Security-Policy, and the note goes through the same reading view
+  as above — that, not anything the page leaves out, is what keeps a note
+  from reaching the session and keys stored for that origin. It doesn't
+  load them or connect to the server's WebSocket, and its files open as
+  pictures, videos and sounds or download, never as pages. External images
+  aren't loaded there either.
 * **CSRF**: the API uses bearer tokens, not cookies. The OIDC login itself is
   bound to the browser that started it (an HttpOnly, SameSite cookie checked at
   the callback), so a login link prepared by someone else can't sign a victim
@@ -787,3 +841,14 @@ browser. What it adds to the above:
    invitation ends. Whether an address has an account doesn't show in the
    answer to an invitation, but how long the server takes to answer isn't
    made constant.
+9. Public links: a reader can't tell whether the copy is the newest (a
+   server can show an older one, or none), and while none of its maker's
+   apps runs, the page shows the copy last put up — also after someone
+   removed something from the note — with its date. Whoever made a link
+   keeps its keys (above) until the link is made anew. When a link is
+   turned off, the server could hide that from the maker's devices that
+   haven't seen it — those that haven't loaded the person's synced settings
+   since, and every one of them when another owner turned it off — which
+   would go on putting up copies under it. Whoever writes the note
+   decides what the public sees, with no step in between: a change goes
+   out within seconds while the maker's apps run.

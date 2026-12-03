@@ -419,6 +419,9 @@ pub struct SyncedTrust {
     pub share_roots: BTreeMap<String, String>,
     #[serde(default)]
     pub log_heads: notekpr_sync::members::LogHeads,
+    /// Public links the person's apps never use again.
+    #[serde(default)]
+    pub public_links_off: Vec<String>,
 }
 
 impl Profile {

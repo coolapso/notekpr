@@ -44,6 +44,7 @@ fn trust_of(prefs: &Map<String, Value>) -> SyncedTrust {
         pins: field(prefs, "pins"),
         share_roots: field(prefs, "share_roots"),
         log_heads: field(prefs, "log_heads"),
+        public_links_off: field(prefs, "public_links_off"),
     }
 }
 
@@ -61,6 +62,11 @@ fn keep_trust(prefs: &mut Map<String, Value>, seen: &SyncedTrust) -> SyncedTrust
     members::keep_known(&mut t.pins, &seen.pins);
     members::keep_known(&mut t.share_roots, &seen.share_roots);
     members::keep_heads(&mut t.log_heads, &seen.log_heads);
+    for id in &seen.public_links_off {
+        if !t.public_links_off.contains(id) {
+            t.public_links_off.push(id.clone());
+        }
+    }
     t.counter = t.counter.max(seen.counter);
     let set = |prefs: &mut Map<String, Value>, name: &str, v: Value| {
         prefs.insert(name.to_string(), v);
@@ -70,6 +76,10 @@ fn keep_trust(prefs: &mut Map<String, Value>, seen: &SyncedTrust) -> SyncedTrust
         ("pins", serde_json::to_value(&t.pins)),
         ("share_roots", serde_json::to_value(&t.share_roots)),
         ("log_heads", serde_json::to_value(&t.log_heads)),
+        (
+            "public_links_off",
+            serde_json::to_value(&t.public_links_off),
+        ),
     ] {
         if let Ok(v) = v {
             set(prefs, name, v);
@@ -143,6 +153,32 @@ pub async fn save_log_head(session: &Session, vault_id: &str, head: (u64, Vec<u8
             }
             Err(_) => false,
         }
+    })
+    .await
+}
+
+/// Public links (docs/protocol.md §5.7) this person turned off, or saw end:
+/// their apps never put up a copy under them again. Empty for agents.
+pub async fn public_links_off(session: &Session) -> Result<Vec<String>> {
+    if session.kind == PrincipalKind::Agent {
+        return Ok(Vec::new());
+    }
+    Ok(field(&read(session).await?.0, "public_links_off"))
+}
+
+/// Never use the public link `id` again, on any of this person's devices.
+pub async fn forget_public_link(session: &Session, id: &str) -> Result<()> {
+    if session.kind == PrincipalKind::Agent {
+        return Ok(());
+    }
+    update(session, |prefs| {
+        let mut off: Vec<String> = field(prefs, "public_links_off");
+        if off.iter().any(|x| x == id) {
+            return false;
+        }
+        off.push(id.to_string());
+        prefs.insert("public_links_off".into(), off.into());
+        true
     })
     .await
 }

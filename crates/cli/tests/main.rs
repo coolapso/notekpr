@@ -17,6 +17,7 @@ mod mirror;
 mod moving;
 mod note_keys;
 mod notes;
+mod public;
 mod quick;
 mod recover;
 mod setup;

@@ -558,6 +558,9 @@ pub(super) fn on_object_event(vault: String, note: String, event: ObjectEventKin
                     });
                 }
             }
+            ObjectEventKind::PublicChanged => {
+                leptos::task::spawn_local(super::public::load(vault));
+            }
             // Members read titles from the vault index.
             ObjectEventKind::MetaChanged
             | ObjectEventKind::AccessRevoked
@@ -575,6 +578,8 @@ pub(super) fn on_object_event(vault: String, note: String, event: ObjectEventKin
         ObjectEventKind::MetaChanged | ObjectEventKind::SharesChanged => {
             leptos::task::spawn_local(refresh_shares())
         }
+        // Only members hear it.
+        ObjectEventKind::PublicChanged => {}
         // An event from a newer release: reload what we know of it.
         ObjectEventKind::Other => leptos::task::spawn_local(async move {
             reload_share_keys(&vault, &note).await;

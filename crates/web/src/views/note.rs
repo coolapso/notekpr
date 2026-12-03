@@ -715,10 +715,10 @@ pub fn NoteView(vault: String, note: String) -> impl IntoView {
                     {
                         let (v, n) = (vault.clone(), note.clone());
                         let (v2, n2) = (vault.clone(), note.clone());
-                        let shared = move || { ui.tree_rev.get(); step(|c| state::is_shared_note(c, &v2, &n2)) };
+                        let shared = move || { ui.tree_rev.get(); ui.public_rev.get(); step(|c| state::is_shared_note(c, &v2, &n2) || state::public::link_of(c, &v2, &n2).is_some()) };
                         let shared2 = shared.clone();
                         view! { <button class="icon-btn" class:on=shared
-                            title=move || if shared2() { "Shared individually — manage who can open this note" } else { "Share this note" }
+                            title=move || if shared2() { "Shared individually or public — manage who can open this note" } else { "Share this note" }
                             aria-label="Share this note"
                             on:click=move |_| ui.modal.set(Some(Modal::ShareNote(v.clone(), n.clone())))><Icon name="share"/></button> }
                     }

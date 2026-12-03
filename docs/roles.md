@@ -13,6 +13,7 @@ its first owner.
 | Delete other people's comments | ✓ | | | |
 | Invite and remove people, change their roles, make owners | ✓ | | | |
 | Share a single note with someone outside the vault | ✓ | | | |
+| Make a note public (a link anyone can read), or turn its link off | ✓ | | | |
 | Rename the vault, set its icon, archive it, *Viewers can comment* | ✓ | | | |
 | Rotate the vault's encryption key | ✓ | | | |
 | Delete the vault | ✓ | | | |
@@ -60,6 +61,16 @@ comment on it (as viewer, unless *Viewers can comment* is off). They don't
 get the vault, its other notes, its members or its attachments. Only owners
 share single notes. Someone who joins the vault no longer needs the note
 shared on its own: their vault role covers it.
+
+## Public notes
+
+An owner can make a note public: anyone with its link reads it, without an
+account. The owner who made the link has it and copies it; any owner can
+turn it off. Whoever can edit the note changes what its page shows, as
+they change the note — but a note shared on its own with someone outside
+the vault who can edit it can't be public, nor shared so while it is.
+The page shows the note's name, text and the pictures and files it shows,
+never its comments, history or the rest of the vault.
 
 ## Not to be confused with server administrators
 

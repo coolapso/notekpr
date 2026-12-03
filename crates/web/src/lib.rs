@@ -38,6 +38,16 @@ pub fn start() {
     if let Some(boot) = util::document().get_element_by_id("boot") {
         boot.remove();
     }
+    // A public note's page: the note only, nothing of the app proper (no
+    // session, no keys, no socket).
+    if let Some((id, fragment)) = views::public::link_in_address() {
+        leptos::mount::mount_to_body(move || {
+            state::init_ui();
+            views::install_code_copy();
+            leptos::view! { <views::public::PublicPage id=id fragment=fragment/> }
+        });
+        return;
+    }
     leptos::mount::mount_to_body(|| {
         state::init_ui();
         state::listen_popstate();

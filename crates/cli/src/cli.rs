@@ -245,6 +245,16 @@ pub enum Command {
     },
     /// Who a note is shared with individually.
     NoteShares { vault: String, path: String },
+    /// Make a note public: anyone with its link can read it, without an
+    /// account (its name, text and the files it shows; never its comments,
+    /// history or the rest of the vault). Prints the link; again, the same
+    /// link. Your apps keep its page up to date while one of them runs.
+    Publish { vault: String, path: String },
+    /// Turn a note's public link off: it stops working for everyone at
+    /// once. Publishing it again gives it a new link.
+    Unpublish { vault: String, path: String },
+    /// A vault's public notes, with the links of those you made public.
+    PublicNotes { vault: String },
     /// Give an individually shared note a new key for its current recipients
     /// (finishes an interrupted `unshare-note`).
     RotateNoteKey { vault: String, path: String },

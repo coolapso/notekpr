@@ -23,6 +23,7 @@ pub mod order;
 pub mod paths;
 pub mod pictures;
 pub mod protocol;
+pub mod public;
 pub mod quick;
 pub mod recover;
 pub mod search;

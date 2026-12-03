@@ -238,6 +238,18 @@ notes](writing.md) and [Drawings](drawings.md).
   notes to the trash; only owners and the vault's admins delete for good,
   and see the vault's activity log ([who can do what](roles.md)).
   Leave a vault shared with you, or remove a shared note from your list.
+* Public notes: an owner makes a note public from its sharing dialog
+  (*Make public…*, or `notekpr publish`), and anyone with its link reads
+  it in a page of its own — no account, no app around it — with the
+  pictures, videos and files it shows; never its comments, its history or
+  the rest of the vault. The key is in the link (after `#`), so the server
+  keeps the page encrypted. Its page follows the note, whoever changes it,
+  while one of its owner's apps is open (the browser, the desktop app,
+  `notekpr sync`), and shows when it was last updated. *Turn off*, or
+  `notekpr unpublish`, ends the link at once; making it public again gives
+  it a new one. Public notes have a globe in the file tree, and `notekpr
+  public-notes` lists a vault's. Server administrators can turn public
+  notes off for the whole server, and take down a link someone reports.
 * Edit the same note at the same time with live cursors, and see who else is
   on the note you're on. Edits merge without conflicts (CRDTs), also after
   working offline.

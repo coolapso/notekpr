@@ -1195,6 +1195,31 @@ impl Authors {
         }
     }
 
+    /// Whether the note was ever shared on its own with someone who could
+    /// edit it, as far as the log goes back: they couldn't see the vault's
+    /// other files, but may have linked them into it (a public copy carries
+    /// no files then, `crate::public::plan`).
+    pub fn had_note_editors(&self, note_id: &str) -> bool {
+        self.note_editors.keys().any(|(n, _)| n == note_id)
+    }
+
+    /// As if from a log that shared each `(note, user)` in `note_editors`
+    /// with them as an editor, and had nobody else.
+    #[cfg(test)]
+    pub(crate) fn for_tests(vault_id: &str, note_editors: &[(&str, &str)]) -> Authors {
+        Authors {
+            vault_id: vault_id.to_string(),
+            signed_from: None,
+            writers: BTreeMap::new(),
+            note_editors: note_editors
+                .iter()
+                .map(|(n, u)| ((n.to_string(), u.to_string()), vec![]))
+                .collect(),
+            readers: BTreeMap::new(),
+            note_readers: BTreeMap::new(),
+        }
+    }
+
     /// Keys `user` may have signed comments on note `note_id` with: those of
     /// any member, and of people the note was shared with.
     pub fn comment_keys<'a>(&'a self, note_id: &str, user: &str) -> Vec<&'a AccountPublic> {

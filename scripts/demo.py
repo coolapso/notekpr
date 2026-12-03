@@ -403,6 +403,7 @@ HOME = [
         - [ ] A drawing from Obsidian: [[From Obsidian]] shows *Compost bins*, an Obsidian Excalidraw file synced as it is, and *Rain barrel*, one renamed to a plain `.md` (its front matter says what it is). It opens as a drawing, view-only, so Obsidian keeps working with it, and *Drawings* lists it (it doesn't count as one of Home's); **Make it a drawing** at its top makes it notekpr's, to edit (asked first: the file goes to the trash)
         - [ ] Each vault holds so many drawings (the billing script's limits): Home may hold 20 (*Drawings* says "2 of 20 drawings"), Family only 1 — open Family's *Drawings*: "Drawings are full (1 of 1)", and a new drawing there is refused
         - [ ] Open [[Garden plan]] and its history (the clock button at the top) to compare versions
+        - [ ] A public note: [[Lisbon 2026]] has a globe in the sidebar. Its share button → *Copy link*, then open the link in a private window: anyone can read it there, without an account — its picture and video too, never its comments or anything else of Home. Change the note and reload that window: the page follows within seconds. *Turn off* ends the link; making it public again gives it a new one (`notekpr publish`, `unpublish`, `public-notes` on the command line)
         - [ ] Sign in as **bob** in another tab and edit *Shopping list* in the *Family* vault together
         - [ ] Click a link to a note that doesn't exist yet: [[Greenhouse]]
         - [ ] Look in the trash: a shopping list is waiting to be restored, and under *Deleted for good* an old to-do list whose emptied trash can still be undone (*Undo* puts it back in the trash)
@@ -1717,6 +1718,9 @@ def seed(cli, url, data, server_bin):
     for text in GARDEN_PLAN_VERSIONS:
         cli.write(a, "Home", "Garden/Garden plan.md", text)
     cli.icon(a, "Home", "Garden/Garden plan.md", "🗺️")
+
+    step("alice: a public note (a link anyone can read, without an account)")
+    cli.run(a, "-q", "publish", "Home", "Travel/Lisbon 2026")
 
     step("alice: quick notes and something in the trash")
     for text in QUICK_NOTES:

@@ -51,6 +51,7 @@ pub async fn run(ctx: &Ctx, a: SetupArgs) -> Result<()> {
         json: ctx.json,
         detached: false,
         attached: None,
+        hubs: ctx.hubs.clone(),
     };
     sign_in(&ctx, &a.login, tty).await?;
 

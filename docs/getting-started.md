@@ -165,6 +165,13 @@ download it. More in [Writing notes](writing.md#pictures-video-sound-and-files).
 * **Share one note** with someone outside the vault: the share button at
   the top of the note, then invite them the same way. They see only that
   note, not the rest of the vault.
+* **Make a note public**: in the same dialog, *Make public…*. You get a
+  link — copied for you — that anyone can open to read the note, without
+  an account: its name, its text and the pictures and files it shows, not
+  its comments or anything else of the vault. Changes show on that page
+  within seconds while notekpr is open on one of your devices. *Turn off*
+  stops the link at once; making the note public again gives it a new
+  link. Public notes have a small globe in the file tree.
 * **Write at the same time**: you see each other's cursors with their
   names, and who else is on the note.
 * **Comments**: select some text and press `Alt+M` (or the comment button

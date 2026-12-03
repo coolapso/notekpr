@@ -951,6 +951,8 @@ fn ShareNote(vault: String, note: String) -> impl IntoView {
                     }
                 }).collect_view()}
             </div>
+            <PublicLink vault=vault.clone() note=note.clone()
+                outside_editor=Signal::derive(move || shares.get().iter().any(|s| s.role == Role::Editor))/>
             <div class="share-vault-hint">
                 <span class="muted small">{move || match others() {
                     0 => "Nobody else is in this vault.".to_string(),
@@ -962,6 +964,113 @@ fn ShareNote(vault: String, note: String) -> impl IntoView {
             <p class="muted small"><Icon name="shield"/>" The note gets its own key, sent encrypted to each person's own key once they accept your invitation — the server can't read it. Removing someone renews the note's key."</p>
         </Dialog>
     }
+}
+
+/// A note's public link (docs/protocol.md §5.7), in its Share dialog:
+/// make it, copy it (whoever made it), turn it off (any owner).
+#[component]
+fn PublicLink(vault: String, note: String, outside_editor: Signal<bool>) -> impl IntoView {
+    let ui = ui();
+    if !state::public::offered() {
+        return ().into_any();
+    }
+    let busy = RwSignal::new(false);
+    let err = RwSignal::new(None::<String>);
+    let (v, n) = (vault.clone(), note.clone());
+    let link = Memo::new(move |_| {
+        ui.public_rev.get();
+        step(|c| {
+            let l = state::public::link_of(c, &v, &n)?;
+            let maker = c
+                .users
+                .get(&l.created_by)
+                .map(|u| u.display_name.clone())
+                .unwrap_or_else(|| "another owner".into());
+            Some((state::public::address(c, &v, &n), maker))
+        })
+    });
+    let title = step(|c| c.note_title(&vault, &note)).unwrap_or_else(|| "this note".into());
+    let (vm, nm) = (vault.clone(), note.clone());
+    let make = move |_| {
+        let (v, n, t) = (vm.clone(), nm.clone(), title.clone());
+        leptos::task::spawn_local(async move {
+            let asked = ask::confirm(format!("Make “{t}” public?"))
+                .text("Anyone you give its link to can read it — and pass the link on — without an account: its name, its text and the pictures and files it shows. Never its comments, its history or anything else of the vault. Your apps keep its page up to date while one of them is open.")
+                .button("Make public");
+            if !asked.await {
+                return;
+            }
+            busy.set(true);
+            err.set(None);
+            match state::public::make_public(&v, &n).await {
+                Ok(address) => {
+                    util::copy_to_clipboard(&address);
+                    state::success("Public — its link is copied.");
+                }
+                Err(e) => err.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+    let (vo, no) = (vault.clone(), note.clone());
+    let off = move |_| {
+        let (v, n) = (vo.clone(), no.clone());
+        leptos::task::spawn_local(async move {
+            let asked = ask::confirm("Turn this note's public link off?")
+                .text("The link stops working for everyone at once. Making the note public again gives it a new link.")
+                .button("Turn off")
+                .danger();
+            if !asked.await {
+                return;
+            }
+            busy.set(true);
+            err.set(None);
+            match state::public::turn_off(&v, &n).await {
+                Ok(()) => state::success("The public link is off."),
+                Err(e) => err.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+    view! {
+        <div class="public-link">
+            <h3><Icon name="globe"/>" Public link"</h3>
+            {move || err.get().map(|e| view! { <div class="alert error small">{e}</div> })}
+            {move || match link.get() {
+                None => view! {
+                    <p class="muted small">"Anyone with the link can read this note, without an account. Comments, history and the rest of the vault stay private."</p>
+                    {move || outside_editor.get().then(|| view! {
+                        <p class="muted small">"It is shared on its own with someone who can edit it: make them a viewer first, so they can't put the vault's other files on its public page."</p>
+                    })}
+                    <button class="btn small make-public" disabled=move || busy.get() || outside_editor.get()
+                        on:click=make.clone()><Icon name="globe"/>" Make public…"</button>
+                }.into_any(),
+                Some((address, maker)) => view! {
+                    {match address {
+                        Some(a) => {
+                            let a2 = a.clone();
+                            view! {
+                                <div class="public-link-row">
+                                    <input class="input grow public-address" readonly prop:value=a
+                                        on:focus=|ev| { if let Some(i) = ev.target().and_then(|t| wasm_bindgen::JsCast::dyn_into::<web_sys::HtmlInputElement>(t).ok()) { i.select(); } }/>
+                                    <button class="btn small primary" on:click=move |_| {
+                                        util::copy_to_clipboard(&a2);
+                                        state::success("Link copied.");
+                                    }><Icon name="link"/>" Copy link"</button>
+                                </div>
+                                <p class="muted small">"Anyone with it can read the note. Its page follows the note — whoever changes it — while one of your apps is open."</p>
+                            }.into_any()
+                        }
+                        None => view! {
+                            <p class="muted small">{format!("Public: {maker} made its link. Only their apps have the link and keep its page up to date.")}</p>
+                        }.into_any(),
+                    }}
+                    <button class="btn small danger turn-off-public" disabled=move || busy.get() on:click=off.clone()>"Turn off"</button>
+                }.into_any(),
+            }}
+        </div>
+    }
+    .into_any()
 }
 
 /// An emoji standing for each group of the picker, to jump to it.

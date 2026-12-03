@@ -15,6 +15,7 @@ mod handover;
 mod oidc;
 mod page;
 mod person_limits;
+mod public;
 mod s3;
 
 /// With `autotests = false`, a file in tests/ that isn't a module here would

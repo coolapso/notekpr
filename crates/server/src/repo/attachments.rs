@@ -193,8 +193,10 @@ pub async fn newest_file_keys(db: impl SqliteExecutor<'_>, n: i64) -> AppResult<
 /// Bytes of the attachments in the file store, those deleted for good but
 /// kept included (the database's own pages count the others).
 pub async fn file_bytes(db: impl SqliteExecutor<'_>) -> AppResult<u64> {
+    // Public notes' files too (`public_files`, docs/protocol.md §5.7).
     let n: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(size), 0) FROM attachments WHERE file_key IS NOT NULL",
+        "SELECT COALESCE((SELECT SUM(size) FROM attachments WHERE file_key IS NOT NULL), 0)
+              + COALESCE((SELECT SUM(size) FROM public_files WHERE file_key IS NOT NULL), 0)",
     )
     .fetch_one(db)
     .await?;

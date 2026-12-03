@@ -612,6 +612,18 @@ Under *Server*, the rest (API names and defaults in parentheses):
   answers the same whether it has an account or not, and keeps an address
   that has none only until the invitation ends. (`exact_email`, from older
   releases, is `private` now.)
+* **Public notes** (`public_notes`, on by default): owners can give a note
+  a link anyone can read, without an account. The server stores the page
+  encrypted — the key is in the link — so it can't tell what a public note
+  says: on a server shared with strangers, that is a way to put up content
+  you can't see. Someone who reports one gives you its link: paste it in
+  Settings → Administration → *Public notes* (or `GET`/`DELETE
+  /admin/public/{id}`, the id from the link's path): you see whose vault
+  it is in, and take it down — it stops working at once and can't be made
+  again; the vault's owners see in its activity log that an administrator
+  did. Open the link to read it yourself. Off: no new public links, and
+  every one stops working; on again, each shows nothing until its owner's
+  apps put up a new copy.
 
 Values that would stop the server or the apps from working (a size or rate
 of 0, fewer than 2 versions) are refused, and nothing of that change is kept.

@@ -50,6 +50,9 @@ pub struct Ctx<'a> {
     /// A diagram (a ```` ```mermaid ```` block's code) as drawn now; `None`
     /// shows its code.
     pub diagram: &'a dyn Fn(&str) -> Option<Drawing>,
+    /// A public note's page (docs/protocol.md §5.7): a link or embed that
+    /// finds nothing is its text, not a note to create.
+    pub public: bool,
 }
 
 /// No diagrams: their code shows (the default [`Ctx::diagram`]).
@@ -75,6 +78,7 @@ impl<'a> Ctx<'a> {
             offsets: false,
             date_label: &iso_label,
             diagram: &no_diagrams,
+            public: false,
         }
     }
 
@@ -805,6 +809,7 @@ fn link_open(dest: &str, wiki: bool, attrs: &str, ctx: &Ctx) -> String {
                 "<a class=\"wl\" href=\"#\" data-note=\"{}\"{heading}{attrs}>",
                 esc(&id)
             ),
+            None if ctx.public => "<a class=\"wl-text\">".to_string(),
             None => format!(
                 "<a class=\"wl wlb\" href=\"#\" data-create=\"{}\" title=\"Create this note\">",
                 esc(&name)
@@ -861,6 +866,9 @@ fn image_html(target: &str, alt: &str, wiki: bool, attrs: &str, ctx: &Ctx) -> St
             esc(&id),
             esc(&target)
         );
+    }
+    if ctx.public {
+        return format!("<span class=\"wl-text\">{}</span>", esc(&target));
     }
     format!(
         "<span class=\"missing\">{}</span>",
@@ -1090,6 +1098,23 @@ mod tests {
         assert!(h.contains("data-create=\"Missing\""));
         assert!(h.contains("data-att=\"a1\""));
         assert!(h.contains("class=\"kw\""));
+    }
+
+    #[test]
+    fn a_public_page_shows_what_it_cannot_find_as_text() {
+        let note = |_: &str| None;
+        let att = |t: &str| (t == "f1.png").then(|| "f1".to_string());
+        let h = to_html(
+            "[[Elsewhere]] ![[Sketch]] ![[f1.png]]",
+            &Ctx {
+                public: true,
+                ..Ctx::new(&note, &att)
+            },
+        );
+        assert!(!h.contains("data-create"), "{h}");
+        assert!(!h.contains("missing"), "{h}");
+        assert!(h.contains("<a class=\"wl-text\">Elsewhere</a>"), "{h}");
+        assert!(h.contains("data-att=\"f1\""), "{h}");
     }
 
     #[test]

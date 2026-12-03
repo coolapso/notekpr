@@ -13,6 +13,7 @@ pub mod library;
 pub mod mentions;
 pub mod note;
 pub mod panels;
+pub mod public;
 pub mod quick;
 pub mod settings;
 pub mod sidebar;
@@ -463,7 +464,7 @@ fn install_menu_closer() {
 
 /// The copy buttons of code blocks in reading views (the editor handles its
 /// own): copy the block's code.
-fn install_code_copy() {
+pub(crate) fn install_code_copy() {
     let cb = wasm_bindgen::closure::Closure::wrap(Box::new(move |e: web_sys::Event| {
         let Some(button) = e
             .target()

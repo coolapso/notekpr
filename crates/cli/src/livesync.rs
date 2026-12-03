@@ -146,6 +146,8 @@ fn after_session(r: Result<Exit>) -> Next {
 
 /// Run until `shutdown` becomes true or a fatal error (session revoked).
 pub async fn run(hub: Arc<Hub>, mut shutdown: watch::Receiver<bool>) -> Result<()> {
+    // Public copies are kept current here, as changes come.
+    hub.set_live();
     let mut backoff = Backoff {
         attempt: 0,
         quick_until: None,
@@ -453,6 +455,9 @@ async fn session_loop(
                 if let Some(h) = hub.take_held_news() {
                     after_hold(hub, h).await;
                 }
+                // Public notes' copies that are due.
+                let h = hub.clone();
+                tokio::spawn(async move { h.public.put_up_due(&h).await });
             }
             _ = shutdown.changed() => {
                 let _ = sink.send(Message::Close(None)).await;
@@ -700,7 +705,12 @@ async fn handle(
             conn.synced.insert(vault_id.clone());
             spawn_push(hub, &vault_id);
             let h = hub.clone();
+            let public_of = vault_id.clone();
             tokio::spawn(async move {
+                // The public notes this person made: checked now.
+                if let Err(e) = h.public.refresh(&h.session, &public_of).await {
+                    tracing::warn!("loading public notes: {e:#}");
+                }
                 // Content kept for a key that could not be fetched before.
                 if needs_keys && let Err(e) = h.session.refresh_keys(&v).await {
                     tracing::warn!("refreshing keys: {e:#}");
@@ -844,7 +854,12 @@ async fn handle(
                 }
                 VaultEventKind::MembersChanged => {
                     let h = hub.clone();
+                    let public_of = vault_id.clone();
                     tokio::spawn(async move {
+                        // A link ends when its maker stops being an owner.
+                        if let Err(e) = h.public.refresh(&h.session, &public_of).await {
+                            tracing::warn!("loading public notes: {e:#}");
+                        }
                         match h.session.grant_missing_keys(&v).await {
                             Ok(names) if !names.is_empty() => ui::status(&format!(
                                 "shared the vault key with {}",
@@ -884,6 +899,16 @@ async fn handle(
                 && let Err(e) = session.refresh_note_keys(&v, &object_id).await
             {
                 ui::warn(&format!("could not fetch the note's key: {e:#}"));
+            }
+            // Its public link was made, ended or given a new copy.
+            if event == ObjectEventKind::PublicChanged {
+                let h = hub.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = h.public.refresh(&h.session, &vault_id).await {
+                        tracing::warn!("loading public notes: {e:#}");
+                    }
+                });
+                return Ok(None);
             }
             // Someone it was shared with may have gone: the owner renews its key.
             if event == ObjectEventKind::SharesChanged

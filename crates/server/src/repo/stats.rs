@@ -18,6 +18,7 @@ pub async fn admin_stats(db: &Db) -> AppResult<AdminStats> {
         updates: count("SELECT COUNT(*) FROM updates").await?,
         snapshots: count("SELECT COUNT(*) FROM snapshots").await?,
         attachments: count("SELECT COUNT(*) FROM attachments").await?,
+        public_links: count("SELECT COUNT(*) FROM public_links").await?,
         storage_bytes: super::settings::used_bytes(db).await? as i64,
     })
 }

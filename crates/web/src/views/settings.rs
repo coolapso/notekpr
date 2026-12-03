@@ -1507,6 +1507,18 @@ fn InstanceSettingsPanel(
                     })>"Save"</button>
                 </div>
                 <p class="muted small">"Where people manage their account outside this app — your sign-in provider's own page (password, two-factor), a hosted service's account page: the apps link to it from the menu under one's name and from Settings → Account. An http or https address; empty: no link. What the link says, if not “Account at” and its address."</p>
+                <h4>"Public notes"</h4>
+                <label class="check public-notes-setting">
+                    <input type="checkbox" prop:checked=move || server.with(|s| s.public_notes)
+                        on:change=move |ev| {
+                            let on = event_target_checked(&ev);
+                            server.update(|s| s.public_notes = on);
+                            save(InstanceSettingsUpdate { public_notes: Some(on), ..Default::default() });
+                        }/>
+                    <span>"Owners can make notes public"
+                        <span class="muted small">" — anyone with a note's link can read it, without an account. Off: no new public links, and every one stops working until this is on again."</span></span>
+                </label>
+                <TakeDown/>
                 <h4>"Server"</h4>
                 <div class="limits server-settings">
                     <SettingField label="Attachment size (MiB)" server=server get=|s| s.max_attachment_mb set=|s, n| s.max_attachment_mb = n class="max-attachment-mb"/>
@@ -1565,6 +1577,78 @@ fn InstanceSettingsPanel(
                 <p class="muted small">"These take effect at once, without a restart. Sizes: the largest attachment, the largest encrypted change (the apps split bigger edits to fit) and the largest snapshot — a note's whole state, which also carries a change too big for one update (automatic: 16 × the update size, at least 32 MiB). Versions: how many each note's history keeps, and how often one person adds one. Something deleted for good can be undone for so many days (0: gone at once; a shorter time applies to what was deleted already, too), and its files stay in the file store that many days longer, so that a database backup restored finds them: keep them at least as long as your backups. Rate limits count per address: raise them when many people share one (an office); and per person, from all their devices and agents. Someone whose apps keep sending what that refuses — a script not waiting as told — is suspended for so many minutes. A new length of sign-ins applies from the next sign-in. Sharing is by invitation: an invitation waits so many days to be answered (at most 90). When sharing, the apps suggest people one already shares a vault or a note with; on a server for a family or a company, everyone, by name. Anyone else is invited by their e-mail address, and the server answers the same whether it has an account or not."</p>
             </div>
         })}
+    }
+}
+
+/// Take down a public link someone reported (docs/protocol.md §9): paste
+/// it; only its id goes to the server, never the key after `#`.
+#[component]
+fn TakeDown() -> impl IntoView {
+    let text = RwSignal::new(String::new());
+    let found = RwSignal::new(None::<AdminPublicLink>);
+    let err = RwSignal::new(None::<String>);
+    let look = move || {
+        err.set(None);
+        found.set(None);
+        let Some((id, _)) = notekpr_core::public::parse_address(&text.get_untracked()) else {
+            err.set(Some("That isn't a public link of a note.".into()));
+            return;
+        };
+        leptos::task::spawn_local(async move {
+            match api::get::<AdminPublicLink>(&format!("/admin/public/{id}")).await {
+                Ok(l) => found.set(Some(l)),
+                Err(e) if e.status == 404 => {
+                    err.set(Some("No such public link here (any more).".into()))
+                }
+                Err(e) => err.set(Some(e.message)),
+            }
+        });
+    };
+    let take_down = move |id: String| {
+        leptos::task::spawn_local(async move {
+            let asked = crate::ask::confirm("Take this public link down?")
+                .text("It stops working for everyone at once, and can't be made again. The vault's owners see in its activity log that an administrator took it down.")
+                .button("Take down")
+                .danger();
+            if !asked.await {
+                return;
+            }
+            match api::delete(&format!("/admin/public/{id}")).await {
+                Ok(()) => {
+                    found.set(None);
+                    text.set(String::new());
+                    state::success("Taken down.");
+                }
+                Err(e) => err.set(Some(e.message)),
+            }
+        });
+    };
+    view! {
+        <div class="take-down">
+            <div class="row">
+                <input class="input grow take-down-link" placeholder="A public link someone reported"
+                    prop:value=move || text.get() on:input=move |ev| text.set(event_target_value(&ev))
+                    on:keydown=move |ev| if ev.key() == "Enter" { look() }/>
+                <button class="btn small" on:click=move |_| look()>"Look up"</button>
+            </div>
+            {move || err.get().map(|e| view! { <p class="alert error small">{e}</p> })}
+            {move || found.get().map(|l| {
+                let id = l.id.clone();
+                view! {
+                    <div class="take-down-found">
+                        <span class="grow small">{format!(
+                            "A note of {}'s vault {} · made {} · {}",
+                            l.owner_name,
+                            l.vault_id,
+                            crate::util::date(l.created_at),
+                            crate::util::human_bytes(l.size.max(0) as u64),
+                        )}</span>
+                        <button class="btn small danger" on:click=move |_| take_down(id.clone())>"Take down"</button>
+                    </div>
+                }
+            })}
+            <p class="muted small">"Someone reports a public link: paste it here. The server can't read what it shows — open the link to see it. Only its id is sent here; you see whose vault it is in, and can suspend or disable that account in People."</p>
+        </div>
     }
 }
 

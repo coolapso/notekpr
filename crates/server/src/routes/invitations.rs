@@ -28,7 +28,7 @@ use crate::error::{AppError, AppResult, bad, conflict};
 use crate::repo;
 use crate::repo::invitations::Invitation;
 use crate::routes::me::notify_user;
-use crate::routes::shares::check_object;
+use crate::routes::shares::{PUBLIC_NO_EDITORS, check_object};
 use crate::routes::users::public_user;
 use crate::state::AppState;
 
@@ -258,6 +258,12 @@ pub async fn create(
             return Err(conflict(
                 "start sharing the note (give it a fresh key) first",
             ));
+        }
+        if let Some(o) = object
+            && req.role == Role::Editor
+            && repo::public::is_public(&mut *tx, &v, o).await?
+        {
+            return Err(conflict(PUBLIC_NO_EDITORS));
         }
         // Someone they know already in: said, as their apps list them. For
         // an address, nothing is said (it would tell whose it is): they

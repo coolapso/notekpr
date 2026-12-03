@@ -8,9 +8,9 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use notekpr_core::protocol::{
-    AdminClientInfo, AdminScope, AdminSettings, AdminStats, AdminUpdateUser, AdminUpdateVault,
-    AdminUser, AdminVault, Allowance, CreateAdminClient, CreatedAdminToken, InstanceSettingsUpdate,
-    PrincipalKind, UpdateAdminClient, UserEventKind,
+    AdminClientInfo, AdminPublicLink, AdminScope, AdminSettings, AdminStats, AdminUpdateUser,
+    AdminUpdateVault, AdminUser, AdminVault, Allowance, CreateAdminClient, CreatedAdminToken,
+    InstanceSettingsUpdate, ObjectEventKind, PrincipalKind, UpdateAdminClient, UserEventKind,
 };
 use serde::Deserialize;
 
@@ -326,6 +326,79 @@ pub async fn update_vault(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
+/// `GET /admin/public/{id}`: a public link someone reported (by the id in
+/// its address; the apps never send the part after `#`): whose it is, never
+/// what it says (docs/protocol.md §9).
+pub async fn public_link(
+    State(state): State<AppState>,
+    admin: Admin,
+    Path(id): Path<String>,
+) -> AppResult<Json<AdminPublicLink>> {
+    admin.require(AdminScope::Read)?;
+    if !notekpr_core::public::valid_link_id(&id) {
+        return Err(AppError::NotFound);
+    }
+    Ok(Json(
+        repo::public::for_admin(&state.db, &id)
+            .await?
+            .ok_or(AppError::NotFound)?,
+    ))
+}
+
+/// `DELETE /admin/public/{id}`: take a public link down — ended as when its
+/// owner turns it off, and recorded in its vault's activity log.
+pub async fn take_down_public_link(
+    State(state): State<AppState>,
+    admin: Admin,
+    Path(id): Path<String>,
+) -> AppResult<StatusCode> {
+    admin.require(AdminScope::Accounts)?;
+    if !notekpr_core::public::valid_link_id(&id) {
+        return Err(AppError::NotFound);
+    }
+    let l = {
+        let _w = state.write_lock.lock().await?;
+        let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+        let l = repo::public::get(&mut *tx, &id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let was_full = state.instance.vault_full(&mut *tx, &l.vault_id).await?;
+        repo::public::delete(&mut *tx, &id).await?;
+        // For the vault's owners and admins: by an administrator, not
+        // which one.
+        db::audit(
+            &mut *tx,
+            None,
+            None,
+            Some(&l.vault_id),
+            "public_link_taken_down",
+            Some(&l.object_id),
+            serde_json::json!({}),
+        )
+        .await;
+        tx.commit().await?;
+        storage_changed(&state, &l.vault_id, was_full).await;
+        l
+    };
+    state.hub.publish(
+        &l.vault_id,
+        VaultEvent::Object {
+            object_id: l.object_id.clone(),
+            event: ObjectEventKind::PublicChanged,
+        },
+    );
+    audit(
+        &state,
+        &admin,
+        None,
+        "admin.take_down_public_link",
+        Some(&id),
+        serde_json::json!({ "vault_id": l.vault_id }),
+    )
+    .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn stats(State(state): State<AppState>, admin: Admin) -> AppResult<Json<AdminStats>> {
     admin.require(AdminScope::Read)?;
     Ok(Json(repo::stats::admin_stats(&state.db).await?))
@@ -359,6 +432,20 @@ pub async fn update_settings(
         let old = state.instance.settings();
         let was_full = state.instance.storage_full();
         let settings = state.instance.update(&state.db, &req).await?;
+        // Public notes allowed again: copies may have gone stale meanwhile,
+        // so each link shows nothing until its maker's apps put up a new
+        // one (docs/protocol.md §5.7); they hear it from `public_changed`.
+        if !old.public_notes && settings.public_notes {
+            for (vault_id, object_id) in repo::public::forget_copies(&state.db).await? {
+                state.hub.publish(
+                    &vault_id,
+                    VaultEvent::Object {
+                        object_id,
+                        event: ObjectEventKind::PublicChanged,
+                    },
+                );
+            }
+        }
         if state.instance.storage_full() != was_full {
             crate::sync::server_storage_changed(&state).await?;
         } else if !was_full {

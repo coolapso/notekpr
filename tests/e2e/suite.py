@@ -1434,6 +1434,81 @@ def test_note_sharing(env):
         b.close()
 
 
+def test_public_notes(env):
+    """A note made public: its link opens it in a browser that isn't signed
+    in, with the picture it shows; the page follows the note; turned off,
+    the link stops working."""
+    a, c = Browser(), Browser()
+    try:
+        signup(a, uniq("rosa"))
+        new_note(a, "Garden plan", "Tulips first" + KEYS["enter"])
+        # A picture in it, pasted as the app takes files.
+        a.js("""
+            const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+            const dt = new DataTransfer();
+            dt.items.add(new File([png], 'bed.png', {type: 'image/png'}));
+            document.querySelector('.ed').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));
+        """)
+        a.wait("return document.querySelector('.ed').textContent.includes('![[bed.png]]')", 15, "the picture is embedded")
+        a.wait("return Object.keys(localStorage).filter(k => k.startsWith('notekpr.pending.')).length === 0", 15, "the note is sent")
+        a.click(".note-head button[title='Share this note']")
+        a.find(".public-link .make-public", 10)
+        a.click(".public-link .make-public")
+        asked = a.answer()
+        check("without an account" in asked and "comments" in asked, "making a note public says what anyone with the link gets")
+        a.wait("return (document.querySelector('.public-address') || {}).value", 15, "the link")
+        link = a.js("return document.querySelector('.public-address').value")
+        a.shot("public-link-dialog")
+        check("/p/" in link and "#" in link, "the link has the note's id and, after #, its key")
+        a.chord(KEYS["escape"])
+        a.find(".tree-item .public-mark", 10)
+        check(True, "the tree marks the note as public")
+
+        # Someone who isn't signed in anywhere: the link works at once.
+        c.go(link)
+        c.find_text(".public-title", "Garden plan", 20)
+        check(True, "the link works as soon as it is handed out")
+        c.wait("return document.querySelector('.public-note .reading').textContent.includes('Tulips first')", 15, "its text")
+        c.wait("return !!document.querySelector('.public-note .reading img[src^=\"blob:\"]')", 15, "its picture, decrypted")
+        check(not c.js("return document.querySelector('.sidebar, .auth, .login')"), "no sign-in and nothing of the app around it")
+        c.shot("public-note")
+        check(True, "anyone with the link reads the note and sees its picture")
+
+        # The page follows the note.
+        a.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")
+        a.keys(KEYS["enter"] + "Then roses")
+        def updated():
+            # (The same address again only moves to its # part: reload.)
+            c.js("location.reload()")
+            c.find(".public-title", 20)
+            return "Then roses" in (c.js("return document.querySelector('.public-note .reading').textContent") or "")
+        deadline = time.time() + 30
+        while not updated():
+            if time.time() > deadline:
+                raise AssertionError("the public page didn't follow the note")
+            time.sleep(1)
+        check(True, "a change shows on the public page within seconds")
+
+        # Without the key, or turned off: nothing.
+        c.go(link.split("#")[0])
+        c.find_text(".public-message h1", "This link is incomplete", 15)
+        check(True, "a link without its key says so")
+        a.click(".note-head button[title^='Shared individually or public']")
+        a.click(".public-link .turn-off-public")
+        a.answer()
+        a.find(".public-link .make-public", 10)
+        c.go(link)
+        c.js("location.reload()")
+        c.find_text(".public-message h1", "There's nothing here", 15)
+        check(True, "turned off, the link stops working")
+        # (Reading a link turned off is a 404: how the page knows.)
+        unexpected = [l for l in c.logs() or [] if l.get("level") == "SEVERE" and "/api/v1/public/" not in l.get("message", "")]
+        check(not severe_logs(a) and not unexpected, "no browser errors")
+    finally:
+        a.close()
+        c.close()
+
+
 def test_tables(env):
     b = Browser()
     try:
@@ -4401,7 +4476,7 @@ def test_app_sign_in(env):
             app.shutdown()
 
 
-TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
+TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
 
 
 def main():

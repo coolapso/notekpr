@@ -70,6 +70,13 @@ pub fn frontmatter_len(text: &str) -> Option<usize> {
 }
 
 pub fn analyze(text: &str) -> NoteInfo {
+    analyze_with(text, false)
+}
+
+/// [`analyze`], also reading lines indented as code (`indented`): in a
+/// nested list they are the list's (what a public copy rewrites,
+/// `crate::public`, misses nothing that way).
+pub(crate) fn analyze_with(text: &str, indented: bool) -> NoteInfo {
     let mut info = NoteInfo::default();
     let mut body_start = 0;
     if let Some(len) = frontmatter_len(text) {
@@ -100,7 +107,7 @@ pub fn analyze(text: &str) -> NoteInfo {
             fence = Some(f);
             continue;
         }
-        if line.starts_with("    ") || line.starts_with('\t') {
+        if !indented && (line.starts_with("    ") || line.starts_with('\t')) {
             // Indented code block (approximation: only outside lists matters rarely).
             continue;
         }
@@ -304,7 +311,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 /// Where the raw HTML (tags and comments) in `line` is.
-fn html_ranges(line: &str) -> Vec<(usize, usize)> {
+pub(crate) fn html_ranges(line: &str) -> Vec<(usize, usize)> {
     let b = line.as_bytes();
     let mut out = vec![];
     let mut i = 0;

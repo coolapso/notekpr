@@ -965,6 +965,30 @@ or someone who commented on it — you don't see the vault's members, and
 nobody can mention you on a note shared with you. Viewers can comment unless
 the vault's owner turned it off.
 
+### Public notes
+
+An owner can make a note public: anyone with its link reads it in a
+browser, without an account ([protocol §5.7](protocol.md)).
+
+```sh
+notekpr publish Family "Recipes/Bread.md"       # prints its link (again: the same link)
+notekpr public-notes Family                     # the vault's public notes, and your links
+notekpr unpublish Family "Recipes/Bread.md"     # the link stops working at once
+```
+
+The link holds the key (after `#`): the server keeps the page encrypted.
+The page shows the note's name, its text and the pictures and files it
+shows — never its comments, history or anything else of the vault; links
+to other notes read as their text. Only the apps of the owner who made a
+link hold its keys, so only they keep its page current: `notekpr sync`
+puts up a new copy a few seconds after the note changes — whoever changed
+it —, and a command that changes a note (`write`, `mv`, …) does before it
+ends. Another owner sees that the note is public, and can `unpublish` it,
+but not print its link. `unpublish` then `publish` gives the note a new
+link; the old one never works again. A note shared on its own with someone
+outside the vault who can edit it can't be public (`share-note --role
+viewer`, or turn its link off, first). Quick notes are never public.
+
 ## 9. Export and import
 
 ```sh

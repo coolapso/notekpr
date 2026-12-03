@@ -138,6 +138,15 @@ pub struct Hub {
     /// command, say) would both open a new vault, and the second copy would
     /// replace the first along with what was written into it meanwhile.
     opening: Mutex<()>,
+    /// The public links this person made, kept current
+    /// (docs/protocol.md §5.7).
+    pub public: crate::public::Keeper,
+    /// A live connection runs ([`livesync`](crate::livesync)): it keeps the
+    /// public copies current as changes come; otherwise a command does
+    /// before it ends ([`Hub::settle_public`]).
+    live: AtomicBool,
+    /// Vaults a command changed, whose public copies it checks at its end.
+    public_dirty: std::sync::Mutex<BTreeSet<String>>,
 }
 
 fn lower(s: &str) -> String {
@@ -165,6 +174,9 @@ impl Hub {
             waiting_for_keys: Default::default(),
             edited: Default::default(),
             opening: Mutex::new(()),
+            public: Default::default(),
+            live: AtomicBool::new(false),
+            public_dirty: Default::default(),
         });
         hub.load(&opts).await?;
         if opts.catch_up && hub.is_online() {
@@ -546,6 +558,9 @@ impl Hub {
         if a.is_empty() {
             return;
         }
+        let objects: Vec<String> = a.objects.iter().cloned().collect();
+        self.public
+            .changed(vault_id, &objects, a.index_changed || !a.purged.is_empty());
         self.emit(HubEvent::Changed {
             vault_id: vault_id.to_string(),
             objects: a.objects.iter().cloned().collect(),
@@ -553,6 +568,31 @@ impl Hub {
             purged: a.purged.iter().cloned().collect(),
             local,
         });
+    }
+
+    /// A live connection runs from now on: it keeps public copies current.
+    pub fn set_live(&self) {
+        self.live.store(true, Ordering::Relaxed);
+    }
+
+    /// The end of a command: put up new copies of the public notes this
+    /// person made in the vaults it changed, once its changes are sent.
+    pub async fn settle_public(&self) {
+        let dirty: Vec<String> = std::mem::take(&mut *self.public_dirty.lock().unwrap())
+            .into_iter()
+            .collect();
+        for v in dirty {
+            let sent = match self.get(&v) {
+                Some(sv) => sv.lock().await.replica.pending.is_empty(),
+                None => false,
+            };
+            if !sent || !self.is_online() {
+                continue;
+            }
+            if let Err(e) = self.public.settle(self, &v).await {
+                ui::warn(&format!("could not update a public note's page: {e:#}"));
+            }
+        }
     }
 
     pub fn vault_ids(&self) -> Vec<String> {
@@ -777,6 +817,13 @@ impl Hub {
             for o in objects.iter().filter(|o| o.as_str() != INDEX_OBJECT_ID) {
                 edited.insert((vault_id.to_string(), o.clone()), now);
             }
+        }
+        self.public.changed(vault_id, &objects, index_changed);
+        if !self.live.load(Ordering::Relaxed) {
+            self.public_dirty
+                .lock()
+                .unwrap()
+                .insert(vault_id.to_string());
         }
         self.emit(HubEvent::Changed {
             vault_id: vault_id.to_string(),

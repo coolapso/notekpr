@@ -352,6 +352,8 @@ pub struct Ui {
     pub sidebar: RwSignal<bool>,
     pub mode: RwSignal<ViewMode>,
     pub prefs_rev: RwSignal<u64>,
+    /// Bumped when which notes are public changes (`state::public`).
+    pub public_rev: RwSignal<u64>,
     pub ui_prefs: RwSignal<UiPrefs>,
     /// Side panel shown as an overlay on narrow screens (not persisted).
     pub panel_overlay: RwSignal<bool>,
@@ -416,6 +418,7 @@ pub fn init_ui() -> Ui {
         sidebar: RwSignal::new(false),
         mode: RwSignal::new(mode),
         prefs_rev: RwSignal::new(0),
+        public_rev: RwSignal::new(0),
         ui_prefs: RwSignal::new(p),
         panel_overlay: RwSignal::new(false),
         warning: RwSignal::new(None),
@@ -582,6 +585,11 @@ pub struct Prefs {
     /// back to them (`memberlog::check_owner_proof`).
     #[serde(default)]
     pub share_roots: BTreeMap<String, String>,
+    /// Public links (docs/protocol.md §5.7) this person turned off, or
+    /// saw end: their apps never put up a copy under them again, whatever
+    /// the server says. Never dropped by another copy (`keep_trust`).
+    #[serde(default)]
+    pub public_links_off: Vec<String>,
     /// Goes up with every save. Inside the encryption, so the server can't
     /// change it: an older copy it hands out (e.g. one without a pin) is
     /// noticed and not used [W-M10].
@@ -713,6 +721,16 @@ pub struct Core {
     /// Started from this browser's offline data; the normal checks run when
     /// the server is reachable again (`offline::finish_online`).
     pub offline_start: bool,
+    /// Vaults' public notes (docs/protocol.md §5.7), as last listed.
+    pub public: BTreeMap<String, Vec<notekpr_core::protocol::PublicLinkInfo>>,
+    /// The keys of the public links this person made, by link id.
+    pub public_keys: BTreeMap<String, notekpr_core::public::LinkKeys>,
+    /// What each of those links' copy shows, as stored.
+    pub public_known: BTreeMap<String, notekpr_core::public::PublicNote>,
+    /// Their notes to check: (vault, note) → (when, first change waiting).
+    pub public_due: BTreeMap<(String, String), (f64, f64)>,
+    /// The check runs ([`public::changed`]).
+    pub public_pump: bool,
 }
 
 impl Core {
@@ -750,6 +768,7 @@ mod nav;
 mod offline;
 mod prefs;
 mod presence;
+pub mod public;
 mod session;
 mod shares;
 mod sync;

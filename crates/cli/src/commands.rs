@@ -38,6 +38,9 @@ pub struct Ctx {
     pub detached: bool,
     /// Run by that process for another one ([`control`]): use its hub.
     pub attached: Option<Arc<Hub>>,
+    /// The hubs the command opened, which keep public copies current
+    /// before it ends ([`Hub::settle_public`]).
+    pub hubs: Arc<std::sync::Mutex<Vec<Arc<Hub>>>>,
 }
 
 impl Ctx {
@@ -81,7 +84,11 @@ impl Ctx {
             detached: self.detached,
             quick_notes,
         };
-        Hub::start(self.session()?, opts).await
+        let hub = Hub::start(self.session()?, opts).await?;
+        if !self.detached {
+            self.hubs.lock().unwrap().push(hub.clone());
+        }
+        Ok(hub)
     }
 
     fn print_json(&self, v: &impl Serialize) {
@@ -134,6 +141,7 @@ fn access(c: &Command) -> Access {
         | Command::Export { .. }
         | Command::Recover(_)
         | Command::NoteShares { .. }
+        | Command::PublicNotes { .. }
         | Command::Trash(TrashCmd::List { .. })
         | Command::Vault(VaultCmd::List) => Access::Read,
         Command::History(h) => match h.cmd {
@@ -334,14 +342,23 @@ pub async fn run_in(cli: Cli, dirs: Dirs) -> Result<()> {
         }
         Err(e) => return Err(e),
     };
+    let hubs: Arc<std::sync::Mutex<Vec<Arc<Hub>>>> = Default::default();
     let ctx = Ctx {
         dirs,
         profile: cli.profile.clone(),
         json: cli.json,
         detached,
         attached: None,
+        hubs: hubs.clone(),
     };
-    execute(ctx, cli.command).await
+    let done = execute(ctx, cli.command).await;
+    if done.is_ok() {
+        let opened: Vec<Arc<Hub>> = std::mem::take(&mut *hubs.lock().unwrap());
+        for hub in opened {
+            hub.settle_public().await;
+        }
+    }
+    done
 }
 
 /// Whether a command changes the profile's local copies (and so needs them
@@ -366,6 +383,7 @@ pub fn run_for_other(
             json: cli.json,
             detached: false,
             attached: Some(hub),
+            hubs: Default::default(),
         };
         ui::capture(stdin, cli.quiet, execute(ctx, cli.command)).await
     })
@@ -543,6 +561,59 @@ async fn execute(ctx: Ctx, command: Command) -> Result<()> {
                     crate::out!("Their key fingerprint: {fp} (matches the pinned one)")
                 }
                 _ => {}
+            }
+            Ok(())
+        }
+        Command::Publish { vault, path } => {
+            let hub = ctx.hub(&[&vault]).await?;
+            let v = hub.resolve(&vault).await?;
+            let address = crate::public::publish(&hub, &v, &path).await?;
+            if ctx.json {
+                ctx.print_json(&serde_json::json!({ "path": path, "link": address }));
+            } else {
+                crate::out!("{address}");
+                ui::status(&format!(
+                    "'{path}' is public: anyone with this link can read it. `notekpr unpublish` turns it off."
+                ));
+            }
+            Ok(())
+        }
+        Command::Unpublish { vault, path } => {
+            let hub = ctx.hub(&[&vault]).await?;
+            let v = hub.resolve(&vault).await?;
+            crate::public::unpublish(&hub, &v, &path).await?;
+            crate::out!("'{path}' isn't public any more: its link stopped working");
+            Ok(())
+        }
+        Command::PublicNotes { vault } => {
+            let hub = ctx.hub(&[&vault]).await?;
+            let v = hub.resolve(&vault).await?;
+            let list = crate::public::list(&hub, &v).await?;
+            if ctx.json {
+                let rows: Vec<_> = list
+                    .iter()
+                    .map(|l| {
+                        serde_json::json!({
+                            "path": l.path,
+                            "made_by": l.made_by,
+                            "updated_at": l.updated_at,
+                            "link": l.address,
+                        })
+                    })
+                    .collect();
+                ctx.print_json(&rows);
+            } else if list.is_empty() {
+                crate::out!("no public notes");
+            } else {
+                for l in list {
+                    crate::out!(
+                        "{}\t{}\t{}",
+                        l.path,
+                        l.made_by,
+                        l.address
+                            .unwrap_or_else(|| "(only its maker has the link)".into())
+                    );
+                }
             }
             Ok(())
         }

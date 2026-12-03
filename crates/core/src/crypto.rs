@@ -77,6 +77,13 @@ pub enum Purpose {
     DocKey = 10,
     /// Metadata (title) of an individually shared note.
     ObjectMeta = 11,
+    /// A note's public copy, under its public link's read key
+    /// (`crate::public`).
+    PublicCopy = 12,
+    /// One of a public copy's files, under the same key.
+    PublicFile = 13,
+    /// A public link's keys, sealed under its maker's account key.
+    PublicLink = 14,
 }
 
 impl Purpose {
@@ -93,6 +100,9 @@ impl Purpose {
             Purpose::Recovery => b"notekpr/v1/key/recovery",
             Purpose::DocKey => b"notekpr/v1/key/doc-key",
             Purpose::ObjectMeta => b"notekpr/v1/key/object-meta",
+            Purpose::PublicCopy => b"notekpr/v1/key/public-copy",
+            Purpose::PublicFile => b"notekpr/v1/key/public-file",
+            Purpose::PublicLink => b"notekpr/v1/key/public-link",
         }
     }
 }

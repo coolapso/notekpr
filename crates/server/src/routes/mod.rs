@@ -7,6 +7,7 @@ pub mod invitations;
 pub mod me;
 pub mod member_log;
 pub mod oauth;
+pub mod public;
 pub mod shares;
 pub mod sync;
 pub mod users;
@@ -165,6 +166,10 @@ pub(crate) fn routes(state: AppState, mount: Mount) -> Router {
         .route("/admin/vaults", get(admin::vaults))
         .route("/admin/vaults/{id}", patch(admin::update_vault))
         .route(
+            "/admin/public/{id}",
+            get(admin::public_link).delete(admin::take_down_public_link),
+        )
+        .route(
             "/admin/settings",
             get(admin::settings).patch(admin::update_settings),
         )
@@ -272,6 +277,22 @@ pub(crate) fn routes(state: AppState, mount: Mount) -> Router {
             patch(shares::update).delete(shares::remove),
         )
         .route("/shares", get(shares::shared_with_me))
+        .route(
+            "/vaults/{v}/objects/{o}/public",
+            post(public::create).delete(public::delete),
+        )
+        .route("/vaults/{v}/public", get(public::list))
+        .route("/public/{id}", get(public::read))
+        .route(
+            "/public/{id}/copy",
+            put(public::put_copy).layer(limit(Carries::Snapshot)),
+        )
+        .route(
+            "/public/{id}/files/{file}",
+            put(public::put_file)
+                .layer(limit(Carries::Attachment))
+                .get(public::read_file),
+        )
         .route(
             "/vaults/{v}/attachments/{id}",
             put(attachments::put)
@@ -383,13 +404,31 @@ pub(crate) fn routes(state: AppState, mount: Mount) -> Router {
         ));
     }
     app.layer(CompressionLayer::new())
+        .layer(from_fn(public_pages))
         .layer(from_fn(observe))
         .with_state(state)
 }
 
+/// Public notes' pages (`/p/…`, docs/protocol.md §5.7) are for whoever has
+/// the link, not for search engines.
+async fn public_pages(req: Request, next: Next) -> Response {
+    let public = req
+        .uri()
+        .path()
+        .starts_with(notekpr_core::public::PAGE_PREFIX);
+    let mut resp = next.run(req).await;
+    if public {
+        resp.headers_mut().insert(
+            HeaderName::from_static("x-robots-tag"),
+            HeaderValue::from_static("noindex, nofollow"),
+        );
+    }
+    resp
+}
+
 /// What still works while the server is read-only, besides reading:
 /// signing in and out, devices, revoking access (sessions, devices,
-/// agents), and administration (which turns read-only off). Everything else
+/// agents, public links), and administration (which turns read-only off). Everything else
 /// that changes something is refused, new routes included until they are
 /// added here. Sync pushes over the WebSocket are refused in `sync::push`.
 const WRITABLE_WHEN_READ_ONLY: &[(&str, &str)] = &[
@@ -411,8 +450,10 @@ const WRITABLE_WHEN_READ_ONLY: &[(&str, &str)] = &[
     ("POST", "/devices/{id}/activate"),
     ("DELETE", "/agents/{id}"),
     ("DELETE", "/agents/{id}/credentials/{client_id}"),
+    ("DELETE", "/vaults/{v}/objects/{o}/public"),
     ("PATCH", "/admin/users/{id}"),
     ("PATCH", "/admin/vaults/{id}"),
+    ("DELETE", "/admin/public/{id}"),
     ("PATCH", "/admin/settings"),
     ("POST", "/admin/clients"),
     ("PATCH", "/admin/clients/{id}"),

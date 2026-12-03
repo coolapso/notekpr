@@ -31,6 +31,7 @@ pub mod devices;
 pub mod invitations;
 pub mod keys;
 pub mod member_log;
+pub mod public;
 pub mod sessions;
 pub mod settings;
 pub mod shares;

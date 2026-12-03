@@ -40,6 +40,10 @@ fn epoch_of(b: &[u8]) -> AppResult<u32> {
     notekpr_core::crypto::sym_epoch(b).map_err(|_| bad("malformed ciphertext"))
 }
 
+/// Why a public note isn't shared on its own with an editor (protocol.md
+/// §5.7): they could link the vault's files into it, to be published.
+pub(crate) const PUBLIC_NO_EDITORS: &str = "a public note isn't shared on its own with someone who can edit it: share it as viewer, or turn its public link off first";
+
 pub(crate) fn check_object(o: &str) -> AppResult<()> {
     sync::validate_object_id(o)?;
     if o == INDEX_OBJECT_ID {
@@ -555,6 +559,9 @@ pub async fn add(
             "start sharing the note (set its document key) first",
         ));
     };
+    if req.role == Role::Editor && repo::public::is_public(&mut *tx, &v, &o).await? {
+        return Err(conflict(PUBLIC_NO_EDITORS));
+    }
     // A private key protects the note's history: sharing starts with a
     // fresh key first (see `apply_key_change`).
     if repo::shares::share_from(&mut *tx, &v, &o).await?.is_none() {
@@ -668,6 +675,9 @@ pub async fn update(
         let _w = state.write_lock.lock().await?;
         let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
         access::require_owner(&mut *tx, &v, &who.user_id).await?;
+        if req.role == Role::Editor && repo::public::is_public(&mut *tx, &v, &o).await? {
+            return Err(conflict(PUBLIC_NO_EDITORS));
+        }
         if repo::shares::set_role(&mut *tx, &v, &o, &u, &req.role).await? == 0 {
             return Err(AppError::NotFound);
         }

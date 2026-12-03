@@ -197,6 +197,10 @@ pub struct ServerInfo {
     /// ([`InstanceSettings::account_page_url`]): the apps link to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_page: Option<AccountPage>,
+    /// Owners can make notes public now (docs/protocol.md §5.7,
+    /// [`InstanceSettings::public_notes`]); absent on older servers.
+    #[serde(default)]
+    pub public_notes: bool,
 }
 
 /// A page where people manage their account elsewhere — a hosted service's
@@ -1043,6 +1047,92 @@ pub struct AcceptInvitationRequest {
     pub signature: Vec<u8>,
 }
 
+// ---------------------------------------------------------------- public links
+
+/// `POST /vaults/{v}/objects/{o}/public` (docs/protocol.md §5.7).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CreatePublicLink {
+    /// Derived from `verify_key` ([`crate::public::link_id`]).
+    pub id: String,
+    #[serde(with = "b64")]
+    pub verify_key: Vec<u8>,
+    /// The link's keys, sealed under its maker's account key.
+    #[serde(with = "b64")]
+    pub key_envelope: Vec<u8>,
+}
+
+/// A note's public link, as members see it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PublicLinkInfo {
+    pub object_id: String,
+    pub id: String,
+    pub created_by: String,
+    pub created_at: i64,
+    /// When its copy was last put up (none yet: readers get nothing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covers_seq: Option<i64>,
+    /// For whoever made it: its public key, its keys sealed for them, and
+    /// the ids of the files stored.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "b64::opt")]
+    pub verify_key: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "b64::opt")]
+    pub key_envelope: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<String>>,
+}
+
+/// `GET /vaults/{v}/public`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct PublicLinksResponse {
+    #[serde(default)]
+    pub links: Vec<PublicLinkInfo>,
+}
+
+/// `PUT /public/{id}/copy`.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct PublicCopyUpdate {
+    #[serde(with = "b64")]
+    pub copy: Vec<u8>,
+    #[serde(with = "b64")]
+    pub signature: Vec<u8>,
+    /// The ids of the files it names, each stored already.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// How far in the vault's log the maker's app was.
+    pub covers_seq: i64,
+}
+
+/// `GET /public/{id}`: what anyone with the link gets.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct PublicCopyResponse {
+    pub id: String,
+    #[serde(with = "b64")]
+    pub verify_key: Vec<u8>,
+    #[serde(with = "b64")]
+    pub copy: Vec<u8>,
+    #[serde(with = "b64")]
+    pub signature: Vec<u8>,
+    pub updated_at: i64,
+}
+
+/// `GET /admin/public/{id}`: a reported link, for an administrator.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct AdminPublicLink {
+    pub id: String,
+    pub vault_id: String,
+    pub object_id: String,
+    pub owner_id: String,
+    pub owner_name: String,
+    pub created_by: String,
+    pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+    /// What its copy and files take (bytes).
+    pub size: i64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ObjectEventKind {
@@ -1054,6 +1144,9 @@ pub enum ObjectEventKind {
     /// The caller can no longer access this note.
     AccessRevoked,
     Deleted,
+    /// Its public link was made, turned off, taken down or given a new copy
+    /// (docs/protocol.md §5.7): vault members only.
+    PublicChanged,
     /// An event from a newer release: apps reload what they know of the note.
     #[serde(other)]
     Other,
@@ -1598,6 +1691,9 @@ pub struct AdminStats {
     pub updates: i64,
     pub snapshots: i64,
     pub attachments: i64,
+    /// Public links (docs/protocol.md §5.7); absent from older servers.
+    #[serde(default)]
+    pub public_links: i64,
     /// Bytes the database uses (freed pages not counted): what
     /// [`InstanceSettings::max_storage_mb`] is compared with.
     pub storage_bytes: i64,
@@ -1763,6 +1859,10 @@ fn default_invitations_pending() -> Limit {
     Limit::Max(DEFAULT_INVITATIONS_PENDING)
 }
 
+fn default_public_notes() -> bool {
+    true
+}
+
 fn default_invitations_per_day() -> Limit {
     Limit::Max(DEFAULT_INVITATIONS_PER_DAY)
 }
@@ -1871,6 +1971,11 @@ pub struct InstanceSettings {
     pub auto_suspend_minutes: u32,
     /// Whom the apps suggest when sharing.
     pub user_directory: UserDirectory,
+    /// Owners may make notes public (docs/protocol.md §5.7). Off: no new
+    /// links or copies, and every link shows nothing; on again, each shows
+    /// nothing until its maker's apps put up a new copy.
+    #[serde(default = "default_public_notes")]
+    pub public_notes: bool,
     /// Invitations a person may have out at once, not answered yet (§5.6).
     #[serde(default = "default_invitations_pending")]
     pub invitations_pending: Limit,
@@ -1926,6 +2031,7 @@ impl Default for InstanceSettings {
             writes_per_day_mb: Limit::Unlimited,
             auto_suspend_minutes: 60,
             user_directory: UserDirectory::Private,
+            public_notes: true,
             invitations_pending: default_invitations_pending(),
             invitations_per_day: default_invitations_per_day(),
             invitation_days: 14,
@@ -1993,6 +2099,8 @@ pub struct InstanceSettingsUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_directory: Option<UserDirectory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_notes: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invitations_pending: Option<Limit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invitations_per_day: Option<Limit>,
@@ -2049,6 +2157,7 @@ impl InstanceSettings {
             writes_per_day_mb,
             auto_suspend_minutes,
             user_directory,
+            public_notes,
             invitations_pending,
             invitations_per_day,
             invitation_days,
@@ -2073,6 +2182,7 @@ impl InstanceSettings {
         self.writes_per_day_mb = writes_per_day_mb.unwrap_or(self.writes_per_day_mb);
         self.auto_suspend_minutes = auto_suspend_minutes.unwrap_or(self.auto_suspend_minutes);
         self.user_directory = user_directory.unwrap_or(self.user_directory);
+        self.public_notes = public_notes.unwrap_or(self.public_notes);
         self.invitations_pending = invitations_pending.unwrap_or(self.invitations_pending);
         self.invitations_per_day = invitations_per_day.unwrap_or(self.invitations_per_day);
         self.invitation_days = invitation_days.unwrap_or(self.invitation_days);

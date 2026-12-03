@@ -711,6 +711,14 @@ async fn forward(
             // A note deleted for good (or brought back) is shared with
             // nobody: they hear `access_revoked` instead.
             (Some(_), VaultEvent::Purged { .. } | VaultEvent::Restored { .. }) => continue,
+            // Whether the note is public is the vault members' to know.
+            (
+                Some(_),
+                VaultEvent::Object {
+                    event: ObjectEventKind::PublicChanged,
+                    ..
+                },
+            ) => continue,
             (Some(_), _) => None,
         };
         if let Some(seq) = seq {

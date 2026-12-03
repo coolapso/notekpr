@@ -646,6 +646,10 @@ pub(super) fn on_synced(vault_id: &str, head: i64) {
     if first_sync {
         let v = vault_id.to_string();
         leptos::task::spawn_local(async move { crate::actions::forget_erased(&v).await });
+        // Its public notes; ours checked now that we have caught up.
+        if step(|c| super::shares::is_member(c, vault_id)) {
+            leptos::task::spawn_local(super::public::load(vault_id.to_string()));
+        }
     }
     // Caught up: files of the quick notes no note links to go.
     if step(|c| c.is_quick_notes(vault_id)) {
@@ -1213,6 +1217,8 @@ pub(super) fn on_vault_event(vault_id: String, event: VaultEventKind) {
                     if owner && event == VaultEventKind::MembersChanged {
                         crate::actions::grant_missing_keys(&vault_id).await;
                     }
+                    // Links end with their maker's ownership.
+                    super::public::load(vault_id).await;
                 }
             });
         }
@@ -1250,6 +1256,13 @@ pub fn after_apply(vault_id: &str, applied: engine::Applied) {
     let ui = ui();
     let (content, index, open, library) = step(|c| {
         crate::cache::note_applied(c, vault_id, &applied);
+        let notes: Vec<String> = applied.objects.iter().cloned().collect();
+        super::public::changed(
+            c,
+            vault_id,
+            &notes,
+            applied.index_changed || !applied.purged.is_empty(),
+        );
         let open = c
             .editor
             .as_ref()
@@ -1382,6 +1395,12 @@ pub fn local_update(c: &mut Core, vault_id: &str, object_id: &str, update: Vec<u
         return;
     }
     crate::cache::note_local(c, vault_id, object_id);
+    super::public::changed(
+        c,
+        vault_id,
+        &[object_id.to_string()],
+        object_id == notekpr_core::protocol::INDEX_OBJECT_ID,
+    );
     schedule_flush(c);
 }
 

@@ -25,17 +25,25 @@ struct Row {
     has_children: bool,
     /// A note shared individually with people outside the vault.
     shared: bool,
+    /// A note anyone with its link can read (docs/protocol.md §5.7).
+    public: bool,
     icon: Option<state::EntryIcon>,
     /// Another app's drawing file, shown as a drawing.
     other_apps: bool,
 }
 
 fn build_rows(vault: &str, expanded: &BTreeSet<String>) -> Vec<Row> {
-    let (entries, shared, other_apps): (_, BTreeSet<String>, BTreeSet<String>) = state::step(|c| {
+    type Ids = BTreeSet<String>;
+    let (entries, shared, public, other_apps): (_, Ids, Ids, Ids) = state::step(|c| {
         let shared = c
             .replicas
             .get(vault)
             .map(|r| r.shared.clone())
+            .unwrap_or_default();
+        let public = c
+            .public
+            .get(vault)
+            .map(|l| l.iter().map(|l| l.object_id.clone()).collect())
             .unwrap_or_default();
         let entries = c.live_entries(vault);
         let other_apps = entries
@@ -43,7 +51,7 @@ fn build_rows(vault: &str, expanded: &BTreeSet<String>) -> Vec<Row> {
             .filter(|e| crate::drawings::is_other_apps_entry(c, vault, e))
             .map(|e| e.id.clone())
             .collect();
-        (entries, shared, other_apps)
+        (entries, shared, public, other_apps)
     });
     let children = order::tree(&entries);
     let mut out = Vec::new();
@@ -51,6 +59,7 @@ fn build_rows(vault: &str, expanded: &BTreeSet<String>) -> Vec<Row> {
         children: &children,
         expanded,
         shared: &shared,
+        public: &public,
         other_apps: &other_apps,
     };
     walk.rows("", 0, &mut out);
@@ -62,6 +71,7 @@ struct Walk<'a> {
     children: &'a BTreeMap<String, Vec<order::Child>>,
     expanded: &'a BTreeSet<String>,
     shared: &'a BTreeSet<String>,
+    public: &'a BTreeSet<String>,
     other_apps: &'a BTreeSet<String>,
 }
 
@@ -84,6 +94,7 @@ impl Walk<'_> {
                 expanded,
                 has_children: folder && self.children.get(&c.path).is_some_and(|l| !l.is_empty()),
                 shared: !folder && e.is_some_and(|e| self.shared.contains(&e.id)),
+                public: !folder && e.is_some_and(|e| self.public.contains(&e.id)),
                 icon: e.and_then(state::EntryIcon::of),
                 other_apps: e.is_some_and(|e| self.other_apps.contains(&e.id)),
             });
@@ -183,6 +194,7 @@ pub fn Tree(vault: String) -> impl IntoView {
     let v_rows = vault.clone();
     let rows = Memo::new(move |_| {
         ui.tree_rev.get();
+        ui.public_rev.track();
         // A note's front matter can make it Obsidian's drawing.
         ui.content_rev.track();
         build_rows(&v_rows, &expanded.get())
@@ -340,6 +352,7 @@ pub fn Tree(vault: String) -> impl IntoView {
                                         {super::entry_icon(row2.icon.clone(), icon)}
                                         <span class="name">{name}</span>
                                         {row2.shared.then(|| view! { <span class="shared-mark" title="Shared individually with people outside the vault"><Icon name="users"/></span> })}
+                                        {row2.public.then(|| view! { <span class="shared-mark public-mark" title="Public: anyone with its link can read it"><Icon name="globe"/></span> })}
                                     </button>
                                 }.into_any()
                         }}

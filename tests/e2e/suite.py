@@ -383,8 +383,11 @@ def test_devices_and_recovery(env):
         asked = b3.answer()
         check("Forget this browser?" in asked and "recovery key" in asked, "forgetting the browser asks first, in the app's own dialog")
         b3.find(".dev-box input", 15)
-        check(b3.js("return Object.keys(localStorage).filter(k => k.startsWith('notekpr.device.') || k.startsWith('notekpr.pending.') || k.startsWith('notekpr.newkeys.') || k.startsWith('notekpr.head.')).length") == 0,
-              "forgetting the browser deletes its device key and sync data")
+        # (The sign-in page shows once signed out; the keys go right after,
+        # once the offline data is cleared.)
+        b3.wait("return Object.keys(localStorage).filter(k => k.startsWith('notekpr.device.') || k.startsWith('notekpr.pending.') || k.startsWith('notekpr.newkeys.') || k.startsWith('notekpr.head.')).length === 0",
+                15, "the device key and sync data to be deleted")
+        check(True, "forgetting the browser deletes its device key and sync data")
         b3.type(".dev-box input", name)
         b3.click(".dev-box button[type=submit]")
         b3.find_text(".auth-card button", "Approve from another device", 15)

@@ -3,6 +3,10 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+/// Where the apps' Feedback link goes unless the operator says otherwise:
+/// the feedback page of notekpr's makers (their account app's).
+pub const FEEDBACK_URL: &str = "https://account.notekpr.md/account/feedback";
+
 #[derive(Parser, Debug)]
 #[command(
     name = "notekpr-server",
@@ -218,6 +222,17 @@ pub struct Config {
     )]
     pub oidc_display_name: String,
 
+    /// Where the apps' Feedback link goes (the menu under one's name): by
+    /// default the feedback page of notekpr's makers, where people vote on
+    /// features and write to them. An http or https address; empty: no link.
+    #[arg(
+        long,
+        env = "NOTEKPR_FEEDBACK_URL",
+        default_value = FEEDBACK_URL,
+        global = true
+    )]
+    pub feedback_url: String,
+
     /// DEVELOPMENT ONLY: allow signing in as any user name without OIDC.
     #[arg(long, env = "NOTEKPR_DEV_MODE", default_value_t = false, global = true)]
     pub dev_mode: bool,
@@ -302,6 +317,13 @@ pub struct Config {
 impl Config {
     pub fn oidc_enabled(&self) -> bool {
         self.oidc_issuer.is_some() && self.oidc_client_id.is_some()
+    }
+
+    /// The address the apps' Feedback link goes to, if there is one and
+    /// it's a plain web address.
+    pub fn feedback_url(&self) -> Option<&str> {
+        let url = self.feedback_url.trim();
+        notekpr_core::protocol::account_page_host(url).map(|_| url)
     }
 
     pub fn public_url(&self) -> String {

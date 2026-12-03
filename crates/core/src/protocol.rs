@@ -201,6 +201,11 @@ pub struct ServerInfo {
     /// [`InstanceSettings::public_notes`]); absent on older servers.
     #[serde(default)]
     pub public_notes: bool,
+    /// Where people tell notekpr's makers what they think, unless the
+    /// server's operator turned the link off (`NOTEKPR_FEEDBACK_URL`): the
+    /// apps link to it. Absent on older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feedback_url: Option<String>,
 }
 
 /// A page where people manage their account elsewhere — a hosted service's

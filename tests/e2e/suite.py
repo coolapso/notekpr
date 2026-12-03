@@ -3895,6 +3895,15 @@ def test_admin(env):
         text, href = account_page("https://auth.example.org/", "")
         check(text.startswith("Account at auth.example.org") and href == "https://auth.example.org/",
               "administrators link an account page elsewhere: in everyone's menu, saying where it goes")
+        # Feedback, below it: to notekpr's makers unless the server's
+        # operator says otherwise (NOTEKPR_FEEDBACK_URL).
+        check(b.js("""const m = [...document.querySelectorAll('.sb-user .menu > *')];
+                      const at = c => m.findIndex(e => e.classList.contains(c));
+                      return at('feedback-page') === at('account-page') + 1;""")
+              and b.text(".menu .feedback-page").startswith("Feedback")
+              and b.js("return document.querySelector('.menu .feedback-page').getAttribute('href')")
+              == "https://account.notekpr.md/account/feedback",
+              "the menu under one's name has a Feedback link, below the account page's")
         b.shot("account-page-menu")
         text, _ = account_page("https://auth.example.org/", "Password & 2FA")
         check(text.startswith("Password & 2FA"), "and what the link says")

@@ -189,6 +189,7 @@ web app or over the admin API without a restart.
 | `--oidc-allow-unverified-email` / `NOTEKPR_OIDC_ALLOW_UNVERIFIED_EMAIL` | `false` | also accept e-mail addresses the provider doesn't mark `email_verified` |
 | `--oidc-scopes` / `NOTEKPR_OIDC_SCOPES` | `openid profile email` | requested scopes |
 | `--oidc-display-name` / `NOTEKPR_OIDC_DISPLAY_NAME` | `Single sign-on` | login button label |
+| `--feedback-url` / `NOTEKPR_FEEDBACK_URL` | `https://account.notekpr.md/account/feedback` | where *Feedback*, in the menu under one's name, goes: by default the feedback page of notekpr's makers, where people vote on features and write to them (signed in there; without an account there, people still see the features, and how to have their say on GitHub instead; the server sends nothing). An `http` or `https` address of your own, or empty for no link |
 | `--dev-mode` / `NOTEKPR_DEV_MODE` | `false` | **development only**: password-less login as any user name (§9) |
 | `--dev-mode-anywhere` / `NOTEKPR_DEV_MODE_ANYWHERE` | `false` | allow dev mode on a non-loopback address, with an https URL or with OIDC (§9) |
 | `--admin` / `NOTEKPR_ADMINS` | empty | comma-separated `issuer\|subject` (or `dev:<name>`) administrators |

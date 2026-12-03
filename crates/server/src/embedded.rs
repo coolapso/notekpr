@@ -181,6 +181,7 @@ fn config(data_dir: PathBuf, listen: SocketAddr, origin: &str) -> Config {
         oidc_ca_file: None,
         oidc_allow_unverified_email: false,
         oidc_display_name: String::new(),
+        feedback_url: crate::config::FEEDBACK_URL.to_string(),
         dev_mode: false,
         dev_mode_anywhere: false,
         demo_resets_at: None,

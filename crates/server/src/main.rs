@@ -245,6 +245,11 @@ async fn serve(config: Config) -> anyhow::Result<()> {
              (NOTEKPR_OIDC_ISSUER / NOTEKPR_OIDC_CLIENT_ID), or --dev-mode for local development"
         );
     }
+    if !config.feedback_url.trim().is_empty() && config.feedback_url().is_none() {
+        bail!(
+            "--feedback-url (NOTEKPR_FEEDBACK_URL) is an http or https address with a plain host, or empty for no Feedback link"
+        );
+    }
     if config.demo_resets_at.is_some() && !config.dev_mode {
         bail!("--demo-resets-at is for demos: it needs --dev-mode");
     }

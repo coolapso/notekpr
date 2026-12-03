@@ -392,6 +392,16 @@ pub fn account_page() -> Option<AccountPage> {
         .filter(|p| notekpr_core::protocol::account_page_host(&p.url).is_some())
 }
 
+/// Where the server sends people to say what they think of notekpr, if it
+/// does: a plain web address (checked here, as it becomes a link). The
+/// desktop app opens it in the browser.
+pub fn feedback_url() -> Option<String> {
+    ui().server
+        .get()
+        .and_then(|s| s.feedback_url)
+        .filter(|u| notekpr_core::protocol::account_page_host(u).is_some())
+}
+
 /// Connection / sync status indicator.
 #[component]
 pub fn SyncStatus() -> impl IntoView {

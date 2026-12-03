@@ -401,6 +401,9 @@ notes](writing.md) and [Drawings](drawings.md).
   sign-in provider's own page, a hosted service's account page —, set by
   the administrators with what it says: in the menu under one's name, in
   Settings → Account and in `notekpr status`.
+* *Feedback*, in the menu under one's name: a link to the feedback page of
+  notekpr's makers, to vote on features and write to them. The server's
+  operator can point it elsewhere or turn it off (`NOTEKPR_FEEDBACK_URL`).
 * Instance settings that change without a restart (flags only for what the
   server needs to start): limits on accounts,
   agents and vaults, vaults, agents and quick notes per person (with each

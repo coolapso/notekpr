@@ -43,6 +43,7 @@ pub async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
         app_sign_in: state.oidc.is_some(),
         account_page: AccountPage::from_settings(&settings),
         public_notes: settings.public_notes,
+        feedback_url: state.config.feedback_url().map(str::to_string),
         demo_resets_at: state
             .config
             .demo_resets_at

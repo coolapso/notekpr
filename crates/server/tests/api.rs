@@ -1307,6 +1307,32 @@ async fn a_demo_says_when_it_resets() {
 }
 
 #[tokio::test]
+async fn the_feedback_link_is_the_operators_to_change_or_turn_off() {
+    let srv = start().await;
+    let info: ServerInfo = Api::new(&srv.base).get("/info").await;
+    assert_eq!(
+        info.feedback_url.as_deref(),
+        Some(notekpr_server::config::FEEDBACK_URL)
+    );
+    let srv = start_with(|c| c.feedback_url = " https://feedback.example.org/ ".into()).await;
+    let info: ServerInfo = Api::new(&srv.base).get("/info").await;
+    assert_eq!(
+        info.feedback_url.as_deref(),
+        Some("https://feedback.example.org/")
+    );
+    // Empty: no link; and nothing but a plain web address becomes one.
+    for off in [
+        "",
+        "javascript:alert(1)",
+        "https://us@feedback.example.org/",
+    ] {
+        let srv = start_with(|c| c.feedback_url = off.into()).await;
+        let info: ServerInfo = Api::new(&srv.base).get("/info").await;
+        assert_eq!(info.feedback_url, None, "{off:?}");
+    }
+}
+
+#[tokio::test]
 async fn backup_and_restore_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("live");

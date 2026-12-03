@@ -380,14 +380,10 @@ fn scan_links(masked: &str, orig: &str, line_off: usize, out: &mut Vec<Link>) {
         if b[i] == b']' && b.get(i + 1) == Some(&b'(') {
             // Find matching '[' backwards on this line.
             if let Some(open) = masked[..i].rfind('[')
-                && let Some(close_rel) = masked[i + 2..].find(')')
+                && let Some((dest, close_rel)) = destination(&masked.as_bytes()[i + 2..])
             {
-                let raw_target = orig[i + 2..i + 2 + close_rel].trim();
-                let raw_target = raw_target
-                    .split_once(' ')
-                    .map(|(t, _)| t)
-                    .unwrap_or(raw_target);
-                let raw_target = raw_target.trim_start_matches('<').trim_end_matches('>');
+                let raw_target = unescape(&orig[i + 2 + dest.start..i + 2 + dest.end]);
+                let raw_target = raw_target.as_str();
                 if is_internal_target(raw_target) {
                     let embed = open > 0 && b[open - 1] == b'!';
                     let decoded = percent_decode(raw_target);
@@ -413,6 +409,83 @@ fn scan_links(masked: &str, orig: &str, line_off: usize, out: &mut Vec<Link>) {
         }
         i += 1;
     }
+}
+
+/// In what follows a link's `](`: where its destination is (without its
+/// `<…>`) and where the `)` closing the link is. As CommonMark reads it: a
+/// destination holds balanced and escaped parentheses (`a(b)c`, `a\(b`),
+/// or anything but `>` in `<…>`; a title in quotes or parentheses may
+/// follow it.
+fn destination(b: &[u8]) -> Option<(std::ops::Range<usize>, usize)> {
+    let spaces = |mut j: usize| {
+        while j < b.len() && matches!(b[j], b' ' | b'\t') {
+            j += 1;
+        }
+        j
+    };
+    let mut j = spaces(0);
+    let dest = if b.get(j) == Some(&b'<') {
+        let start = j + 1;
+        j = start;
+        while j < b.len() && b[j] != b'>' {
+            j += if b[j] == b'\\' { 2 } else { 1 };
+        }
+        if j >= b.len() {
+            return None;
+        }
+        j += 1;
+        start..j - 1
+    } else {
+        let start = j;
+        let mut depth = 0usize;
+        while j < b.len() {
+            match b[j] {
+                b'\\' => {
+                    j += 2;
+                    continue;
+                }
+                b'(' => depth += 1,
+                b')' if depth == 0 => break,
+                b')' => depth -= 1,
+                b' ' | b'\t' => break,
+                _ => {}
+            }
+            j += 1;
+        }
+        start..j.min(b.len())
+    };
+    j = spaces(j);
+    match *b.get(j)? {
+        b')' => Some((dest, j)),
+        q @ (b'"' | b'\'' | b'(') => {
+            let close = if q == b'(' { b')' } else { q };
+            j += 1;
+            while j < b.len() && b[j] != close {
+                j += if b[j] == b'\\' { 2 } else { 1 };
+            }
+            j = spaces(j + 1);
+            (b.get(j) == Some(&b')')).then_some((dest, j))
+        }
+        _ => None,
+    }
+}
+
+/// A destination as written, its backslash escapes undone (`a\(b` is `a(b`).
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && let Some(&n) = chars.peek()
+            && n.is_ascii_punctuation()
+        {
+            out.push(n);
+            chars.next();
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Whether a Markdown link target refers to another file in the vault.
@@ -780,6 +853,29 @@ mod tests {
         assert_eq!(percent_decode("%%41"), "%A");
         // Invalid UTF-8 after decoding falls back to the input.
         assert_eq!(percent_decode("%FF"), "%FF");
+    }
+
+    #[test]
+    fn markdown_destinations_as_commonmark_reads_them() {
+        let target = |text: &str| -> Vec<(String, usize, usize)> {
+            analyze(text)
+                .links
+                .into_iter()
+                .map(|l| (l.target, l.start, l.end))
+                .collect()
+        };
+        // Balanced parentheses belong to the destination, and so does an
+        // escaped one; the link ends at its own `)`.
+        let t = "[b](../Archive/(old)/Pay.md) x";
+        assert_eq!(target(t), [("../Archive/(old)/Pay.md".into(), 0, 28)]);
+        assert_eq!(target("[b](a\\(b.md)"), [("a(b.md".into(), 0, 12)]);
+        // `<…>` may hold spaces; a title may follow, in quotes or parentheses.
+        assert_eq!(target("[b](<My Notes/A b.md>)")[0].0, "My Notes/A b.md");
+        assert_eq!(target("[b](a.md \"t (x\")")[0], ("a.md".into(), 0, 16));
+        assert_eq!(target("[b](a.md (t))")[0], ("a.md".into(), 0, 13));
+        // Not links (a space without `<…>`, unbalanced): none.
+        assert!(target("[b](My Note.md)").is_empty());
+        assert!(target("[b](a(b.md").is_empty());
     }
 
     #[test]

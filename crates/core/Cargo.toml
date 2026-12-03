@@ -7,13 +7,13 @@ license.workspace = true
 publish = false
 
 [dependencies]
-hpke = { version = "0.14", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha"] }
+hpke = { version = "0.14", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha", "mlkem", "nistp"] }
 chacha20poly1305 = "0.11"
 ed25519-dalek = "3"
 hkdf = "0.13"
 sha2 = "0.11"
 blake3 = { version = "1.8", default-features = false }
-getrandom = "0.4"
+getrandom = { version = "0.4", features = ["sys_rng"] }
 data-encoding = "2.11"
 zeroize = { version = "1.9", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
@@ -23,6 +23,7 @@ thiserror = "2"
 yrs = { version = "0.28", features = ["sync"] }
 similar = { version = "3", default-features = false }
 unicode-normalization = "0.1"
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize", "rand_core"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }

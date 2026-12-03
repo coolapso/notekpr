@@ -110,11 +110,37 @@ Defined in `crates/core/src/crypto.rs` and `keys.rs`.
   `0x01 || enc:32 || ciphertext` using RFC 9180 base mode, DHKEM(X25519, HKDF-SHA256),
   HKDF-SHA256, ChaCha20-Poly1305, with domain-specific `info` and AAD binding the
   vault id, epoch and recipient user id (or user id and device id).
+  **Version 2** (#77): `0x02 || enc:1665 || ciphertext`, the same with the
+  hybrid KEM `MLKEM1024-P384` (HPKE KEM id `0x0051`, draft-ietf-hpke-pq;
+  ML-KEM-1024 and P-384), sealed to a recipient's KEM key: the same `info`
+  strings and AAD. HPKE binds the KEM's id into its key schedule, so a box
+  can't be opened as the other version; the version byte isn't in the AAD.
+  Openers choose the suite by the version byte; version 1 boxes keep opening.
+* **Post-quantum account keys** (#77, #78): derived from the account
+  secret's symmetric key `sym`, so nothing new is stored or handed between
+  devices: the KEM key's seed is `BLAKE3-derive-key("notekpr v1 account kem
+  seed MLKEM1024-P384", sym)`, the ML-DSA-87 (FIPS 204) key's
+  `BLAKE3-derive-key("notekpr v1 account ml-dsa seed ML-DSA-87", sym)`. The
+  KEM seed *is* the private key as draft-irtf-cfrg-concrete-hybrid-kems
+  serializes it (public key: ML-KEM-1024's encapsulation key, then P-384's
+  uncompressed point, 1,665 bytes); the ML-DSA seed is FIPS 204's
+  `KeyGen_internal` seed (public key 2,592 bytes, signatures 4,627, hedged,
+  empty context). A device's KEM key is a random seed of its own. Apps pin a
+  person's keys by `BLAKE3-derive-key("notekpr v1 post-quantum keys pin",
+  statement("notekpr/v1/pq-pin", suite:u16be, kem_public, "ML-DSA-87",
+  ml_dsa_public))`.
 * **Signatures**: Ed25519 (strict) over length-prefixed statements:
   account key self-signature `(user_id, key_version, enc_public, sign_public)`,
   device approval `(user_id, device_id, device_public)`,
   recovery update `(user_id, recovery_envelope)`, and since R3
   `recovery-update-v2` `(user_id, version:u64be, recovery_envelope)`.
+  Since #77: `account-ml-dsa` `(user_id, "ML-DSA-87", ml_dsa_public)` and
+  `account-kem` `(user_id, suite:u16be, kem_public)`, each signed by the
+  account's Ed25519 key and by its ML-DSA key; `device-approval-v2`
+  `(user_id, device_id, device_public, suite:u16be, device_kem_public)`.
+  A device with a KEM key shows a verification code over `device-code-v3`
+  `(user_id, device_id, device_public, suite:u16be, device_kem_public,
+  account sign_public, account enc_public)` instead of `device-code-v2`.
 * **Recovery key**: 256 random bits + 16-bit checksum, base32 in groups of five.
   Wraps the account secret (symmetric envelope, purpose `Recovery`, context = user id).
 * **Key chain**: when a vault moves to epoch N, `link_N = Enc(key_N, key_{N-1})`.

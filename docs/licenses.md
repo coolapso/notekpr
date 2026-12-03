@@ -1123,7 +1123,7 @@ authorization of the copyright holder.
 
 ## Crates
 
-The 789 Rust crates notekpr's programs are built from, Rust's standard library's among them, and which programs have each. Their licence texts follow, each with the crates it is for.
+The 800 Rust crates notekpr's programs are built from, Rust's standard library's among them, and which programs have each. Their licence texts follow, each with the crates it is for.
 
 | Crate | Version | Licence | In |
 |---|---|---|---|
@@ -1164,14 +1164,14 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [attribute-derive](https://crates.io/crates/attribute-derive/0.11.0) | 0.11.0 | MIT OR Apache-2.0 | web app |
 | [attribute-derive-macro](https://crates.io/crates/attribute-derive-macro/0.11.0) | 0.11.0 | MIT | web app |
 | [auto-launch](https://crates.io/crates/auto-launch/0.6.0) | 0.6.0 | MIT | desktop app |
-| [autocfg](https://crates.io/crates/autocfg/1.5.1) | 1.5.1 | Apache-2.0 OR MIT | server, web app and desktop app |
+| [autocfg](https://crates.io/crates/autocfg/1.5.1) | 1.5.1 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [aws-lc-rs](https://crates.io/crates/aws-lc-rs/1.18.2) | 1.18.2 | ISC AND (Apache-2.0 OR ISC) | server, CLI and desktop app |
 | [aws-lc-sys](https://crates.io/crates/aws-lc-sys/0.46.0) | 0.46.0 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | server, CLI and desktop app |
 | [axum](https://crates.io/crates/axum/0.8.9) | 0.8.9 | MIT | server, CLI and desktop app |
 | [axum-core](https://crates.io/crates/axum-core/0.5.6) | 0.5.6 | MIT | server, CLI and desktop app |
 | [axum-macros](https://crates.io/crates/axum-macros/0.5.1) | 0.5.1 | MIT | server, CLI and desktop app |
 | [base16](https://crates.io/crates/base16/0.2.1) | 0.2.1 | CC0-1.0 | web app |
-| [base16ct](https://crates.io/crates/base16ct/1.0.0) | 1.0.0 | Apache-2.0 OR MIT | server and desktop app |
+| [base16ct](https://crates.io/crates/base16ct/1.0.0) | 1.0.0 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [base64](https://crates.io/crates/base64/0.21.7) | 0.21.7 | MIT OR Apache-2.0 | desktop app |
 | [base64](https://crates.io/crates/base64/0.22.1) | 0.22.1 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
 | [base64](https://crates.io/crates/base64/0.23.1) | 0.23.1 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
@@ -1240,7 +1240,7 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [core-foundation-sys](https://crates.io/crates/core-foundation-sys/0.8.7) | 0.8.7 | MIT OR Apache-2.0 | CLI and desktop app |
 | [core-graphics](https://crates.io/crates/core-graphics/0.25.0) | 0.25.0 | MIT OR Apache-2.0 | desktop app |
 | [core-graphics-types](https://crates.io/crates/core-graphics-types/0.2.0) | 0.2.0 | MIT OR Apache-2.0 | desktop app |
-| [cpubits](https://crates.io/crates/cpubits/0.1.1) | 0.1.1 | MIT OR Apache-2.0 | server and desktop app |
+| [cpubits](https://crates.io/crates/cpubits/0.1.1) | 0.1.1 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
 | [cpufeatures](https://crates.io/crates/cpufeatures/0.2.17) | 0.2.17 | MIT OR Apache-2.0 | server, CLI and desktop app |
 | [cpufeatures](https://crates.io/crates/cpufeatures/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | server, CLI and desktop app |
 | [crc](https://crates.io/crates/crc/3.4.0) | 3.4.0 | MIT OR Apache-2.0 | server and desktop app |
@@ -1251,14 +1251,14 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [crossbeam-epoch](https://crates.io/crates/crossbeam-epoch/0.9.21) | 0.9.21 | MIT OR Apache-2.0 | server and desktop app |
 | [crossbeam-queue](https://crates.io/crates/crossbeam-queue/0.3.14) | 0.3.14 | MIT OR Apache-2.0 | server and desktop app |
 | [crossbeam-utils](https://crates.io/crates/crossbeam-utils/0.8.23) | 0.8.23 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
-| [crypto-bigint](https://crates.io/crates/crypto-bigint/0.7.10) | 0.7.10 | Apache-2.0 OR MIT | server and desktop app |
+| [crypto-bigint](https://crates.io/crates/crypto-bigint/0.7.10) | 0.7.10 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [crypto-common](https://crates.io/crates/crypto-common/0.1.6) | 0.1.6 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
 | [crypto-common](https://crates.io/crates/crypto-common/0.2.2) | 0.2.2 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
 | [cssparser](https://crates.io/crates/cssparser/0.37.0) | 0.37.0 | MPL-2.0 | desktop app |
 | [cssparser](https://crates.io/crates/cssparser/0.38.0) | 0.38.0 | MPL-2.0 | web app |
 | [cssparser-macros](https://crates.io/crates/cssparser-macros/0.7.1) | 0.7.1 | MPL-2.0 | web app and desktop app |
 | [ctor](https://crates.io/crates/ctor/1.0.13) | 1.0.13 | Apache-2.0 OR MIT | desktop app |
-| [ctutils](https://crates.io/crates/ctutils/0.4.6) | 0.4.6 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
+| [ctutils](https://crates.io/crates/ctutils/0.4.8) | 0.4.8 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [curve25519-dalek](https://crates.io/crates/curve25519-dalek/5.0.0) | 5.0.0 | BSD-3-Clause | server, web app, CLI and desktop app |
 | [curve25519-dalek-derive](https://crates.io/crates/curve25519-dalek-derive/0.1.1) | 0.1.1 | MIT/Apache-2.0 | server, CLI and desktop app |
 | [darling](https://crates.io/crates/darling/0.24.1) | 0.24.1 | MIT | server and desktop app |
@@ -1297,12 +1297,12 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [dugong-graphlib](https://crates.io/crates/dugong-graphlib/0.10.0-alpha.2) | 0.10.0-alpha.2 | MIT OR Apache-2.0 | web app |
 | [dunce](https://crates.io/crates/dunce/1.0.5) | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | server, CLI and desktop app |
 | [dyn-clone](https://crates.io/crates/dyn-clone/1.0.20) | 1.0.20 | MIT OR Apache-2.0 | server and desktop app |
-| [ecdsa](https://crates.io/crates/ecdsa/0.17.0) | 0.17.0 | Apache-2.0 OR MIT | server and desktop app |
+| [ecdsa](https://crates.io/crates/ecdsa/0.17.0) | 0.17.0 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [ed25519](https://crates.io/crates/ed25519/3.0.0) | 3.0.0 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [ed25519-dalek](https://crates.io/crates/ed25519-dalek/3.0.0) | 3.0.0 | BSD-3-Clause | server, web app, CLI and desktop app |
 | [either](https://crates.io/crates/either/1.19.0) | 1.19.0 | MIT OR Apache-2.0 | server, web app and desktop app |
 | [either\_of](https://crates.io/crates/either_of/0.1.9) | 0.1.9 | MIT | web app |
-| [elliptic-curve](https://crates.io/crates/elliptic-curve/0.14.1) | 0.14.1 | Apache-2.0 OR MIT | server and desktop app |
+| [elliptic-curve](https://crates.io/crates/elliptic-curve/0.14.1) | 0.14.1 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [embed-resource](https://crates.io/crates/embed-resource/3.0.12) | 3.0.12 | MIT | desktop app |
 | [embed\_plist](https://crates.io/crates/embed_plist/1.2.2) | 1.2.2 | MIT OR Apache-2.0 | desktop app |
 | [endi](https://crates.io/crates/endi/1.1.1) | 1.1.1 | MIT | desktop app |
@@ -1319,7 +1319,7 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [evmap](https://crates.io/crates/evmap/11.0.0) | 11.0.0 | MIT OR Apache-2.0 | server and desktop app |
 | [fastrand](https://crates.io/crates/fastrand/2.5.0) | 2.5.0 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [fdeflate](https://crates.io/crates/fdeflate/0.3.7) | 0.3.7 | MIT OR Apache-2.0 | desktop app |
-| [ff](https://crates.io/crates/ff/0.14.0) | 0.14.0 | MIT/Apache-2.0 | server and desktop app |
+| [ff](https://crates.io/crates/ff/0.14.0) | 0.14.0 | MIT/Apache-2.0 | server, web app, CLI and desktop app |
 | [field-offset](https://crates.io/crates/field-offset/0.3.6) | 0.3.6 | MIT OR Apache-2.0 | desktop app |
 | [find-msvc-tools](https://crates.io/crates/find-msvc-tools/0.1.14) | 0.1.14 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
 | [flate2](https://crates.io/crates/flate2/1.1.10) | 1.1.10 | MIT OR Apache-2.0 | server, CLI and desktop app |
@@ -1367,7 +1367,7 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [gobject-sys](https://crates.io/crates/gobject-sys/0.18.0) | 0.18.0 | MIT | desktop app |
 | [governor](https://crates.io/crates/governor/0.10.4) | 0.10.4 | MIT | server and desktop app |
 | [granit-parser](https://crates.io/crates/granit-parser/2.1.0) | 2.1.0 | MIT OR Apache-2.0 | web app |
-| [group](https://crates.io/crates/group/0.14.0) | 0.14.0 | MIT/Apache-2.0 | server and desktop app |
+| [group](https://crates.io/crates/group/0.14.0) | 0.14.0 | MIT/Apache-2.0 | server, web app, CLI and desktop app |
 | [gtk](https://crates.io/crates/gtk/0.18.2) | 0.18.2 | MIT | desktop app |
 | [gtk-sys](https://crates.io/crates/gtk-sys/0.18.2) | 0.18.2 | MIT | desktop app |
 | [gtk3-macros](https://crates.io/crates/gtk3-macros/0.18.2) | 0.18.2 | MIT | desktop app |
@@ -1448,6 +1448,8 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [json-patch](https://crates.io/crates/json-patch/4.2.0) | 4.2.0 | MIT/Apache-2.0 | desktop app |
 | [json5](https://crates.io/crates/json5/1.3.7) | 1.3.7 | MIT | web app |
 | [jsonptr](https://crates.io/crates/jsonptr/0.7.1) | 0.7.1 | MIT OR Apache-2.0 | desktop app |
+| [keccak](https://crates.io/crates/keccak/0.2.2) | 0.2.2 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
+| [kem](https://crates.io/crates/kem/0.3.0) | 0.3.0 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [keyboard-types](https://crates.io/crates/keyboard-types/0.8.3) | 0.8.3 | MIT OR Apache-2.0 | desktop app |
 | [konst](https://crates.io/crates/konst/0.2.20) | 0.2.20 | Zlib | web app |
 | [konst\_macro\_rules](https://crates.io/crates/konst_macro_rules/0.2.19) | 0.2.19 | Zlib | web app |
@@ -1468,7 +1470,7 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [libc](https://crates.io/crates/libc/0.2.191) | 0.2.191 | MIT OR Apache-2.0 | server, CLI and desktop app |
 | [libdbus-sys](https://crates.io/crates/libdbus-sys/0.2.7) | 0.2.7 | Apache-2.0/MIT | desktop app |
 | [libloading](https://crates.io/crates/libloading/0.7.4) | 0.7.4 | ISC | desktop app |
-| [libm](https://crates.io/crates/libm/0.2.16) | 0.2.16 | MIT | server, web app and desktop app |
+| [libm](https://crates.io/crates/libm/0.2.16) | 0.2.16 | MIT | server, web app, CLI and desktop app |
 | [libsqlite3-sys](https://crates.io/crates/libsqlite3-sys/0.39.1) | 0.39.1 | MIT | server and desktop app |
 | [linux-raw-sys](https://crates.io/crates/linux-raw-sys/0.12.1) | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | desktop app |
 | [litemap](https://crates.io/crates/litemap/0.8.3) | 0.8.3 | Unicode-3.0 | server, web app, CLI and desktop app |
@@ -1506,6 +1508,9 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [miniz\_oxide](https://crates.io/crates/miniz_oxide/0.8.9) | 0.8.9 | MIT OR Zlib OR Apache-2.0 | desktop app |
 | [miniz\_oxide](https://crates.io/crates/miniz_oxide/0.9.1) | 0.9.1 | MIT OR Zlib OR Apache-2.0 | server, web app, CLI and desktop app, and Rust's standard library |
 | [mio](https://crates.io/crates/mio/1.2.4) | 1.2.4 | MIT | server, CLI and desktop app |
+| [ml-dsa](https://crates.io/crates/ml-dsa/0.1.2) | 0.1.2 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
+| [ml-kem](https://crates.io/crates/ml-kem/0.3.3) | 0.3.3 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
+| [module-lattice](https://crates.io/crates/module-lattice/0.2.4) | 0.2.4 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [moxcms](https://crates.io/crates/moxcms/0.8.1) | 0.8.1 | BSD-3-Clause OR Apache-2.0 | desktop app |
 | [muda](https://crates.io/crates/muda/0.20.0) | 0.20.0 | Apache-2.0 OR MIT | desktop app |
 | [new\_debug\_unreachable](https://crates.io/crates/new_debug_unreachable/1.0.6) | 1.0.6 | MIT | web app and desktop app |
@@ -1519,7 +1524,7 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [num-conv](https://crates.io/crates/num-conv/0.2.2) | 0.2.2 | MIT OR Apache-2.0 | server, CLI and desktop app |
 | [num-integer](https://crates.io/crates/num-integer/0.1.47) | 0.1.47 | MIT OR Apache-2.0 | server and desktop app |
 | [num-iter](https://crates.io/crates/num-iter/0.1.46) | 0.1.46 | MIT OR Apache-2.0 | server and desktop app |
-| [num-traits](https://crates.io/crates/num-traits/0.2.19) | 0.2.19 | MIT OR Apache-2.0 | server, web app and desktop app |
+| [num-traits](https://crates.io/crates/num-traits/0.2.19) | 0.2.19 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
 | [oauth2](https://crates.io/crates/oauth2/5.0.0) | 5.0.0 | MIT OR Apache-2.0 | server and desktop app |
 | [objc2](https://crates.io/crates/objc2/0.6.5) | 0.6.5 | MIT | desktop app |
 | [objc2-app-kit](https://crates.io/crates/objc2-app-kit/0.3.2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT | desktop app |
@@ -1548,8 +1553,9 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [ordered-float](https://crates.io/crates/ordered-float/2.10.1) | 2.10.1 | MIT | server and desktop app |
 | [ordered-stream](https://crates.io/crates/ordered-stream/0.2.0) | 0.2.0 | MIT OR Apache-2.0 | desktop app |
 | [os\_info](https://crates.io/crates/os_info/3.15.0) | 3.15.0 | MIT | desktop app |
-| [p256](https://crates.io/crates/p256/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | server and desktop app |
-| [p384](https://crates.io/crates/p384/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | server and desktop app |
+| [p256](https://crates.io/crates/p256/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
+| [p384](https://crates.io/crates/p384/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
+| [p521](https://crates.io/crates/p521/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [palette](https://crates.io/crates/palette/0.7.7) | 0.7.7 | MIT OR Apache-2.0 | web app |
 | [palette\_derive](https://crates.io/crates/palette_derive/0.7.7) | 0.7.7 | MIT OR Apache-2.0 | web app |
 | [palette\_math](https://crates.io/crates/palette_math/0.7.7) | 0.7.7 | MIT OR Apache-2.0 | web app |
@@ -1593,8 +1599,8 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [ppv-lite86](https://crates.io/crates/ppv-lite86/0.2.21) | 0.2.21 | MIT OR Apache-2.0 | server, CLI and desktop app |
 | [precomputed-hash](https://crates.io/crates/precomputed-hash/0.1.1) | 0.1.1 | MIT | web app and desktop app |
 | [prettyplease](https://crates.io/crates/prettyplease/0.3.0) | 0.3.0 | MIT OR Apache-2.0 | web app |
-| [primefield](https://crates.io/crates/primefield/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | server and desktop app |
-| [primeorder](https://crates.io/crates/primeorder/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | server and desktop app |
+| [primefield](https://crates.io/crates/primefield/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
+| [primeorder](https://crates.io/crates/primeorder/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [proc-macro-crate](https://crates.io/crates/proc-macro-crate/1.3.1) | 1.3.1 | MIT OR Apache-2.0 | desktop app |
 | [proc-macro-crate](https://crates.io/crates/proc-macro-crate/2.0.2) | 2.0.2 | MIT OR Apache-2.0 | desktop app |
 | [proc-macro-crate](https://crates.io/crates/proc-macro-crate/3.5.0) | 3.5.0 | MIT OR Apache-2.0 | desktop app |
@@ -1637,7 +1643,7 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [regex-automata](https://crates.io/crates/regex-automata/0.4.18) | 0.4.18 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
 | [regex-syntax](https://crates.io/crates/regex-syntax/0.8.11) | 0.8.11 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
 | [reqwest](https://crates.io/crates/reqwest/0.13.5) | 0.13.5 | MIT OR Apache-2.0 | server, CLI and desktop app |
-| [rfc6979](https://crates.io/crates/rfc6979/0.6.0) | 0.6.0 | Apache-2.0 OR MIT | server and desktop app |
+| [rfc6979](https://crates.io/crates/rfc6979/0.6.0) | 0.6.0 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [rfd](https://crates.io/crates/rfd/0.17.2) | 0.17.2 | MIT | desktop app |
 | [ring](https://crates.io/crates/ring/0.17.14) | 0.17.14 | Apache-2.0 AND ISC | server, CLI and desktop app |
 | [roughr-merman](https://crates.io/crates/roughr-merman/0.12.6) | 0.12.6 | MIT | web app |
@@ -1664,7 +1670,7 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [schemars](https://crates.io/crates/schemars/1.2.3) | 1.2.3 | MIT | server and desktop app |
 | [schemars\_derive](https://crates.io/crates/schemars_derive/0.8.22) | 0.8.22 | MIT | desktop app |
 | [scopeguard](https://crates.io/crates/scopeguard/1.2.0) | 1.2.0 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
-| [sec1](https://crates.io/crates/sec1/0.8.1) | 0.8.1 | Apache-2.0 OR MIT | server and desktop app |
+| [sec1](https://crates.io/crates/sec1/0.8.1) | 0.8.1 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [security-framework](https://crates.io/crates/security-framework/3.7.0) | 3.7.0 | MIT OR Apache-2.0 | CLI and desktop app |
 | [security-framework-sys](https://crates.io/crates/security-framework-sys/2.17.0) | 2.17.0 | MIT OR Apache-2.0 | CLI and desktop app |
 | [selectors](https://crates.io/crates/selectors/0.38.0) | 0.38.0 | MPL-2.0 | desktop app |
@@ -1687,7 +1693,7 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [serde\_urlencoded](https://crates.io/crates/serde_urlencoded/0.7.1) | 0.7.1 | MIT/Apache-2.0 | server, CLI and desktop app |
 | [serde\_with](https://crates.io/crates/serde_with/3.24.0) | 3.24.0 | MIT OR Apache-2.0 | server and desktop app |
 | [serde\_with\_macros](https://crates.io/crates/serde_with_macros/3.24.0) | 3.24.0 | MIT OR Apache-2.0 | server and desktop app |
-| [serdect](https://crates.io/crates/serdect/0.4.3) | 0.4.3 | Apache-2.0 OR MIT | server and desktop app |
+| [serdect](https://crates.io/crates/serdect/0.4.3) | 0.4.3 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [serialize-to-javascript](https://crates.io/crates/serialize-to-javascript/0.1.2) | 0.1.2 | MIT OR Apache-2.0 | desktop app |
 | [serialize-to-javascript-impl](https://crates.io/crates/serialize-to-javascript-impl/0.1.2) | 0.1.2 | MIT OR Apache-2.0 | desktop app |
 | [server\_fn](https://crates.io/crates/server_fn/0.8.13) | 0.8.13 | MIT | web app |
@@ -1698,6 +1704,8 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [sha1](https://crates.io/crates/sha1/0.11.0) | 0.11.0 | MIT OR Apache-2.0 | server, CLI and desktop app |
 | [sha2](https://crates.io/crates/sha2/0.10.9) | 0.10.9 | MIT OR Apache-2.0 | server, web app and desktop app |
 | [sha2](https://crates.io/crates/sha2/0.11.1) | 0.11.1 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
+| [sha3](https://crates.io/crates/sha3/0.12.0) | 0.12.0 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
+| [shake](https://crates.io/crates/shake/0.1.0) | 0.1.0 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
 | [sharded-slab](https://crates.io/crates/sharded-slab/0.1.7) | 0.1.7 | MIT | server, CLI and desktop app |
 | [shlex](https://crates.io/crates/shlex/2.0.1) | 2.0.1 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
 | [signal-hook-registry](https://crates.io/crates/signal-hook-registry/1.4.8) | 1.4.8 | MIT OR Apache-2.0 | server, CLI and desktop app |
@@ -1722,6 +1730,7 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [spinning\_top](https://crates.io/crates/spinning_top/0.3.0) | 0.3.0 | MIT/Apache-2.0 | server and desktop app |
 | [spki](https://crates.io/crates/spki/0.7.3) | 0.7.3 | Apache-2.0 OR MIT | server and desktop app |
 | [spki](https://crates.io/crates/spki/0.8.1) | 0.8.1 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
+| [sponge-cursor](https://crates.io/crates/sponge-cursor/0.1.0) | 0.1.0 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
 | [sqlx](https://crates.io/crates/sqlx/0.9.1) | 0.9.1 | MIT OR Apache-2.0 | server and desktop app |
 | [sqlx-core](https://crates.io/crates/sqlx-core/0.9.1) | 0.9.1 | MIT OR Apache-2.0 | server and desktop app |
 | [sqlx-macros](https://crates.io/crates/sqlx-macros/0.9.1) | 0.9.1 | MIT OR Apache-2.0 | server and desktop app |
@@ -1813,6 +1822,7 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [try-lock](https://crates.io/crates/try-lock/0.2.5) | 0.2.5 | MIT | server, CLI and desktop app |
 | [tungstenite](https://crates.io/crates/tungstenite/0.29.0) | 0.29.0 | MIT OR Apache-2.0 | server, CLI and desktop app |
 | [tungstenite](https://crates.io/crates/tungstenite/0.30.0) | 0.30.0 | MIT OR Apache-2.0 | CLI and desktop app |
+| [turboshake](https://crates.io/crates/turboshake/0.7.1) | 0.7.1 | MIT OR Apache-2.0 | server, web app, CLI and desktop app |
 | [typed-builder](https://crates.io/crates/typed-builder/0.23.2) | 0.23.2 | MIT OR Apache-2.0 | web app |
 | [typed-builder-macro](https://crates.io/crates/typed-builder-macro/0.23.2) | 0.23.2 | MIT OR Apache-2.0 | web app |
 | [typed-path](https://crates.io/crates/typed-path/0.12.3) | 0.12.3 | MIT OR Apache-2.0 | CLI and desktop app |
@@ -1885,9 +1895,10 @@ The 789 Rust crates notekpr's programs are built from, Rust's standard library's
 | [winnow](https://crates.io/crates/winnow/0.5.40) | 0.5.40 | MIT | desktop app |
 | [winnow](https://crates.io/crates/winnow/1.0.4) | 1.0.4 | MIT | web app and desktop app |
 | [winreg](https://crates.io/crates/winreg/0.56.0) | 0.56.0 | MIT | desktop app |
-| [wnaf](https://crates.io/crates/wnaf/0.14.1) | 0.14.1 | Apache-2.0 OR MIT | server and desktop app |
+| [wnaf](https://crates.io/crates/wnaf/0.14.1) | 0.14.1 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [writeable](https://crates.io/crates/writeable/0.6.4) | 0.6.4 | Unicode-3.0 | server, web app, CLI and desktop app |
 | [wry](https://crates.io/crates/wry/0.57.2) | 0.57.2 | Apache-2.0 OR MIT | desktop app |
+| [x-wing](https://crates.io/crates/x-wing/0.1.1) | 0.1.1 | Apache-2.0 OR MIT | server, web app, CLI and desktop app |
 | [x11](https://crates.io/crates/x11/2.21.0) | 2.21.0 | MIT | desktop app |
 | [x11-dl](https://crates.io/crates/x11-dl/2.21.0) | 2.21.0 | MIT | desktop app |
 | [x25519-dalek](https://crates.io/crates/x25519-dalek/3.0.0) | 3.0.0 | BSD-3-Clause | server, web app, CLI and desktop app |
@@ -6298,7 +6309,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-**crypto-common 0.2.2** (LICENSE-MIT):
+**crypto-common 0.2.2** (LICENSE-MIT), **kem 0.3.0** (LICENSE-MIT):
 
 ```
 Copyright (c) 2021-2026 RustCrypto Developers
@@ -6706,7 +6717,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-**ctutils 0.4.6** (LICENSE-MIT):
+**ctutils 0.4.8** (LICENSE-MIT):
 
 ```
 Copyright (c) 2025-2026 The RustCrypto Project Developers
@@ -7625,7 +7636,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-**elliptic-curve 0.14.1** (LICENSE-MIT), **p256 0.14.0** (LICENSE-MIT):
+**elliptic-curve 0.14.1** (LICENSE-MIT), **p256 0.14.0** (LICENSE-MIT), **p521 0.14.0** (LICENSE-MIT):
 
 ```
 Copyright (c) 2020-2026 RustCrypto Developers
@@ -9356,6 +9367,36 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+**keccak 0.2.2** (LICENSE-MIT), **zeroize 1.9.1** (LICENSE-MIT):
+
+```
+Copyright (c) 2018-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ```
 
 **keyboard-types 0.8.3** (LICENSE-MIT):
@@ -11590,6 +11631,36 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
+**ml-dsa 0.1.2** (LICENSE-MIT), **ml-kem 0.3.3** (LICENSE-MIT), **module-lattice 0.2.4** (LICENSE-MIT), **primefield 0.14.0** (LICENSE-MIT), **x-wing 0.1.1** (LICENSE-MIT):
+
+```
+Copyright (c) 2024-2026 RustCrypto Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
 **moxcms 0.8.1** (LICENSE.md), **pxfm 0.1.30** (LICENSE.md):
 
 ```
@@ -12907,36 +12978,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-**primefield 0.14.0** (LICENSE-MIT):
-
-```
-Copyright (c) 2024-2026 RustCrypto Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ```
 
 **primeorder 0.14.0** (LICENSE-MIT):
@@ -14623,6 +14664,70 @@ SOFTWARE.
 Copyright (c) 2006-2009 Graydon Hoare
 Copyright (c) 2009-2013 Mozilla Foundation
 Copyright (c) 2016 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+**sha3 0.12.0** (LICENSE-MIT):
+
+```
+Copyright (c) 2020-2026 The RustCrypto Project Developers
+Copyright (c) 2016-2023 Artyom Pavlov, Marek Kotewicz
+Copyright (c) 2014 Sébastien Martini
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2006-2009 Graydon Hoare
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+**shake 0.1.0** (LICENSE-MIT), **sponge-cursor 0.1.0** (LICENSE-MIT), **turboshake 0.7.1** (LICENSE-MIT):
+
+```
+Copyright (c) 2026 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -17074,36 +17179,6 @@ DEALINGS IN THE SOFTWARE.
 
 ```
 Copyright 2023 The Fuchsia Authors
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-**zeroize 1.9.1** (LICENSE-MIT):
-
-```
-Copyright (c) 2018-2026 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

@@ -10,7 +10,7 @@ use crate::comments::{self, CommentError, CommentLog, Signed};
 use crate::crypto::{CryptoError, Purpose};
 use crate::doc::{DocError, IndexDoc, NoteDoc, Picture};
 use crate::keys::{
-    self, AccountPublic, AccountSecret, DeviceKey, RecoveryKey, VaultKey, VaultKeyring,
+    self, AccountPublic, AccountSecret, DeviceKey, Recipient, RecoveryKey, VaultKey, VaultKeyring,
     wrap_account_for_device, wrap_vault_key,
 };
 use crate::memberlog;
@@ -111,7 +111,7 @@ pub fn bootstrap_account(user_id: &str, device_name: &str) -> Result<AccountBoot
             },
             account_envelope: wrap_account_for_device(
                 &account,
-                &device.public,
+                Recipient::X25519(&device.public),
                 user_id,
                 &device_id,
             )?,
@@ -168,7 +168,12 @@ pub fn approve_device(
         .try_into()
         .map_err(|_| EngineError::Invalid("device key must be 32 bytes".into()))?;
     Ok(ActivateDeviceRequest {
-        account_envelope: wrap_account_for_device(account, &pk, user_id, device_id)?,
+        account_envelope: wrap_account_for_device(
+            account,
+            Recipient::X25519(&pk),
+            user_id,
+            device_id,
+        )?,
         signature: account
             .sign_device_approval(user_id, device_id, &pk)
             .to_vec(),
@@ -187,7 +192,7 @@ pub fn verification_code(
 ) -> Option<String> {
     let pk: [u8; 32] = device_public.try_into().ok()?;
     Some(keys::device_verification_code(
-        user_id, device_id, &pk, account,
+        user_id, device_id, &pk, None, account,
     ))
 }
 
@@ -277,7 +282,13 @@ pub fn new_vault(
     let key = VaultKey::generate();
     let mut ring = VaultKeyring::new(&id);
     ring.insert(1, key.clone());
-    let envelope = wrap_vault_key(&key, &id, 1, user_id, &account.public().enc_public)?;
+    let envelope = wrap_vault_key(
+        &key,
+        &id,
+        1,
+        user_id,
+        Recipient::X25519(&account.public().enc_public),
+    )?;
     let log_entry = memberlog::LogEntry::sign(
         account,
         user_id,
@@ -357,7 +368,13 @@ pub fn share_envelope(ring: &VaultKeyring, user: &PublicUser) -> Result<KeyEnvel
     Ok(KeyEnvelope {
         user_id: user.id.clone(),
         epoch,
-        envelope: wrap_vault_key(vk, ring.vault_id(), epoch, &user.id, &public.enc_public)?,
+        envelope: wrap_vault_key(
+            vk,
+            ring.vault_id(),
+            epoch,
+            &user.id,
+            Recipient::X25519(&public.enc_public),
+        )?,
         signature: None,
         signed_by: None,
     })
@@ -399,7 +416,7 @@ pub fn rotate(
                 ring.vault_id(),
                 new_epoch,
                 &m.user.id,
-                &public.enc_public,
+                Recipient::X25519(&public.enc_public),
             )?,
             signature: None,
             signed_by: None,
@@ -801,7 +818,13 @@ pub fn rotate_object_key(
         envelopes.push(KeyEnvelope {
             user_id: u.id.clone(),
             epoch: new_epoch,
-            envelope: wrap_vault_key(&nk, &scope, new_epoch, &u.id, &public.enc_public)?,
+            envelope: wrap_vault_key(
+                &nk,
+                &scope,
+                new_epoch,
+                &u.id,
+                Recipient::X25519(&public.enc_public),
+            )?,
             signature: None,
             signed_by: None,
         });
@@ -843,7 +866,13 @@ pub fn object_share_envelope(
     Ok(KeyEnvelope {
         user_id: user.id.clone(),
         epoch,
-        envelope: wrap_vault_key(dk, &scope, epoch, &user.id, &public.enc_public)?,
+        envelope: wrap_vault_key(
+            dk,
+            &scope,
+            epoch,
+            &user.id,
+            Recipient::X25519(&public.enc_public),
+        )?,
         signature: None,
         signed_by: None,
     })

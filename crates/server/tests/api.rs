@@ -775,6 +775,7 @@ async fn device_enrollment_and_recovery() {
         &alice.id,
         &pending.id,
         pending.enc_public.as_slice().try_into().unwrap(),
+        None,
         &alice.account.public(),
     );
     // The new device computes it from the published account key.
@@ -782,7 +783,7 @@ async fn device_enrollment_and_recovery() {
     let published = me.account_key.unwrap().verify().unwrap();
     assert_eq!(
         shown_on_old,
-        keys::device_verification_code(&alice.id, &dev2_id, &dev2.public, &published)
+        keys::device_verification_code(&alice.id, &dev2_id, &dev2.public, None, &published)
     );
 
     // A session without the account secret cannot activate a device.
@@ -807,7 +808,7 @@ async fn device_enrollment_and_recovery() {
     let req = ActivateDeviceRequest {
         account_envelope: keys::wrap_account_for_device(
             &alice.account,
-            &dev2.public,
+            notekpr_core::keys::Recipient::X25519(&dev2.public),
             &alice.id,
             &dev2_id,
         )
@@ -851,7 +852,7 @@ async fn device_enrollment_and_recovery() {
     let req = ActivateDeviceRequest {
         account_envelope: keys::wrap_account_for_device(
             &recovered,
-            &dev3.public,
+            notekpr_core::keys::Recipient::X25519(&dev3.public),
             &alice.id,
             &dev3_id,
         )
@@ -2842,7 +2843,9 @@ async fn role_dependent_writes_follow_role_changes() {
                 &v,
                 epoch,
                 &bob.id,
-                &bob_pub.account_key.unwrap().verify().unwrap().enc_public,
+                notekpr_core::keys::Recipient::X25519(
+                    &bob_pub.account_key.unwrap().verify().unwrap().enc_public,
+                ),
             )
             .unwrap(),
             signature: None,
@@ -3860,8 +3863,14 @@ async fn membership_changes_carry_owner_signed_log_entries() {
 async fn add_signed(owner: &User, v: &str, who: &User, role: Role) -> u16 {
     use notekpr_core::memberlog::{LogBody, LogMember};
     let (epoch, key) = owner.ring(v).current().unwrap();
-    let envelope =
-        keys::wrap_vault_key(key, v, epoch, &who.id, &who.account.public().enc_public).unwrap();
+    let envelope = keys::wrap_vault_key(
+        key,
+        v,
+        epoch,
+        &who.id,
+        notekpr_core::keys::Recipient::X25519(&who.account.public().enc_public),
+    )
+    .unwrap();
     let entry = owner
         .sign_next(
             v,
@@ -4773,8 +4782,14 @@ async fn a_rotation_can_leave_out_people_whose_key_changed_on_purpose() {
                 envelopes: vec![KeyEnvelope {
                     user_id: carol.id.clone(),
                     epoch,
-                    envelope: keys::wrap_vault_key(key, &v, epoch, &carol.id, &pk.enc_public)
-                        .unwrap(),
+                    envelope: keys::wrap_vault_key(
+                        key,
+                        &v,
+                        epoch,
+                        &carol.id,
+                        notekpr_core::keys::Recipient::X25519(&pk.enc_public),
+                    )
+                    .unwrap(),
                     signature: None,
                     signed_by: None,
                 }],
@@ -5112,7 +5127,14 @@ async fn quick_notes_are_one_per_person_and_never_shared() {
     let bob_key: PublicUser = bob.public();
     let public = bob_key.account_key.as_ref().unwrap().verify().unwrap();
     let (epoch, key) = alice.ring(&q).current().unwrap();
-    let envelope = keys::wrap_vault_key(key, &q, epoch, &bob.id, &public.enc_public).unwrap();
+    let envelope = keys::wrap_vault_key(
+        key,
+        &q,
+        epoch,
+        &bob.id,
+        notekpr_core::keys::Recipient::X25519(&public.enc_public),
+    )
+    .unwrap();
     let add = AddMemberRequest {
         user_id: bob.id.clone(),
         role: Role::Editor,

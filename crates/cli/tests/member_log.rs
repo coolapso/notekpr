@@ -114,7 +114,7 @@ async fn a_vault_key_the_owner_never_made_is_refused() {
         &vid,
         2,
         &bob.user_id,
-        &bob.account().public().enc_public,
+        notekpr_core::keys::Recipient::X25519(&bob.account().public().enc_public),
     )
     .unwrap();
     sqlx::query("INSERT INTO vault_keys (vault_id, epoch, user_id, envelope, created_at) VALUES (?, 2, ?, ?, 0)")
@@ -163,7 +163,7 @@ async fn an_open_vault_never_takes_a_key_the_owner_never_made() {
         &vid,
         2,
         &bob.user_id,
-        &bob.account().public().enc_public,
+        notekpr_core::keys::Recipient::X25519(&bob.account().public().enc_public),
     )
     .unwrap();
     sqlx::query("INSERT INTO vault_keys (vault_id, epoch, user_id, envelope, created_at) VALUES (?, 2, ?, ?, 0)")
@@ -657,7 +657,7 @@ async fn a_note_key_counts_only_from_an_owner_the_log_shows() {
             &keys::object_scope(&vid, &oid),
             next,
             &who.user_id,
-            &who.account().public().enc_public,
+            notekpr_core::keys::Recipient::X25519(&who.account().public().enc_public),
         )
         .unwrap();
         let grant =
@@ -782,7 +782,7 @@ async fn a_note_key_the_owner_never_gave_is_refused() {
         &scope,
         (epoch + 1) as u32,
         &rita.user_id,
-        &rita.account().public().enc_public,
+        notekpr_core::keys::Recipient::X25519(&rita.account().public().enc_public),
     )
     .unwrap();
     sqlx::query("INSERT INTO object_keys (vault_id, object_id, epoch, user_id, envelope, created_at) VALUES (?, ?, ?, ?, ?, 0)")

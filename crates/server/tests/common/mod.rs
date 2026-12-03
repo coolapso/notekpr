@@ -243,7 +243,7 @@ pub async fn new_user(base: &str, name: &str) -> User {
             },
             account_envelope: keys::wrap_account_for_device(
                 &account,
-                &device.public,
+                notekpr_core::keys::Recipient::X25519(&device.public),
                 &uid,
                 &device_id,
             )
@@ -296,8 +296,14 @@ impl User {
         let meta = ring
             .encrypt_meta(serde_json::json!({ "name": name }).to_string().as_bytes())
             .unwrap();
-        let env = keys::wrap_vault_key(&key, &id, 1, &self.id, &self.account.public().enc_public)
-            .unwrap();
+        let env = keys::wrap_vault_key(
+            &key,
+            &id,
+            1,
+            &self.id,
+            notekpr_core::keys::Recipient::X25519(&self.account.public().enc_public),
+        )
+        .unwrap();
         let _: VaultInfo = self
             .api
             .post(
@@ -559,7 +565,14 @@ impl User {
         };
         let public = u.account_key.as_ref().unwrap().verify().unwrap();
         let (epoch, key) = self.ring(vault_id).current().unwrap();
-        let env = keys::wrap_vault_key(key, vault_id, epoch, with, &public.enc_public).unwrap();
+        let env = keys::wrap_vault_key(
+            key,
+            vault_id,
+            epoch,
+            with,
+            notekpr_core::keys::Recipient::X25519(&public.enc_public),
+        )
+        .unwrap();
         self.api
             .call(
                 reqwest::Method::POST,
@@ -690,7 +703,7 @@ impl User {
                     vault_id,
                     new_epoch,
                     &m.user.id,
-                    &pk.enc_public,
+                    notekpr_core::keys::Recipient::X25519(&pk.enc_public),
                 )
                 .unwrap(),
                 signature: None,

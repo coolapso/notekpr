@@ -175,7 +175,7 @@ as notekpr's own — it is someone else, for everyone on it:
 ## Cryptography
 
 All primitives come from maintained, widely used Rust crates (RustCrypto
-`chacha20poly1305`, `hkdf`, `sha2`; `hpke`; `ed25519-dalek`; `blake3`). No custom
+`chacha20poly1305`, `hkdf`, `sha2`, `ml-dsa`; `hpke`; `ed25519-dalek`; `blake3`). No custom
 primitives. Formats:
 
 * **Content**: `version ‖ epoch ‖ 24-byte random nonce ‖ ciphertext ‖ tag`.
@@ -185,10 +185,14 @@ primitives. Formats:
   epochs.
 * **Key wrapping**: HPKE base mode (RFC 9180) DHKEM(X25519, HKDF-SHA256),
   HKDF-SHA256, ChaCha20-Poly1305. `info` separates use cases; AAD binds vault id,
-  epoch and recipient (or user and device id).
+  epoch and recipient (or user and device id). A second version of the box
+  uses the hybrid KEM `MLKEM1024-P384` (ML-KEM-1024 with P-384,
+  draft-ietf-hpke-pq), which holds as long as either half does; the version
+  byte names the suite.
 * **Signatures**: Ed25519 with strict verification over length-prefixed,
   domain-separated statements (account key self-signature, device approval,
-  recovery-key rotation).
+  recovery-key rotation). Accounts also have an ML-DSA-87 key, which with
+  the Ed25519 key signs the account's KEM key.
 * **Recovery key**: 256 random bits plus a 16-bit checksum (typo detection),
   base32. No password-derived keys exist anywhere, so there is nothing to
   brute-force offline.

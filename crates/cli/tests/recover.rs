@@ -346,7 +346,7 @@ async fn a_recovery_checks_what_the_apps_check() {
             &vid,
             epoch,
             &alice.user_id,
-            &alice.account().public().enc_public,
+            notekpr_core::keys::Recipient::X25519(&alice.account().public().enc_public),
         )
         .unwrap(),
         signature: None,
@@ -407,7 +407,7 @@ async fn a_recovery_checks_what_the_apps_check() {
             &vid,
             0,
             &alice.user_id,
-            &alice.account().public().enc_public,
+            notekpr_core::keys::Recipient::X25519(&alice.account().public().enc_public),
         )
         .unwrap(),
         signature: None,
@@ -467,7 +467,7 @@ async fn a_recovery_checks_what_the_apps_check() {
             &keys::object_scope(&vid, &oid),
             next,
             &bob.user_id,
-            &bob.account().public().enc_public,
+            notekpr_core::keys::Recipient::X25519(&bob.account().public().enc_public),
         )
         .unwrap(),
         signature: Some(memberlog::sign_note_grant(

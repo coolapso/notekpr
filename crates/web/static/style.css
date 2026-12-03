@@ -1431,6 +1431,9 @@ img.entry-pic { width: 16px; height: 16px; border-radius: 3px; object-fit: cover
 .menu button.account-item.open { font-weight: 600; }
 
 /* A public note's page (/p/…, views/public.rs): the note alone. */
+/* The app's body is the window's height and its panes scroll; a public
+   note's page is a plain page, which the window scrolls (lib.rs). */
+html.public body { height: auto; min-height: 100%; overflow: visible; }
 .public-page { min-height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); }
 .public-note { flex: 1; width: 100%; max-width: 760px; margin: 0 auto; padding: 48px 24px 32px; box-sizing: border-box; }
 .public-title { display: flex; align-items: center; gap: 12px; font-size: 32px; line-height: 1.25; margin: 0 0 4px; overflow-wrap: anywhere; }

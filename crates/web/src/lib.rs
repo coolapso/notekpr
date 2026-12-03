@@ -41,6 +41,10 @@ pub fn start() {
     // A public note's page: the note only, nothing of the app proper (no
     // session, no keys, no socket).
     if let Some((id, fragment)) = views::public::link_in_address() {
+        // The window scrolls it, not a pane (style.css).
+        if let Some(root) = util::document().document_element() {
+            let _ = root.class_list().add_1("public");
+        }
         leptos::mount::mount_to_body(move || {
             state::init_ui();
             views::install_code_copy();

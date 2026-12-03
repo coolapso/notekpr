@@ -1473,6 +1473,12 @@ def test_public_notes(env):
         check(not c.js("return document.querySelector('.sidebar, .auth, .login')"), "no sign-in and nothing of the app around it")
         c.shot("public-note")
         check(True, "anyone with the link reads the note and sees its picture")
+        # Longer than the window, it scrolls (the app's own page doesn't:
+        # its panes do).
+        c.js("const d = document.createElement('div'); d.style.height = '3000px'; document.querySelector('.public-note').append(d); document.activeElement.blur()")
+        c.chord(KEYS["end"])
+        c.wait("return window.scrollY > 0", 5, "the page scrolled")
+        check(True, "a note longer than the window scrolls")
 
         # The page follows the note.
         a.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")

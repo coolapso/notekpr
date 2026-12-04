@@ -256,8 +256,17 @@ fn Devices() -> impl IntoView {
         ui.pending_devices.get();
         reload();
     });
+    // Devices without post-quantum keys yet (#77): until they open notekpr
+    // again (or are removed), the account's keys are also sealed to them
+    // the old way.
+    let pq = step(|c| state::pq::takes_kem(c).unwrap_or(false));
+    let not_upgraded =
+        move |d: &DeviceInfo| pq && d.status == DeviceStatus::Active && d.kem_public.is_none();
     view! {
         <p class="muted">"Each device keeps its own key. Removing a device signs it out and deletes its copy of your account key on the server."</p>
+        {move || list.get().iter().any(not_upgraded).then(|| view! {
+            <p class="muted small">"Devices marked “not upgraded” haven't opened notekpr since it moved to post-quantum keys. Until they do — or you remove them — your keys are also kept for them the old way."</p>
+        })}
         <div class="list">
             {move || list.get().into_iter().map(|d| {
                 let d2 = d.clone();
@@ -269,7 +278,8 @@ fn Devices() -> impl IntoView {
                         <Icon name="device"/>
                         <div class="grow">
                             <div>{d.name.clone()}{d.current.then(|| view! { <span class="pill">"this device"</span> })}
-                                {(d.status == DeviceStatus::Pending).then(|| view! { <span class="pill warn">"waiting for approval"</span> })}</div>
+                                {(d.status == DeviceStatus::Pending).then(|| view! { <span class="pill warn">"waiting for approval"</span> })}
+                                {not_upgraded(&d).then(|| view! { <span class="pill warn" title="It hasn't opened notekpr since it moved to post-quantum keys">"not upgraded"</span> })}</div>
                             <div class="muted small">{format!("added {} · last seen {}", util::relative_time(d.created_at), d.last_seen_at.map(util::relative_time).unwrap_or_else(|| "never".into()))}</div>
                         </div>
                         {(d.status == DeviceStatus::Pending).then(|| view! {

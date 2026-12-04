@@ -51,14 +51,8 @@ fn own_vault_boxes(u: &User, v: &str) -> OwnKeysRequest {
 async fn an_account_publishes_its_keys_once() {
     let srv = start().await;
     let alice = new_user(&srv.base, "alice").await;
-    assert_eq!(
-        alice
-            .api
-            .status::<()>(Method::GET, &format!("/users/{}/pq-keys", alice.id), None)
-            .await,
-        404,
-        "none yet"
-    );
+    let none: Option<AccountPqKeys> = alice.api.get(&format!("/users/{}/pq-keys", alice.id)).await;
+    assert!(none.is_none(), "none yet");
     publish(&alice).await;
     let got: AccountPqKeys = alice.api.get(&format!("/users/{}/pq-keys", alice.id)).await;
     assert_eq!(
@@ -111,7 +105,7 @@ async fn keys_are_seen_where_the_account_key_is() {
         publish(u).await;
     }
     let of = |id: &str| format!("/users/{id}/pq-keys");
-    // Strangers see nothing (dave hasn't published: the same answer).
+    // Strangers see nothing, keys or not (dave has none).
     assert_eq!(
         bob.api
             .status::<()>(Method::GET, &of(&alice.id), None)

@@ -1748,26 +1748,50 @@ fn History(vault: String, note: String) -> impl IntoView {
 fn ApproveDevice(device: DeviceInfo) -> impl IntoView {
     let ui = ui();
     let (uid, account) = step(|c| (c.user_id.clone(), c.account.as_ref().map(|a| a.public())));
+    // Once the account's apps use post-quantum keys (#77), a device set up
+    // without a KEM key isn't approved: the account secret would be sealed
+    // to it with X25519 alone.
+    let refused: Option<String> = match step(state::pq::takes_kem) {
+        Err(e) => Some(e),
+        Ok(true) if device.kem_public.is_none() => Some(
+            "This device was set up without post-quantum keys. Update notekpr there (or reload that browser), deny this request, and set it up again."
+                .into(),
+        ),
+        Ok(_) => None,
+    };
     let code = account
         .and_then(|a| {
-            notekpr_core::engine::verification_code(&uid, &device.id, &device.enc_public, None, &a)
+            notekpr_core::engine::verification_code(
+                &uid,
+                &device.id,
+                &device.enc_public,
+                device.kem_public.as_deref(),
+                &a,
+            )
         })
+        .filter(|_| refused.is_none())
         .unwrap_or_default();
+    let can_approve = refused.is_none();
     let busy = RwSignal::new(false);
     let d1 = device.clone();
     let d2 = device.clone();
     view! {
         <Dialog title="Approve a new device">
             <p>{format!("“{}” wants to access your encrypted notes.", device.name)}</p>
-            <p>"Only approve it if this is your device and it shows exactly this code:"</p>
-            <div class="verify-code">{code}</div>
+            {match refused {
+                Some(why) => view! { <p class="error">{why}</p> }.into_any(),
+                None => view! {
+                    <p>"Only approve it if this is your device and it shows exactly this code:"</p>
+                    <div class="verify-code">{code}</div>
+                }.into_any(),
+            }}
             <p class="muted small">{format!("Requested {}", util::relative_time(device.created_at))}</p>
             <div class="row">
-                <button class="btn primary" disabled=move || busy.get() on:click=move |_| {
+                <button class="btn primary" disabled=move || busy.get() || !can_approve on:click=move |_| {
                     busy.set(true);
                     let d = d1.clone();
                     leptos::task::spawn_local(async move {
-                        let req = step(|c| c.account.as_ref().map(|a| notekpr_core::engine::approve_device(a, &c.user_id, &d.id, &d.enc_public, None)));
+                        let req = step(|c| c.account.as_ref().map(|a| notekpr_core::engine::approve_device(a, &c.user_id, &d.id, &d.enc_public, d.kem_public.as_deref())));
                         match req {
                             Some(Ok(r)) => match api::post::<_, ()>(&format!("/devices/{}/activate", d.id), &r).await {
                                 Ok(()) => { state::success("Device approved."); ui.modal.set(None); }

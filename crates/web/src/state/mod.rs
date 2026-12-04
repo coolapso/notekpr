@@ -28,7 +28,7 @@ use leptos::prelude::*;
 use notekpr_core::crypto::Purpose;
 use notekpr_core::doc::{EntryKind, NoteDoc, Picture};
 use notekpr_core::engine::{self, ObjectMeta, Presence, VaultMeta, VaultReplica};
-use notekpr_core::keys::{AccountPublic, AccountSecret, DeviceKey, RecoveryKey};
+use notekpr_core::keys::{AccountPublic, AccountSecret, RecoveryKey};
 use notekpr_core::protocol::*;
 use notekpr_core::{paths, random_id};
 use serde::{Deserialize, Serialize};
@@ -590,6 +590,16 @@ pub struct Prefs {
     /// the server says. Never dropped by another copy (`keep_trust`).
     #[serde(default)]
     pub public_links_off: Vec<String>,
+    /// People's post-quantum keys as first seen (#77, `notekpr_sync::pq`):
+    /// user id → hash. Other keys later, or none, are refused. Never
+    /// dropped or changed by another copy (`keep_trust`).
+    #[serde(default)]
+    pub pq_pins: BTreeMap<String, String>,
+    /// One of the person's apps saw the server take post-quantum keys: one
+    /// that stops is refused (`notekpr_sync::pq::server_takes_kem`). Never
+    /// unset.
+    #[serde(default)]
+    pub kem_seen: bool,
     /// Goes up with every save. Inside the encryption, so the server can't
     /// change it: an older copy it hands out (e.g. one without a pin) is
     /// noticed and not used [W-M10].
@@ -766,6 +776,7 @@ mod members;
 mod mentions;
 mod nav;
 mod offline;
+pub(crate) mod pq;
 mod prefs;
 mod presence;
 pub mod public;

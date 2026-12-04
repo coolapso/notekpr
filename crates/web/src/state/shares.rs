@@ -200,6 +200,7 @@ pub(super) async fn reload_share_keys_once(vault: &str, note: &str) {
             "Security warning: this note's key was given by someone its vault's history doesn't show as an owner ({e}). The server may be trying to read what you write here, so the note isn't opened. Tell the person who shared it and your administrator."
         )),
     };
+    let reseal = keys.clone();
     let applied = step(|c| {
         // Only a key an owner signed giving us.
         let ring = match proven
@@ -264,6 +265,9 @@ pub(super) async fn reload_share_keys_once(vault: &str, note: &str) {
     });
     if let Some(a) = applied {
         after_apply(vault, a);
+        // Its key checked (the owner's grant): our own boxes of it still
+        // sealed with X25519 alone are sealed again (#77).
+        super::pq::reseal_note(vault.to_string(), reseal);
     }
 }
 

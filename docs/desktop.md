@@ -264,7 +264,9 @@ share one): only the open account's is kept in sync, and switching back to
 an account resumes its folder without asking.
 
 The folder uses this computer's device and the window's sign-in: signing
-out stops it (signing in again resumes it), and *Forget this computer*
+out stops it (signing in again resumes it). The window moves the device to
+post-quantum keys and hands the folder its new key; the folder never makes
+one of its own. *Forget this computer*
 asks whether to forget its keys and copies too (never the files). If this
 computer is removed from your devices elsewhere, the folder stops; *Stop…*
 then forgets what it kept.

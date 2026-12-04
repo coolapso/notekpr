@@ -331,7 +331,8 @@ opening.
   served apart from `PublicAccountKey` (~13 KB a person): `GET
   /users/{id}/pq-keys`, wherever `GET /users/{id}` answers, and to a
   vault's owners for someone whose acceptance of an invitation to it waits
-  for their apps (`404` otherwise, and while the person has none); a
+  for their apps (`null` while the person has none; `404` for anyone
+  else); a
   vault's members' in one answer (`GET /vaults/{v}/pq-keys`, members only).
 * **A device** makes its own KEM key from a random seed: from the start
   (`kem_public` when it registers; approved with `device-approval-v2`, its

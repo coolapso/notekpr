@@ -106,9 +106,37 @@ pub struct DeviceRecord {
     /// envelope must unwrap to a secret of exactly this account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// The device's KEM key's seed (base64), once it has one (#77): the
+    /// account secret is then sealed to it. Saved, and read back, before
+    /// the server hears of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kem_seed: Option<String>,
 }
 
 impl DeviceRecord {
+    /// A record of this device's keys (`kem`: with its KEM key, if any).
+    pub fn new(device_id: &str, device: &notekpr_core::keys::DeviceKey) -> Self {
+        DeviceRecord {
+            device_id: device_id.to_string(),
+            secret: notekpr_core::b64::encode(&device.secret),
+            account: None,
+            kem_seed: device
+                .kem
+                .as_ref()
+                .map(|k| notekpr_core::b64::encode(&k.seed)),
+        }
+    }
+
+    /// The device's keys, as kept (`None`: unreadable).
+    pub fn device_key(&self) -> Option<notekpr_core::keys::DeviceKey> {
+        let secret = notekpr_core::b64::decode32(&self.secret)?;
+        let kem = match &self.kem_seed {
+            Some(s) => Some(notekpr_core::b64::decode32(s)?),
+            None => None,
+        };
+        notekpr_core::keys::DeviceKey::from_secrets(secret, kem).ok()
+    }
+
     pub fn account(&self) -> Option<notekpr_core::keys::AccountPublic> {
         let b = notekpr_core::b64::decode(self.account.as_deref()?).ok()?;
         if b.len() != 64 {
@@ -497,6 +525,22 @@ pub fn home_screen_offer_hidden() -> bool {
 
 pub fn hide_home_screen_offer() {
     set(local(), "notekpr.homescreen", "hidden");
+}
+
+/// When this browser last pinned everyone's post-quantum keys (ms;
+/// `state::pq::upgrade`, at most once a day).
+pub fn pq_swept_at(user_id: &str) -> Option<f64> {
+    get(local(), &format!("notekpr.pq_swept.{user_id}"))?
+        .parse()
+        .ok()
+}
+
+pub fn set_pq_swept_at(user_id: &str, at: f64) {
+    set(
+        local(),
+        &format!("notekpr.pq_swept.{user_id}"),
+        &at.to_string(),
+    );
 }
 
 pub fn last_location(user_id: &str) -> Option<String> {

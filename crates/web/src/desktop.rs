@@ -244,6 +244,10 @@ pub struct Handoff {
     pub display_name: String,
     pub device_id: String,
     pub device_secret: String,
+    /// The device's KEM key's seed (#77), once it has one: the window
+    /// upgrades the device it shares with the folder, and hands this over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_kem_seed: Option<String>,
     pub account: String,
     pub token: String,
     pub expires_at: i64,

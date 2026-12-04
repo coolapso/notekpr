@@ -235,6 +235,7 @@ pub fn desktop_handoff(c: &Core) -> Option<crate::desktop::Handoff> {
         display_name: me.user.display_name.clone(),
         device_id: rec.device_id,
         device_secret: rec.secret,
+        device_kem_seed: rec.kem_seed,
         account: notekpr_core::b64::encode(&[account.sign_public, account.enc_public].concat()),
         token: storage::token()?,
         expires_at: me.session.expires_at,
@@ -297,7 +298,7 @@ pub async fn after_login() {
     }
     if let Some(rec) = storage::device(&uid) {
         match api::get::<DeviceEnvelope>(&format!("/devices/{}/envelope", rec.device_id)).await {
-            Ok(env) => match unlock_with_device(&uid, &rec, &env.account_envelope) {
+            Ok(env) => match unlock_with_current(&uid, &rec, &env.account_envelope) {
                 Unlock::Unlocked => {
                     // A setup interrupted before its recovery key was confirmed.
                     if let Some(key) = unconfirmed_recovery_key(&uid).await {
@@ -311,7 +312,13 @@ pub async fn after_login() {
                     ui.phase.set(Phase::Fatal(wrong_account()));
                     return;
                 }
-                Unlock::Unreadable => storage::clear_device(&uid),
+                Unlock::Unreadable => {
+                    // Only the record this tried, unchanged since (another
+                    // tab may have just upgraded it): never a newer one.
+                    if same_record(storage::device(&uid).as_ref(), &rec) {
+                        storage::clear_device(&uid);
+                    }
+                }
             },
             Err(e) if e.status == 409 => {
                 show_pending(&uid, rec);
@@ -375,10 +382,7 @@ pub(super) fn published_account(c: &Core, uid: &str) -> Option<AccountPublic> {
 }
 
 pub(super) fn unlock_with_device(uid: &str, rec: &DeviceRecord, envelope: &[u8]) -> Unlock {
-    let Some(secret) = notekpr_core::b64::decode32(&rec.secret) else {
-        return Unlock::Unreadable;
-    };
-    let Ok(dev) = DeviceKey::from_secret(secret) else {
+    let Some(dev) = rec.device_key() else {
         return Unlock::Unreadable;
     };
     let Ok(acct) = dev.unwrap_account(envelope, uid, &rec.device_id) else {
@@ -396,9 +400,7 @@ pub(super) fn unlock_with_device(uid: &str, rec: &DeviceRecord, envelope: &[u8])
         return Unlock::WrongAccount;
     }
     if rec.account.is_none() {
-        let mut r = rec.clone();
-        r.pin(&expected);
-        storage::set_device(uid, &r);
+        pin_device(uid, &rec.device_id, &expected);
     }
     step(|c| {
         offline::note(c, |b| {
@@ -411,12 +413,60 @@ pub(super) fn unlock_with_device(uid: &str, rec: &DeviceRecord, envelope: &[u8])
     Unlock::Unlocked
 }
 
+/// The Web Lock this browser's tabs take to change the device's record
+/// ([`storage::device`]) after reading it.
+pub(super) fn device_lock(uid: &str) -> String {
+    format!("notekpr-device-{uid}")
+}
+
+/// Pin `account` in this device's record as it is now, not as this tab
+/// read it: another tab may have given the device its KEM key meanwhile
+/// (#77), which writing back an older copy would lose. Under the device's
+/// lock; without Web Locks devices don't get KEM keys, so directly.
+fn pin_device(uid: &str, device_id: &str, account: &AccountPublic) {
+    fn pin(uid: &str, device_id: &str, account: &AccountPublic) {
+        if let Some(mut now) =
+            storage::device(uid).filter(|r| r.device_id == device_id && r.account.is_none())
+        {
+            now.pin(account);
+            storage::set_device(uid, &now);
+        }
+    }
+    let (uid, device_id, account) = (uid.to_string(), device_id.to_string(), account.clone());
+    leptos::task::spawn_local(async move {
+        let (u, d, a) = (uid.clone(), device_id.clone(), account.clone());
+        let locked = util::with_lock(&device_lock(&uid), async move { pin(&u, &d, &a) }).await;
+        if locked.is_none() {
+            pin(&uid, &device_id, &account);
+        }
+    });
+}
+
+/// [`unlock_with_device`], and if that fails, again with this device's
+/// record as it is now if it changed meanwhile: another tab may have just
+/// given the device its KEM key and the server sealed the envelope to it
+/// (#77), after this one read the record.
+pub(super) fn unlock_with_current(uid: &str, rec: &DeviceRecord, envelope: &[u8]) -> Unlock {
+    match unlock_with_device(uid, rec, envelope) {
+        Unlock::Unreadable => match storage::device(uid) {
+            Some(now) if !same_record(Some(&now), rec) && now.device_id == rec.device_id => {
+                unlock_with_device(uid, &now, envelope)
+            }
+            _ => Unlock::Unreadable,
+        },
+        u => u,
+    }
+}
+
+fn same_record(a: Option<&DeviceRecord>, b: &DeviceRecord) -> bool {
+    a.is_some_and(|a| {
+        a.device_id == b.device_id && a.secret == b.secret && a.kem_seed == b.kem_seed
+    })
+}
+
 pub(super) fn show_pending(uid: &str, mut rec: DeviceRecord) {
     let ui = ui();
-    let Some(secret) = notekpr_core::b64::decode32(&rec.secret) else {
-        return;
-    };
-    let Ok(dev) = DeviceKey::from_secret(secret) else {
+    let Some(dev) = rec.device_key() else {
         return;
     };
     // The code covers the account key this browser expects; the approving
@@ -435,8 +485,9 @@ pub(super) fn show_pending(uid: &str, mut rec: DeviceRecord) {
             a
         }
     };
-    let code = engine::verification_code(uid, &rec.device_id, &dev.public, None, &account)
-        .unwrap_or_default();
+    let code =
+        engine::verification_code(uid, &rec.device_id, &dev.public, dev.kem_public(), &account)
+            .unwrap_or_default();
     ui.phase.set(Phase::Enroll {
         pending: Some((rec.device_id.clone(), code)),
         error: None,
@@ -507,7 +558,15 @@ pub async fn setup_keys() {
                 after_login().await;
                 return;
             }
-            match engine::bootstrap_account(&uid, &device_name(), false) {
+            // The server takes post-quantum keys (#77): from the start.
+            let pq = match step(super::pq::takes_kem) {
+                Ok(pq) => pq,
+                Err(e) => {
+                    error(e);
+                    return;
+                }
+            };
+            match engine::bootstrap_account(&uid, &device_name(), pq) {
                 Ok(b) => b,
                 Err(e) => {
                     error(format!("Key generation failed: {e}"));
@@ -522,11 +581,7 @@ pub async fn setup_keys() {
     let previous = storage::device(&uid);
     storage::set_pending_recovery(&uid, &boot.recovery.to_display());
     storage::set_device(&uid, &{
-        let mut r = DeviceRecord {
-            device_id: boot.device_id.clone(),
-            secret: notekpr_core::b64::encode(&boot.device.secret),
-            account: None,
-        };
+        let mut r = DeviceRecord::new(&boot.device_id, &boot.device);
         r.pin(&boot.account.public());
         r
     });
@@ -588,7 +643,20 @@ pub(super) const WELCOME: &str = include_str!("../welcome.md");
 pub async fn request_approval() {
     let ui = ui();
     let uid = step(|c| c.user_id.clone());
-    let (dev, reg) = engine::new_device(&device_name(), false);
+    let pq = match step(super::pq::takes_kem) {
+        Ok(pq) => pq,
+        Err(e) => {
+            ui.phase.set(Phase::Enroll {
+                pending: None,
+                error: Some(e),
+            });
+            return;
+        }
+    };
+    let (dev, reg) = engine::new_device(&device_name(), pq);
+    // Kept before the server hears of it.
+    let rec = DeviceRecord::new(&reg.device_id, &dev);
+    storage::set_device(&uid, &rec);
     if let Err(e) = api::post::<_, ()>("/devices", &reg).await {
         ui.phase.set(Phase::Enroll {
             pending: None,
@@ -596,11 +664,6 @@ pub async fn request_approval() {
         });
         return;
     }
-    let rec = DeviceRecord {
-        device_id: reg.device_id.clone(),
-        secret: notekpr_core::b64::encode(&dev.secret),
-        account: None,
-    };
     storage::set_device(&uid, &rec);
     show_pending(&uid, rec);
 }
@@ -627,31 +690,70 @@ pub async fn recover(input: String) {
         Ok(a) => a,
         Err(_) => return fail("This recovery key does not belong to this account.".into()),
     };
-    // Reuse a pending device of this browser or register a new one.
-    let mut rec = match storage::device(&uid) {
+    // The person's apps use post-quantum keys (their synced settings say
+    // so): a device without a KEM key isn't unlocked with X25519 alone,
+    // whatever the server says now.
+    let kem_seen = match synced_kem_seen(&account, &uid).await {
+        Ok(seen) => seen,
+        Err(e) => return fail(e),
+    };
+    let pq = match step(super::pq::takes_kem) {
+        Ok(pq) => pq,
+        Err(e) => return fail(e),
+    };
+    if kem_seen && !pq {
+        return fail(
+            "Security warning: your account uses post-quantum keys, but the server no longer says it takes them. Nothing was changed; tell your administrator.".into(),
+        );
+    }
+    // Reuse a pending device of this browser or register a new one: one
+    // with a KEM key whenever the server takes them (it may have hidden
+    // that when the pending one was registered).
+    let mut rec = match storage::device(&uid).filter(|r| !pq || r.kem_seed.is_some()) {
         Some(r) => r,
         None => {
-            let (dev, reg) = engine::new_device(&device_name(), false);
+            let (dev, reg) = engine::new_device(&device_name(), pq);
+            let rec = DeviceRecord::new(&reg.device_id, &dev);
+            storage::set_device(&uid, &rec);
             if let Err(e) = api::post::<_, ()>("/devices", &reg).await {
                 return fail(e.message);
             }
-            DeviceRecord {
-                device_id: reg.device_id.clone(),
-                secret: notekpr_core::b64::encode(&dev.secret),
-                account: None,
-            }
+            rec
         }
     };
+    // Saved before it was registered: if that didn't go through, register
+    // these keys now (activating an unknown device would fail every time).
+    let known = match api::get::<Vec<DeviceInfo>>("/devices").await {
+        Ok(d) => d.iter().any(|d| d.id == rec.device_id),
+        Err(e) => return fail(e.message),
+    };
+    if !known {
+        let Some(dev) = rec.device_key() else {
+            return fail("Corrupt device record".into());
+        };
+        let reg = DeviceRegistration {
+            device_id: rec.device_id.clone(),
+            name: device_name(),
+            enc_public: dev.public.to_vec(),
+            kem_public: dev.kem_public().map(<[u8]>::to_vec),
+        };
+        if let Err(e) = api::post::<_, ()>("/devices", &reg).await {
+            return fail(e.message);
+        }
+    }
     // The recovery key opened the real account secret: this is the key to expect.
     rec.pin(&account.public());
     storage::set_device(&uid, &rec);
-    let Some(secret) = notekpr_core::b64::decode32(&rec.secret) else {
+    let Some(dev) = rec.device_key() else {
         return fail("Corrupt device record".into());
     };
-    let Ok(dev) = DeviceKey::from_secret(secret) else {
-        return fail("Corrupt device record".into());
-    };
-    let req = match engine::approve_device(&account, &uid, &rec.device_id, &dev.public, None) {
+    let req = match engine::approve_device(
+        &account,
+        &uid,
+        &rec.device_id,
+        &dev.public,
+        dev.kem_public(),
+    ) {
         Ok(r) => r,
         Err(e) => return fail(e.to_string()),
     };
@@ -668,6 +770,28 @@ pub async fn recover(input: String) {
         util::capitalize(crate::desktop::here())
     ));
     enter_ready().await;
+}
+
+/// Whether the person's synced settings say one of their apps saw the
+/// server take post-quantum keys (`kem_seen`). Settings that can't be had
+/// or read stop recovery: otherwise a server could withhold them to have a
+/// device without a KEM key approved.
+async fn synced_kem_seen(
+    account: &notekpr_core::keys::AccountSecret,
+    uid: &str,
+) -> Result<bool, String> {
+    let blob = api::get::<PrefsBlob>("/me/prefs")
+        .await
+        .map_err(|e| format!("Your synced settings couldn't be loaded ({e}); please try again."))?;
+    let Some(ct) = blob.ciphertext else {
+        return Ok(false);
+    };
+    let unreadable = || {
+        "Security warning: the server sent synced settings your recovery key can't read. Nothing was changed; tell your administrator.".to_string()
+    };
+    let pt = account.open_private(uid, &ct).map_err(|_| unreadable())?;
+    let prefs: serde_json::Value = serde_json::from_slice(&pt).map_err(|_| unreadable())?;
+    Ok(prefs.get("kem_seen").and_then(serde_json::Value::as_bool) == Some(true))
 }
 
 pub fn sign_out_local(error: Option<String>) {
@@ -821,6 +945,9 @@ async fn enter(first: bool) {
         }
     }
     load_prefs().await;
+    // Post-quantum keys (#77, #78), once the server takes them: in the
+    // background, nothing waits for it.
+    leptos::task::spawn_local(super::pq::upgrade());
     refresh_vaults().await;
     refresh_shares().await;
     connect_socket();

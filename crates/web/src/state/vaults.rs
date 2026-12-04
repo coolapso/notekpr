@@ -184,6 +184,11 @@ pub(super) async fn load_vault_with(info: VaultInfo, force: bool, keys: Option<V
                         return;
                     }
                 };
+                // Checked: our own boxes of them still sealed with X25519
+                // alone are sealed again (#77).
+                if fetched {
+                    super::pq::reseal_vault(id.clone(), keys.clone(), ring.clone());
+                }
                 let meta = VaultMeta::decrypt(&ring, &info.encrypted_meta)
                     .unwrap_or_else(|_| VaultMeta::named("(unreadable)"));
                 let docs = engine::object_keyrings(&ring, &keys);

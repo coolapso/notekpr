@@ -1480,7 +1480,7 @@ impl Session {
     /// or not shown to us).
     async fn shown_pq_keys(&self, user_id: &str) -> Result<Option<AccountPqKeys>> {
         match self.api.get(&format!("/users/{user_id}/pq-keys")).await {
-            Ok(k) => Ok(Some(k)),
+            Ok(k) => Ok(k),
             Err(e) if e.is_not_found() => Ok(None),
             Err(e) => Err(anyhow!(e).context("fetching post-quantum keys")),
         }

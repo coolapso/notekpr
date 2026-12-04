@@ -97,6 +97,50 @@ impl Drop for Listener {
     }
 }
 
+/// Run `work` holding the Web Lock `name` (exclusive, across this
+/// browser's tabs of the app): the others wait their turn. Without Web
+/// Locks (old browsers): `None`, not run — what needs the lock can't be
+/// done safely.
+pub async fn with_lock<T: 'static>(
+    name: &str,
+    work: impl std::future::Future<Output = T> + 'static,
+) -> Option<T> {
+    let locks = js_sys::Reflect::get(&window().navigator(), &"locks".into())
+        .ok()
+        .filter(|l| l.is_object());
+    let request = locks.as_ref().and_then(|l| {
+        js_sys::Reflect::get(l, &"request".into())
+            .ok()?
+            .dyn_into::<js_sys::Function>()
+            .ok()
+    });
+    let (Some(locks), Some(request)) = (locks, request) else {
+        return None;
+    };
+    // Granted: `granted` resolves; held until `release` resolves the
+    // promise the lock waits on.
+    let mut slots = None;
+    let granted = js_sys::Promise::new(&mut |res, _| slots = Some(res));
+    let on_grant = slots.expect("the executor runs synchronously");
+    let mut held = None;
+    let hold = js_sys::Promise::new(&mut |res, _| held = Some(res));
+    let release = held.expect("the executor runs synchronously");
+    let callback = Closure::once_into_js(move |_lock: JsValue| -> JsValue {
+        let _ = on_grant.call0(&JsValue::NULL);
+        hold.into()
+    });
+    if request
+        .call2(&locks, &JsValue::from_str(name), &callback)
+        .is_err()
+    {
+        return None;
+    }
+    let _ = wasm_bindgen_futures::JsFuture::from(granted).await;
+    let out = work.await;
+    let _ = release.call0(&JsValue::NULL);
+    Some(out)
+}
+
 pub async fn sleep(ms: i32) {
     let p = js_sys::Promise::new(&mut |resolve, _| {
         let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);

@@ -78,6 +78,22 @@ async fn complete_once() -> bool {
         if !owner || fresh_log(&v).await.is_err() {
             continue;
         }
+        // Their post-quantum keys (#77), checked with the key they accepted
+        // with; pinned only once `completion` checked that and the
+        // acceptance.
+        let accepted_user: Vec<PublicUser> = inv
+            .accepted
+            .as_ref()
+            .map(|a| a.user.clone())
+            .into_iter()
+            .collect();
+        let checked = match super::pq::check(None, &[], &accepted_user).await {
+            Ok(c) => c,
+            Err(e) => {
+                util::warn(&format!("not adding who accepted an invitation: {e}"));
+                continue;
+            }
+        };
         let made = step(|c| {
             let user = &inv.accepted.as_ref()?.user;
             let pinned = c.prefs.pins.get(&user.id).cloned();
@@ -91,7 +107,7 @@ async fn complete_once() -> bool {
                 note,
                 &inv,
                 pinned.as_deref(),
-                &notekpr_core::engine::KemKeys::none(),
+                &checked.kem,
                 now_ms(),
             ))
         });
@@ -112,6 +128,7 @@ async fn complete_once() -> bool {
                 save_prefs(c);
             }
         });
+        super::pq::keep(&checked);
         let sent = match &done {
             Completion::Member(req) => {
                 api::post::<_, MemberInfo>(&format!("/vaults/{v}/members"), req)

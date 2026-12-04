@@ -263,7 +263,9 @@ Devices → Use without the server* in the app.
 * **Account**: your key fingerprint, how much room your quick notes take,
   exporting and importing everything (*Data*), deleting your account.
 * **Devices**: the devices that can open your notes, and this browser's
-  offline use.
+  offline use. A device marked *not upgraded* hasn't opened notekpr since
+  it moved to post-quantum keys: open notekpr there once, or remove it if
+  you no longer use it.
 * **Sessions**: where you're signed in.
 * **Recovery**: a new recovery key.
 * **AI agents**: give an AI assistant access to only the vaults you choose

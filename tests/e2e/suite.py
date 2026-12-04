@@ -4499,7 +4499,166 @@ def test_app_sign_in(env):
             app.shutdown()
 
 
-TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
+# Pretend the server doesn't take post-quantum keys (an app from before
+# #77): the app's `/info` comes without `kem_suites`.
+HIDE_KEM_SUITES = """
+(() => {
+  const f = window.fetch;
+  window.fetch = async (...args) => {
+    const r = await f(...args);
+    const url = typeof args[0] === 'string' ? args[0] : args[0].url;
+    if (!url.endsWith('/api/v1/info')) return r;
+    const info = await r.clone().json();
+    delete info.kem_suites;
+    return new Response(JSON.stringify(info), {status: r.status, headers: r.headers});
+  };
+})();
+"""
+
+
+# A server that won't hand over someone's synced settings: what it sends
+# for them isn't theirs.
+BREAK_PREFS = """
+(() => {
+  const f = window.fetch;
+  window.fetch = async (...args) => {
+    const req = args[0];
+    const url = typeof req === 'string' ? req : req.url;
+    const method = typeof req === 'string' ? ((args[1] || {}).method || 'GET') : req.method;
+    if (!url.endsWith('/api/v1/me/prefs') || method !== 'GET') return f(...args);
+    return new Response(JSON.stringify({ciphertext: btoa('not the settings of this account'), version: 1}),
+      {status: 200, headers: {'Content-Type': 'application/json'}});
+  };
+})();
+"""
+
+
+def recover_with(b, rk):
+    b.click_el(b.find_text(".auth-card button", "Use my recovery key", 15))
+    b.type(".auth-card textarea", rk.lower().replace("-", " "))
+    b.click_el(b.find_text(".auth-card button", "Unlock with recovery key"))
+
+
+def box_versions(boxes):
+    return sorted({base64.b64decode(e["envelope"])[0] for e in boxes})
+
+
+def test_post_quantum_upgrade(env):
+    """An account and device made before post-quantum keys upgrade
+    themselves when the app opens (two tabs at once), and everything still
+    opens; a device approved after is born with its KEM key, and one
+    recovered too, whatever the server hid when it asked for approval."""
+    name = uniq("quinn")
+    a, b2, b3 = Browser(), Browser(), Browser()
+    try:
+        hide = cdp(a, "Page.addScriptToEvaluateOnNewDocument", {"source": HIDE_KEM_SUITES})["identifier"]
+        signup(a, name)
+        uid = api_get(a, "/me")["user"]["id"]
+        check(api_get(a, f"/users/{uid}/pq-keys") is None, "an account made without post-quantum keys")
+        check(api_get(a, "/devices")[0].get("kem_public") is None, "and a device without a KEM key")
+        vault = api_get(a, "/vaults")[0]["id"]
+        check(box_versions(api_get(a, f"/vaults/{vault}/keys")["envelopes"]) == [1], "its vault's key sealed with X25519")
+
+        # The app learns the server takes them: two tabs open at once.
+        cdp(a, "Page.removeScriptToEvaluateOnNewDocument", {"identifier": hide})
+        first = a.tab()
+        a.go(env.url)
+        a.new_tab()
+        a.go(env.url)
+        a.wait("return !!document.querySelector('.card, .ed')", 20, "the second tab opens")
+        a.switch(first)
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            devs = api_get(a, "/devices")
+            if devs and devs[0].get("kem_public") and api_get(a, f"/users/{uid}/pq-keys"):
+                break
+            time.sleep(0.5)
+        devs = api_get(a, "/devices")
+        check(len(devs) == 1 and devs[0].get("kem_public"), "the device has its KEM key (one device, both tabs)")
+        keys = api_get(a, f"/users/{uid}/pq-keys")
+        check(keys and keys["kem_suite"] == 0x0051, "the account published its post-quantum keys")
+        record = a.js(f"return JSON.parse(localStorage.getItem('notekpr.device.{uid}'))")
+        check(record.get("kem_seed"), "the KEM key's seed is kept in this browser")
+        deadline = time.time() + 20
+        while time.time() < deadline and box_versions(api_get(a, f"/vaults/{vault}/keys")["envelopes"]) != [2]:
+            time.sleep(0.5)
+        check(box_versions(api_get(a, f"/vaults/{vault}/keys")["envelopes"]) == [2], "its own vault key sealed again to its KEM key")
+        env_box = api_get(a, f"/devices/{devs[0]['id']}/envelope")["account_envelope"]
+        check(base64.b64decode(env_box)[0] == 2, "the account secret sealed to the device's KEM key")
+
+        # Everything still opens after a reload (back where it was, or from
+        # the vault's card).
+        a.go(env.url)
+        a.wait("return !!document.querySelector('.ed .ln') || [...document.querySelectorAll('.card')].some(c => c.textContent.includes('My notes'))", 20, "the app opens")
+        if not a.js("return !!document.querySelector('.ed .ln')"):
+            a.click_el(a.find_text(".card", "My notes", 20))
+            a.click_el(a.find_text(".note-card", "Welcome", 15))
+        a.wait("return document.querySelector('.ed') && document.querySelector('.ed').textContent.includes('Work together')", 15, "the note opens")
+        check(True, "the upgraded device opens its notes")
+
+        # A second device, approved now: born with its KEM key, its code
+        # covering it.
+        b2.go(env.url)
+        b2.find(".dev-box input", 20)
+        b2.type(".dev-box input", name)
+        b2.click(".dev-box button[type=submit]")
+        b2.click_el(b2.find_text(".auth-card button", "Approve from another device", 15))
+        b2.find(".verify-code", 10)
+        code_new = b2.text(".verify-code")
+        a.click_el(a.find(".device-banner .btn", 15))
+        a.wait(f"return (document.querySelector('.modal .verify-code')||{{}}).textContent == '{code_new}'", 10, "matching code")
+        a.click_el(a.find_text(".modal button", "approve"))
+        b2.find_text(".card", "My notes", 20)
+        new = [d for d in api_get(a, "/devices") if d["id"] != devs[0]["id"]]
+        check(len(new) == 1 and new[0].get("kem_public"), "the new device has a KEM key")
+
+        # Recovery in a browser that asked for approval while the server
+        # hid that it takes KEM keys: settings the server won't hand over
+        # stop it, and the device it recovers isn't that pending one but a
+        # new one with a KEM key.
+        a.go(env.url + "settings/security")
+        a.click_el(a.find_text(".settings-body button", "Create a new recovery key", 15))
+        a.answer()
+        a.find(".recovery-key", 10)
+        rk = a.text(".recovery-key")
+        hide3 = cdp(b3, "Page.addScriptToEvaluateOnNewDocument", {"source": HIDE_KEM_SUITES})["identifier"]
+        b3.go(env.url)
+        b3.find(".dev-box input", 20)
+        b3.type(".dev-box input", name)
+        b3.click(".dev-box button[type=submit]")
+        b3.click_el(b3.find_text(".auth-card button", "Approve from another device", 15))
+        b3.find(".verify-code", 10)
+        pending = b3.js(f"return JSON.parse(localStorage.getItem('notekpr.device.{uid}')).device_id")
+        listed = [d for d in api_get(a, "/devices") if d["id"] == pending]
+        check(listed and not listed[0].get("kem_public"), "a pending device registered without a KEM key")
+        cdp(b3, "Page.removeScriptToEvaluateOnNewDocument", {"identifier": hide3})
+        broken = cdp(b3, "Page.addScriptToEvaluateOnNewDocument", {"source": BREAK_PREFS})["identifier"]
+        b3.go(env.url)
+        b3.find(".verify-code", 20)
+        recover_with(b3, rk)
+        b3.find_text(".alert.error", "synced settings", 20)
+        active = lambda: sorted(d["id"] for d in api_get(a, "/devices") if d["status"] == "active")
+        check(active() == sorted([devs[0]["id"], new[0]["id"]]),
+              "settings the server won't hand over stop recovery: no device approved")
+        cdp(b3, "Page.removeScriptToEvaluateOnNewDocument", {"identifier": broken})
+        b3.go(env.url)
+        b3.find(".verify-code", 20)
+        recover_with(b3, rk)
+        b3.find_text(".card", "My notes", 20)
+        recovered = b3.js(f"return JSON.parse(localStorage.getItem('notekpr.device.{uid}'))")
+        check(recovered["device_id"] != pending and recovered.get("kem_seed"), "recovery made a device with a KEM key")
+        listed = [d for d in api_get(a, "/devices") if d["id"] == recovered["device_id"]]
+        check(listed and listed[0].get("kem_public"), "the server lists its KEM key")
+        env_box = api_get(b3, f"/devices/{recovered['device_id']}/envelope")["account_envelope"]
+        check(base64.b64decode(env_box)[0] == 2, "its account secret sealed to its KEM key")
+        check(not severe_logs(a, b2), "no browser errors")
+    finally:
+        a.close()
+        b2.close()
+        b3.close()
+
+
+TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_post_quantum_upgrade, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
 
 
 def main():

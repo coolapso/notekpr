@@ -304,7 +304,7 @@ pub(super) async fn finish_online() {
         return;
     };
     match api::get::<DeviceEnvelope>(&format!("/devices/{}/envelope", rec.device_id)).await {
-        Ok(env) => match unlock_with_device(&uid, &rec, &env.account_envelope) {
+        Ok(env) => match super::session::unlock_with_current(&uid, &rec, &env.account_envelope) {
             Unlock::Unlocked => {}
             Unlock::WrongAccount => {
                 ui().phase.set(Phase::Fatal(wrong_account()));

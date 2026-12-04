@@ -49,19 +49,20 @@ pub async fn create_vault_of(name: &str, kind: VaultKind) -> Result<Option<Strin
         return Ok(None);
     }
     let made = step(|c| {
-        c.account.as_ref().map(|a| {
-            engine::new_vault(
-                a,
-                &c.user_id,
-                &VaultMeta::named(&name),
-                now(),
-                &notekpr_core::engine::KemKeys::none(),
-            )
-        })
+        // Sealed to our own KEM key once the server takes them (#77).
+        let kem = match state::pq::own(c) {
+            Ok(k) => k,
+            Err(e) => return Some(Err(e)),
+        };
+        let a = c.account.as_ref()?;
+        Some(
+            engine::new_vault(a, &c.user_id, &VaultMeta::named(&name), now(), &kem)
+                .map_err(|e| e.to_string()),
+        )
     });
     let (mut req, ring) = match made {
         Some(Ok(x)) => x,
-        Some(Err(e)) => return Err(e.to_string()),
+        Some(Err(e)) => return Err(e),
         None => return Ok(None),
     };
     req.kind = kind;
@@ -396,10 +397,11 @@ fn check_trust(user: &PublicUser) -> Result<(), String> {
 pub async fn share(vault: &str, user: &PublicUser, role: Role) -> Result<(), String> {
     let envelope = if user.account_key.is_some() {
         check_trust(user)?;
+        let kem = state::pq::kem_keys(None, &[], std::slice::from_ref(user)).await?;
         let env = step(|c| {
-            c.replicas.get(vault).map(|r| {
-                engine::share_envelope(&r.keyring, user, &notekpr_core::engine::KemKeys::none())
-            })
+            c.replicas
+                .get(vault)
+                .map(|r| engine::share_envelope(&r.keyring, user, &kem.kem))
         });
         match env {
             Some(Ok(e)) => Some(e),
@@ -608,7 +610,7 @@ async fn prepare_rotation(vault: &str, removing: Option<&str>) -> Result<Rotatio
         .filter(|m| m.user.account_key.is_some() && check_trust(&m.user).is_err())
         .map(|m| m.user.id.clone())
         .collect();
-    let (members, left_out): (Vec<MemberInfo>, Vec<MemberInfo>) = step(|c| {
+    let (mut members, mut left_out): (Vec<MemberInfo>, Vec<MemberInfo>) = step(|c| {
         members.into_iter().partition(|m| {
             m.user.account_key.is_none()
                 || (state::vouched(c, vault, m) && !distrusted.contains(&m.user.id))
@@ -652,6 +654,28 @@ async fn prepare_rotation(vault: &str, removing: Option<&str>) -> Result<Rotatio
         recipients_out.insert(n.clone(), changed.into_iter().map(|u| u.id).collect());
         recipients.insert(n.clone(), users);
     }
+    // Their post-quantum keys (#77): anyone refused (keys changed or
+    // missing since pinned) is left out, as for a changed account key.
+    let member_users: Vec<PublicUser> = members.iter().map(|m| m.user.clone()).collect();
+    let mut others: Vec<PublicUser> = recipients.values().flatten().cloned().collect();
+    others.retain(|u| !member_users.iter().any(|m| m.id == u.id));
+    let kem = state::pq::kem_keys(Some(vault), &member_users, &others).await?;
+    let (fine, out): (Vec<MemberInfo>, Vec<MemberInfo>) =
+        members.into_iter().partition(|m| !kem.refuses(&m.user.id));
+    members = fine;
+    not_given.extend(out.iter().map(|m| m.user.display_name.clone()));
+    left_out.extend(out);
+    for (n, users) in recipients.iter_mut() {
+        let (fine, out): (Vec<PublicUser>, Vec<PublicUser>) = std::mem::take(users)
+            .into_iter()
+            .partition(|u| !kem.refuses(&u.id));
+        *users = fine;
+        not_given.extend(out.iter().map(|u| u.display_name.clone()));
+        recipients_out
+            .entry(n.clone())
+            .or_default()
+            .extend(out.into_iter().map(|u| u.id));
+    }
     let prepared = step(|c| {
         let r = c.replicas.get(vault)?;
         let notes: Vec<_> = keyed
@@ -667,13 +691,7 @@ async fn prepare_rotation(vault: &str, removing: Option<&str>) -> Result<Rotatio
             })
             .collect();
         let mut ring = r.keyring.clone();
-        let made = engine::rotate_with_notes(
-            &mut ring,
-            &members,
-            &r.meta,
-            &notes,
-            &notekpr_core::engine::KemKeys::none(),
-        );
+        let made = engine::rotate_with_notes(&mut ring, &members, &r.meta, &notes, &kem.kem);
         Some(made.map(|(mut req, rings)| {
             let removal = removing.and_then(|u| {
                 state::log_entry(
@@ -792,15 +810,30 @@ pub async fn grant_missing_keys(vault: &str) {
             util::warn(&format!("could not pin a member's key: {e}"));
         }
     }
-    // Only members the owner's log vouches for get the vault key.
-    let env = step(|c| {
-        let trusted: Vec<MemberInfo> = trusted
+    // Only members the owner's log vouches for get the vault key: to their
+    // KEM keys (#77), none to anyone refused.
+    let trusted: Vec<MemberInfo> = step(|c| {
+        trusted
             .into_iter()
             .filter(|m| state::vouched(c, vault, m))
-            .collect();
-        c.replicas.get(vault).map(|r| {
-            engine::missing_grants(&r.keyring, &trusted, &notekpr_core::engine::KemKeys::none())
-        })
+            .collect()
+    });
+    let users: Vec<PublicUser> = trusted
+        .iter()
+        .filter(|m| !m.has_current_key)
+        .map(|m| m.user.clone())
+        .collect();
+    let kem = match state::pq::kem_keys(Some(vault), &users, &[]).await {
+        Ok(k) => k,
+        Err(e) => {
+            util::warn(&format!("no keys given: {e}"));
+            return;
+        }
+    };
+    let env = step(|c| {
+        c.replicas
+            .get(vault)
+            .map(|r| engine::missing_grants(&r.keyring, &trusted, &kem.kem))
     })
     .unwrap_or_default();
     if !env.is_empty()
@@ -869,18 +902,18 @@ pub async fn share_note(
     }
     check_trust(user)?;
     ensure_note_key(vault, note).await?;
+    let kem = state::pq::kem_keys(None, &[], std::slice::from_ref(user)).await?;
     let env = step(|c| {
         let ring = c.replicas.get(vault)?.doc_keys.get(note)?;
         let account = c.account.as_ref()?;
         // Signed by us, so they can tell the key is really ours.
         Some(
-            engine::object_share_envelope(ring, note, user, &notekpr_core::engine::KemKeys::none())
-                .map(|env| {
-                    let mut env = [env];
-                    notekpr_sync::members::sign_grants(account, vault, note, ring, &mut env);
-                    let [env] = env;
-                    env
-                }),
+            engine::object_share_envelope(ring, note, user, &kem.kem).map(|env| {
+                let mut env = [env];
+                notekpr_sync::members::sign_grants(account, vault, note, ring, &mut env);
+                let [env] = env;
+                env
+            }),
         )
     });
     let envelope = match env {
@@ -1292,20 +1325,18 @@ async fn note_rotation(
         .into_iter()
         .filter(|s| Some(s.user.id.as_str()) != removing)
         .collect();
-    let (users, changed) = note_recipients(vault, note, shares);
+    let (users, mut changed) = note_recipients(vault, note, shares);
+    // Their post-quantum keys (#77): anyone refused is left out too.
+    let kem = state::pq::kem_keys(None, &[], &users).await?;
+    let (users, out): (Vec<PublicUser>, Vec<PublicUser>) =
+        users.into_iter().partition(|u| !kem.refuses(&u.id));
+    changed.extend(out);
     let made = step(|c| {
         let r = c.replicas.get(vault)?;
         let ring = r.doc_keys.get(note)?;
         let meta = r.index.get(note).map(|e| ObjectMeta::of(&e));
         let meta = meta.unwrap_or_default();
-        let made = engine::rotate_object_key(
-            &r.keyring,
-            ring,
-            note,
-            &meta,
-            &users,
-            &notekpr_core::engine::KemKeys::none(),
-        );
+        let made = engine::rotate_object_key(&r.keyring, ring, note, &meta, &users, &kem.kem);
         Some(made.map(|(next, mut req)| {
             if let Some(a) = &c.account {
                 notekpr_sync::members::sign_grants(a, vault, note, &next, &mut req.envelopes);

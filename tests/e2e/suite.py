@@ -1414,6 +1414,29 @@ def test_note_sharing(env):
         check("Pack sunscreen" not in copy["text"] and "and hats" not in copy["text"], "the copy is encrypted")
         restored = [l.get("message", "") for l in b.logs() or [] if "shared note" in l.get("message", "") and "failed" in l.get("message", "")]
         check(not restored, "the copy is read and written without errors")
+        # A new vault key renews the note's too, for whom it's shared with:
+        # sealed to their KEM keys, a few notes at a time.
+        pete = api_get(b, "/me")["user"]["id"]
+        v_epoch = server_db(env, "SELECT key_epoch FROM vaults WHERE id = ?", vid)[0][0]
+        n_epoch = server_db(env, "SELECT key_epoch FROM objects WHERE vault_id = ? AND id = ?", vid, nid)[0][0]
+        server_db(env, "UPDATE vaults SET rotation_pending = 1 WHERE id = ?", vid)
+        a.js("location.reload()")
+        for _ in range(100):
+            now = server_db(env, "SELECT key_epoch, rotation_pending FROM vaults WHERE id = ?", vid)[0]
+            if now[0] != v_epoch and now[1] == 0:
+                break
+            time.sleep(0.2)
+        check(now[0] == v_epoch + 1 and now[1] == 0, "the owner's app renews the vault's key when asked to")
+        n_now = server_db(env, "SELECT key_epoch FROM objects WHERE vault_id = ? AND id = ?", vid, nid)[0][0]
+        given = server_db(env, "SELECT envelope FROM object_keys WHERE vault_id = ? AND object_id = ? AND user_id = ? AND epoch = ?",
+                          vid, nid, pete, n_now)
+        check(n_now == n_epoch + 1 and given and given[0][0][0] == 2,
+              "and the shared note's, its new key sealed to the recipient's KEM key")
+        a.wait("return document.querySelector('.ed') && document.querySelector('.ed').textContent.includes('and hats')", 20, "olga's app reopens the note")
+        a.js(start)
+        a.keys("Sunny. ")
+        b.wait("return document.querySelector('.ed').textContent.includes('Sunny. ')", 15, "pete gets olga's edit under the new key")
+        check(True, "the recipient reads what's written under the new key")
         # Revoking removes access right away and renews the note's key.
         a.click(".note-head button[title^='Shared individually']")
         a.find(".people .person .icon-btn", 10)

@@ -591,6 +591,22 @@ struct Rotation {
 /// The vault's new key and every note's, for the members but `removing`
 /// (with the removal's log entry, signed before the new key's).
 async fn prepare_rotation(vault: &str, removing: Option<&str>) -> Result<Rotation, String> {
+    // Whom keys go to is decided against the vault's log and the pins as
+    // they were: if they moved while the keys were sealed (the page runs
+    // meanwhile), it's decided again.
+    for _ in 0..3 {
+        if let Some(r) = prepare_rotation_once(vault, removing).await? {
+            return Ok(r);
+        }
+    }
+    Err("The vault's members keep changing; please try again.".into())
+}
+
+/// [`prepare_rotation`]; `None` if the log or the pins moved meanwhile.
+async fn prepare_rotation_once(
+    vault: &str,
+    removing: Option<&str>,
+) -> Result<Option<Rotation>, String> {
     // The rotation must cover exactly the notes the server has keys for,
     // and goes only to whom the log as it is now vouches for.
     state::reload_vault_keys(vault.to_string()).await;
@@ -610,11 +626,12 @@ async fn prepare_rotation(vault: &str, removing: Option<&str>) -> Result<Rotatio
         .filter(|m| m.user.account_key.is_some() && check_trust(&m.user).is_err())
         .map(|m| m.user.id.clone())
         .collect();
-    let (mut members, mut left_out): (Vec<MemberInfo>, Vec<MemberInfo>) = step(|c| {
-        members.into_iter().partition(|m| {
+    let (mut members, mut left_out, head) = step(|c| {
+        let (fine, out): (Vec<MemberInfo>, Vec<MemberInfo>) = members.into_iter().partition(|m| {
             m.user.account_key.is_none()
                 || (state::vouched(c, vault, m) && !distrusted.contains(&m.user.id))
-        })
+        });
+        (fine, out, c.member_logs.get(vault).and_then(|l| l.head()))
     });
     let mut not_given: BTreeSet<String> = left_out
         .iter()
@@ -676,7 +693,16 @@ async fn prepare_rotation(vault: &str, removing: Option<&str>) -> Result<Rotatio
             .or_default()
             .extend(out.into_iter().map(|u| u.id));
     }
-    let prepared = step(|c| {
+    // What to seal, out of the state: a box sealed to a KEM key takes a few
+    // milliseconds in the browser, a big vault's rotation hundreds of them,
+    // so the page gets its turn between batches.
+    let who: Vec<String> = members
+        .iter()
+        .map(|m| m.user.id.clone())
+        .chain(recipients.values().flatten().map(|u| u.id.clone()))
+        .collect();
+    let taken = step(|c| {
+        let pinned = pins_of(c, &who);
         let r = c.replicas.get(vault)?;
         let notes: Vec<_> = keyed
             .iter()
@@ -684,63 +710,107 @@ async fn prepare_rotation(vault: &str, removing: Option<&str>) -> Result<Rotatio
                 let meta = r.index.get(n).map(|e| ObjectMeta::of(&e));
                 Some((
                     n.clone(),
-                    r.doc_keys.get(n)?,
+                    r.doc_keys.get(n)?.clone(),
                     meta.unwrap_or_default(),
                     recipients.remove(n).unwrap_or_default(),
                 ))
             })
             .collect();
-        let mut ring = r.keyring.clone();
-        let made = engine::rotate_with_notes(&mut ring, &members, &r.meta, &notes, &kem.kem);
-        Some(made.map(|(mut req, rings)| {
-            let removal = removing.and_then(|u| {
-                state::log_entry(
-                    c,
-                    vault,
-                    LogBody::Remove {
-                        user_id: u.to_string(),
-                    },
-                )
-            });
-            req.log_entry = notekpr_sync::members::rotation(vault, &ring)
-                .and_then(|body| state::log_entry_after(c, vault, removal.as_ref(), body));
-            // Left out on purpose, so the server knows it's no oversight.
-            req.without = left_out
-                .iter()
-                .filter(|m| m.user.account_key.is_some())
-                .map(|m| m.user.id.clone())
-                .collect();
-            for o in &mut req.objects {
-                o.update.without = recipients_out.remove(&o.object_id).unwrap_or_default();
+        Some((r.keyring.clone(), r.meta.clone(), notes, pinned))
+    });
+    let Some((mut ring, meta, notes, pinned)) = taken else {
+        return Err("This vault isn't loaded yet; please try again.".into());
+    };
+    // `engine::rotate_with_notes`, a few notes at a time.
+    let mut since = util::now_ms();
+    let mut req =
+        engine::rotate(&mut ring, &members, &meta, &kem.kem).map_err(|e| e.to_string())?;
+    let mut rings = HashMap::new();
+    for (object_id, doc_ring, meta, users) in &notes {
+        if util::now_ms() - since > 40 {
+            util::sleep(0).await;
+            since = util::now_ms();
+        }
+        let (next, update) =
+            engine::rotate_object_key(&ring, doc_ring, object_id, meta, users, &kem.kem)
+                .map_err(|e| e.to_string())?;
+        req.objects.push(ObjectKeyChange {
+            object_id: object_id.clone(),
+            update,
+        });
+        rings.insert(object_id.clone(), next);
+    }
+    step(|c| {
+        let r = c
+            .replicas
+            .get(vault)
+            .ok_or("This vault isn't loaded yet; please try again.")?;
+        if c.member_logs.get(vault).and_then(|l| l.head()) != head || pins_of(c, &who) != pinned {
+            return Ok(None);
+        }
+        // Names and icons as they are now: they may have changed meanwhile.
+        req.encrypted_meta = r.meta.encrypt(&ring).map_err(|e| e.to_string())?;
+        for o in &mut req.objects {
+            if let (Some(e), Some(next)) = (r.index.get(&o.object_id), rings.get(&o.object_id)) {
+                o.update.encrypted_meta = ObjectMeta::of(&e)
+                    .encrypt(next, &o.object_id)
+                    .map_err(|e| e.to_string())?;
             }
-            // Every note's new key for the people it is shared with.
-            if let Some(a) = &c.account {
-                for o in &mut req.objects {
-                    if let Some(next) = rings.get(&o.object_id) {
-                        notekpr_sync::members::sign_grants(
-                            a,
-                            vault,
-                            &o.object_id,
-                            next,
-                            &mut o.update.envelopes,
-                        );
-                    }
+        }
+        let removal = removing.and_then(|u| {
+            state::log_entry(
+                c,
+                vault,
+                LogBody::Remove {
+                    user_id: u.to_string(),
+                },
+            )
+        });
+        req.log_entry = notekpr_sync::members::rotation(vault, &ring)
+            .and_then(|body| state::log_entry_after(c, vault, removal.as_ref(), body));
+        // Left out on purpose, so the server knows it's no oversight.
+        req.without = left_out
+            .iter()
+            .filter(|m| m.user.account_key.is_some())
+            .map(|m| m.user.id.clone())
+            .collect();
+        for o in &mut req.objects {
+            o.update.without = recipients_out.remove(&o.object_id).unwrap_or_default();
+        }
+        // Every note's new key for the people it is shared with.
+        if let Some(a) = &c.account {
+            for o in &mut req.objects {
+                if let Some(next) = rings.get(&o.object_id) {
+                    notekpr_sync::members::sign_grants(
+                        a,
+                        vault,
+                        &o.object_id,
+                        next,
+                        &mut o.update.envelopes,
+                    );
                 }
             }
-            Rotation {
-                req,
-                removal,
-                ring,
-                rings,
-                not_given,
-            }
+        }
+        Ok(Some(Rotation {
+            req,
+            removal,
+            ring,
+            rings,
+            not_given,
         }))
-    });
-    match prepared {
-        Some(Ok(r)) => Ok(r),
-        Some(Err(e)) => Err(e.to_string()),
-        None => Err("This vault isn't loaded yet; please try again.".into()),
-    }
+    })
+}
+
+/// What `who`'s account keys and post-quantum keys are pinned to.
+fn pins_of(c: &Core, who: &[String]) -> Vec<(Option<String>, Option<String>)> {
+    who.iter()
+        .map(|id| {
+            (
+                c.prefs.pins.get(id).cloned(),
+                c.prefs.pq_pins.get(id).cloned(),
+            )
+        })
+        .collect()
 }
 
 /// The server took a rotation: keep its keys.

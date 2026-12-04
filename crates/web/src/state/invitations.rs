@@ -91,6 +91,7 @@ async fn complete_once() -> bool {
                 note,
                 &inv,
                 pinned.as_deref(),
+                &notekpr_core::engine::KemKeys::none(),
                 now_ms(),
             ))
         });

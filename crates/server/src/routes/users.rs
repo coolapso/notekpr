@@ -88,13 +88,20 @@ pub async fn get_user(
 }
 
 /// Someone's post-quantum keys (#77, #78), for whoever sees their account
-/// key ([`get_user`]); `404` otherwise, and while they have none.
+/// key ([`get_user`]), or through an invitation they accepted to a vault
+/// the caller owns (its owners' apps add them, sealing them its key);
+/// `404` otherwise, and while they have none.
 pub async fn pq_keys(
     State(state): State<AppState>,
     who: Principal,
     Path(id): Path<String>,
 ) -> AppResult<Json<AccountPqKeys>> {
-    visible(&state, &who, &id).await?;
+    if visible(&state, &who, &id).await.is_err()
+        && !repo::invitations::accepted_for_owner(&state.db, &who.user_id, &id, crate::db::now())
+            .await?
+    {
+        return Err(AppError::NotFound);
+    }
     Ok(Json(
         repo::users::pq_keys(&state.db, &id)
             .await?

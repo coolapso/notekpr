@@ -128,7 +128,12 @@ pub async fn share_note(
     let envelope = {
         let v = vault.lock().await;
         let ring = &v.replica.doc_keys[&note_id];
-        let mut env = [engine::object_share_envelope(ring, &note_id, &user)?];
+        let mut env = [engine::object_share_envelope(
+            ring,
+            &note_id,
+            &user,
+            &notekpr_core::engine::KemKeys::none(),
+        )?];
         // Signed by us, so they can tell the key is really ours.
         members::sign_grants(session.account(), &id, &note_id, ring, &mut env);
         let [env] = env;
@@ -413,8 +418,14 @@ async fn note_rotation(
             .get(note_id)
             .map(|e| ObjectMeta::of(&e))
             .unwrap_or_default();
-        let (next, mut req) =
-            engine::rotate_object_key(&v.replica.keyring, ring, note_id, &meta, &users)?;
+        let (next, mut req) = engine::rotate_object_key(
+            &v.replica.keyring,
+            ring,
+            note_id,
+            &meta,
+            &users,
+            &notekpr_core::engine::KemKeys::none(),
+        )?;
         members::sign_grants(session.account(), id, note_id, &next, &mut req.envelopes);
         req.without = changed.iter().map(|u| u.id.clone()).collect();
         (next, req)

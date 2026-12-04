@@ -32,6 +32,12 @@ pub enum EngineError {
     /// used. The owner's app signs it the next time it opens the vault.
     #[error("the note's key isn't confirmed by its owner yet; they need to open the app once")]
     UnconfirmedKey,
+    /// Someone whose post-quantum keys we pinned is shown without them (or
+    /// with others): treated like a changed key, nothing is sealed to them
+    /// (#77). Not with X25519 alone either: that's what a server hiding
+    /// their keys would want.
+    #[error("this person's post-quantum keys are missing or changed")]
+    KemKeyMissing(String),
     #[error(transparent)]
     Comment(#[from] CommentError),
 }
@@ -79,6 +85,67 @@ impl VaultMeta {
     }
 }
 
+// ---------------------------------------------------------------- whom keys are sealed to
+
+/// The KEM keys keys are sealed to (#77): people's, each checked with their
+/// pinned account key and pinned in turn (`notekpr_sync::pq`), by user id;
+/// and the people pinned with one who are shown without it (or with
+/// another), to whom nothing is sealed. Everyone else gets a version 1 box,
+/// as before.
+#[derive(Clone, Debug, Default)]
+pub struct KemKeys {
+    keys: BTreeMap<String, Vec<u8>>,
+    refused: BTreeSet<String>,
+}
+
+impl KemKeys {
+    /// Nobody's (every box with X25519): a server not taking KEM keys yet.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// Someone's KEM key, already checked with their pinned account key and
+    /// pinned.
+    pub fn insert(&mut self, user_id: &str, kem_public: Vec<u8>) {
+        self.refused.remove(user_id);
+        self.keys.insert(user_id.to_string(), kem_public);
+    }
+
+    /// One's own (derived from the account secret: nothing to check).
+    pub fn insert_own(&mut self, user_id: &str, account: &AccountSecret) {
+        self.insert(user_id, account.pq_public().kem_public);
+    }
+
+    /// Someone pinned with a KEM key who is shown without it, or with
+    /// another: nothing is sealed to them.
+    pub fn refuse(&mut self, user_id: &str) {
+        self.keys.remove(user_id);
+        self.refused.insert(user_id.to_string());
+    }
+
+    pub fn has(&self, user_id: &str) -> bool {
+        self.keys.contains_key(user_id)
+    }
+
+    /// Whether nothing may be sealed to them ([`Self::refuse`]): apps leave
+    /// them out as they do someone whose account key changed.
+    pub fn refuses(&self, user_id: &str) -> bool {
+        self.refused.contains(user_id)
+    }
+
+    /// Whom to seal a key for `user_id` to: their KEM key, else their X25519
+    /// key — unless they're refused.
+    pub fn recipient<'a>(&'a self, user_id: &str, x25519: &'a [u8; 32]) -> Result<Recipient<'a>> {
+        if self.refused.contains(user_id) {
+            return Err(EngineError::KemKeyMissing(user_id.to_string()));
+        }
+        Ok(match self.keys.get(user_id) {
+            Some(kem) => Recipient::Kem(kem),
+            None => Recipient::X25519(x25519),
+        })
+    }
+}
+
 // ---------------------------------------------------------------- accounts
 
 /// Everything produced when a person sets up encryption on their first device.
@@ -90,11 +157,20 @@ pub struct AccountBootstrap {
     pub request: AccountSetupRequest,
 }
 
-pub fn bootstrap_account(user_id: &str, device_name: &str) -> Result<AccountBootstrap> {
+/// With `pq` (the server takes post-quantum keys, #77): the account's
+/// post-quantum keys from the start, and a first device with a KEM key.
+pub fn bootstrap_account(user_id: &str, device_name: &str, pq: bool) -> Result<AccountBootstrap> {
     let account = AccountSecret::generate();
-    let device = DeviceKey::generate();
-    let device_id = random_id();
+    let (device, registration) = new_device(device_name, pq);
+    let device_id = registration.device_id.clone();
     let recovery = RecoveryKey::generate();
+    let approval = approve_device(
+        &account,
+        user_id,
+        &device_id,
+        &device.public,
+        device.kem_public(),
+    )?;
     let request = AccountSetupRequest {
         key: PublicAccountKey::new(
             user_id,
@@ -102,24 +178,12 @@ pub fn bootstrap_account(user_id: &str, device_name: &str) -> Result<AccountBoot
             &account.public(),
             &account.sign_account_key(user_id, 1),
         ),
-        pq_keys: None,
+        pq_keys: pq.then(|| pq_keys(&account, user_id)),
         recovery_envelope: Some(recovery.wrap_account(&account, user_id)),
         device: Some(FirstDevice {
-            registration: DeviceRegistration {
-                device_id: device_id.clone(),
-                name: device_name.to_string(),
-                enc_public: device.public.to_vec(),
-                kem_public: None,
-            },
-            account_envelope: wrap_account_for_device(
-                &account,
-                Recipient::X25519(&device.public),
-                user_id,
-                &device_id,
-            )?,
-            approval_signature: account
-                .sign_device_approval(user_id, &device_id, &device.public)
-                .to_vec(),
+            registration,
+            account_envelope: approval.account_envelope,
+            approval_signature: approval.signature,
         }),
     };
     Ok(AccountBootstrap {
@@ -131,8 +195,9 @@ pub fn bootstrap_account(user_id: &str, device_name: &str) -> Result<AccountBoot
     })
 }
 
-/// Account setup for an agent identity: keys only, no device or recovery.
-pub fn bootstrap_agent(agent_id: &str) -> (AccountSecret, AccountSetupRequest) {
+/// Account setup for an agent identity: keys only, no device or recovery;
+/// with `pq`, its post-quantum keys too.
+pub fn bootstrap_agent(agent_id: &str, pq: bool) -> (AccountSecret, AccountSetupRequest) {
     let account = AccountSecret::generate();
     let request = AccountSetupRequest {
         key: PublicAccountKey::new(
@@ -141,50 +206,106 @@ pub fn bootstrap_agent(agent_id: &str) -> (AccountSecret, AccountSetupRequest) {
             &account.public(),
             &account.sign_account_key(agent_id, 1),
         ),
-        pq_keys: None,
+        pq_keys: pq.then(|| pq_keys(&account, agent_id)),
         recovery_envelope: None,
         device: None,
     };
     (account, request)
 }
 
-/// A new (pending) device: key pair and registration request.
-pub fn new_device(device_name: &str) -> (DeviceKey, DeviceRegistration) {
-    let device = DeviceKey::generate();
+/// The account's post-quantum keys with their signatures, to publish
+/// (`PUT /me/pq-keys`, #77, #78).
+pub fn pq_keys(account: &AccountSecret, user_id: &str) -> AccountPqKeys {
+    AccountPqKeys::new(user_id, account.sign_pq_keys(user_id))
+}
+
+/// A new (pending) device: its keys and registration request; with `pq`
+/// (the server takes KEM keys), a KEM key too, which its approval and code
+/// then cover.
+pub fn new_device(device_name: &str, pq: bool) -> (DeviceKey, DeviceRegistration) {
+    let mut device = DeviceKey::generate();
+    if !pq {
+        device.kem = None;
+    }
     let reg = DeviceRegistration {
         device_id: random_id(),
         name: device_name.to_string(),
         enc_public: device.public.to_vec(),
-        kem_public: None,
+        kem_public: device.kem_public().map(<[u8]>::to_vec),
     };
     (device, reg)
 }
 
 /// Approve a pending device (run on a device that holds the account secret,
-/// or on the new device itself after unlocking with the recovery key).
+/// or on the new device itself after unlocking with the recovery key). A
+/// device with a KEM key (`device_kem_public`, as registered) is approved
+/// with it and gets a version 2 box.
 pub fn approve_device(
     account: &AccountSecret,
     user_id: &str,
     device_id: &str,
     device_public: &[u8],
+    device_kem_public: Option<&[u8]>,
 ) -> Result<ActivateDeviceRequest> {
     let pk: [u8; 32] = device_public
         .try_into()
         .map_err(|_| EngineError::Invalid("device key must be 32 bytes".into()))?;
-    Ok(ActivateDeviceRequest {
-        account_envelope: wrap_account_for_device(
-            account,
-            Recipient::X25519(&pk),
-            user_id,
-            device_id,
-        )?,
-        signature: account
-            .sign_device_approval(user_id, device_id, &pk)
-            .to_vec(),
+    Ok(match device_kem_public {
+        Some(kem) => {
+            crate::crypto::check_kem_public(kem)?;
+            ActivateDeviceRequest {
+                account_envelope: wrap_account_for_device(
+                    account,
+                    Recipient::Kem(kem),
+                    user_id,
+                    device_id,
+                )?,
+                signature: account
+                    .sign_device_approval_v2(user_id, device_id, &pk, kem)
+                    .to_vec(),
+            }
+        }
+        None => ActivateDeviceRequest {
+            account_envelope: wrap_account_for_device(
+                account,
+                Recipient::X25519(&pk),
+                user_id,
+                device_id,
+            )?,
+            signature: account
+                .sign_device_approval(user_id, device_id, &pk)
+                .to_vec(),
+        },
     })
 }
 
-/// The approval code for a device (see [`keys::device_verification_code`]).
+/// A device's own upgrade (#77, `PUT /devices/{id}/kem`): its KEM key (the
+/// device must have one, generated and saved first), the account's approval
+/// covering it, and the account secret sealed to it — opened again here
+/// before it's sent.
+pub fn upgrade_device(
+    account: &AccountSecret,
+    user_id: &str,
+    device_id: &str,
+    device: &DeviceKey,
+) -> Result<DeviceKemRequest> {
+    let kem = device
+        .kem_public()
+        .ok_or_else(|| EngineError::Invalid("this device has no KEM key yet".into()))?;
+    let req = approve_device(account, user_id, device_id, &device.public, Some(kem))?;
+    check_approved_account(
+        &device.unwrap_account(&req.account_envelope, user_id, device_id)?,
+        &account.public(),
+    )?;
+    Ok(DeviceKemRequest {
+        kem_public: kem.to_vec(),
+        approval_signature: req.signature,
+        account_envelope: req.account_envelope,
+    })
+}
+
+/// The approval code for a device (see [`keys::device_verification_code`]):
+/// over its KEM key too if it has one (`device_kem_public`, as registered).
 /// `account` is the account key: on the approving device its own, on the new
 /// device the published key it pinned, which an approved secret must then
 /// match ([`check_approved_account`]).
@@ -192,11 +313,16 @@ pub fn verification_code(
     user_id: &str,
     device_id: &str,
     device_public: &[u8],
+    device_kem_public: Option<&[u8]>,
     account: &AccountPublic,
 ) -> Option<String> {
     let pk: [u8; 32] = device_public.try_into().ok()?;
     Some(keys::device_verification_code(
-        user_id, device_id, &pk, None, account,
+        user_id,
+        device_id,
+        &pk,
+        device_kem_public,
+        account,
     ))
 }
 
@@ -274,25 +400,22 @@ pub fn check_pin(
 
 // ---------------------------------------------------------------- vault keys
 
-/// A new vault: its first key wrapped to ourselves, and the first entry of
-/// its membership log (signed at `now`, ms).
+/// A new vault: its first key wrapped to ourselves (to our KEM key if
+/// `kem` has it), and the first entry of its membership log (signed at
+/// `now`, ms).
 pub fn new_vault(
     account: &AccountSecret,
     user_id: &str,
     meta: &VaultMeta,
     now: i64,
+    kem: &KemKeys,
 ) -> Result<(CreateVaultRequest, VaultKeyring)> {
     let id = random_id();
     let key = VaultKey::generate();
     let mut ring = VaultKeyring::new(&id);
     ring.insert(1, key.clone());
-    let envelope = wrap_vault_key(
-        &key,
-        &id,
-        1,
-        user_id,
-        Recipient::X25519(&account.public().enc_public),
-    )?;
+    let enc_public = account.public().enc_public;
+    let envelope = wrap_vault_key(&key, &id, 1, user_id, kem.recipient(user_id, &enc_public)?)?;
     let log_entry = memberlog::LogEntry::sign(
         account,
         user_id,
@@ -356,8 +479,13 @@ pub fn keyring_from_response(
     Ok(ring)
 }
 
-/// Wrap the current vault key for `user` after verifying their key signature.
-pub fn share_envelope(ring: &VaultKeyring, user: &PublicUser) -> Result<KeyEnvelope> {
+/// Wrap the current vault key for `user` after verifying their key
+/// signature: to their KEM key if `kem` has it.
+pub fn share_envelope(
+    ring: &VaultKeyring,
+    user: &PublicUser,
+    kem: &KemKeys,
+) -> Result<KeyEnvelope> {
     let key = user
         .account_key
         .as_ref()
@@ -377,28 +505,36 @@ pub fn share_envelope(ring: &VaultKeyring, user: &PublicUser) -> Result<KeyEnvel
             ring.vault_id(),
             epoch,
             &user.id,
-            Recipient::X25519(&public.enc_public),
+            kem.recipient(&user.id, &public.enc_public)?,
         )?,
         signature: None,
         signed_by: None,
     })
 }
 
-/// Envelopes for members who are missing the current key (and have keys now).
-pub fn missing_grants(ring: &VaultKeyring, members: &[MemberInfo]) -> Vec<KeyEnvelope> {
+/// Envelopes for members who are missing the current key (and have keys
+/// now), to their KEM keys where `kem` has them; none for those it refuses.
+pub fn missing_grants(
+    ring: &VaultKeyring,
+    members: &[MemberInfo],
+    kem: &KemKeys,
+) -> Vec<KeyEnvelope> {
     members
         .iter()
         .filter(|m| !m.has_current_key && m.user.account_key.is_some())
-        .filter_map(|m| share_envelope(ring, &m.user).ok())
+        .filter_map(|m| share_envelope(ring, &m.user, kem).ok())
         .collect()
 }
 
-/// Move the vault to a new epoch for the given (remaining) members. The new key
-/// is inserted into `ring` so subsequent writes use it.
+/// Move the vault to a new epoch for the given (remaining) members, sealed
+/// to their KEM keys where `kem` has them (callers leave out whom it
+/// refuses, as they do changed keys; else this fails). The new key is
+/// inserted into `ring` so subsequent writes use it.
 pub fn rotate(
     ring: &mut VaultKeyring,
     members: &[MemberInfo],
     meta: &VaultMeta,
+    kem: &KemKeys,
 ) -> Result<RotateKeysRequest> {
     let (epoch, old) = {
         let (e, k) = ring.current().ok_or(CryptoError::MissingEpoch(0))?;
@@ -420,7 +556,7 @@ pub fn rotate(
                 ring.vault_id(),
                 new_epoch,
                 &m.user.id,
-                Recipient::X25519(&public.enc_public),
+                kem.recipient(&m.user.id, &public.enc_public)?,
             )?,
             signature: None,
             signed_by: None,
@@ -451,17 +587,22 @@ pub fn rotate_with_notes(
     members: &[MemberInfo],
     meta: &VaultMeta,
     notes: &[(String, &VaultKeyring, ObjectMeta, Vec<PublicUser>)],
+    kem: &KemKeys,
 ) -> Result<(RotateKeysRequest, HashMap<String, VaultKeyring>)> {
-    let mut req = rotate(ring, members, meta)?;
+    // The notes' keys first: nothing changes in `ring` if one fails.
+    let mut next_ring = ring.clone();
+    let mut req = rotate(&mut next_ring, members, meta, kem)?;
     let mut rings = HashMap::new();
     for (object_id, doc_ring, meta, recipients) in notes {
-        let (next, update) = rotate_object_key(ring, doc_ring, object_id, meta, recipients)?;
+        let (next, update) =
+            rotate_object_key(&next_ring, doc_ring, object_id, meta, recipients, kem)?;
         req.objects.push(ObjectKeyChange {
             object_id: object_id.clone(),
             update,
         });
         rings.insert(object_id.clone(), next);
     }
+    *ring = next_ring;
     Ok((req, rings))
 }
 
@@ -477,6 +618,86 @@ pub fn shared_objects(r: &VaultKeysResponse) -> BTreeSet<String> {
         Some(list) => list.iter().cloned().collect(),
         None => r.objects.iter().map(|e| e.object_id.clone()).collect(),
     }
+}
+
+// ---------------------------------------------------------------- one's own boxes, sealed again (#77)
+
+fn sealed_with_x25519(envelope: &[u8]) -> bool {
+    envelope.first() == Some(&crate::crypto::HPKE_VERSION)
+}
+
+/// Whether some of one's own boxes in a vault's keys are still sealed with
+/// X25519 alone.
+pub fn vault_keys_to_reseal(user_id: &str, r: &VaultKeysResponse) -> bool {
+    r.envelopes
+        .iter()
+        .any(|e| e.user_id == user_id && sealed_with_x25519(&e.envelope))
+}
+
+/// Whether some of one's own boxes of a note shared with one are still
+/// sealed with X25519 alone.
+pub fn note_keys_to_reseal(user_id: &str, r: &ObjectKeysResponse) -> bool {
+    r.envelopes
+        .iter()
+        .any(|e| e.user_id == user_id && sealed_with_x25519(&e.envelope))
+}
+
+/// Every one of one's own boxes of a vault's keys still sealed with X25519
+/// alone, opened and sealed again to one's KEM key, for `PUT
+/// /vaults/{v}/keys/own`; `None` if there are none. Each new box is opened
+/// again before it's sent.
+pub fn reseal_vault_keys(
+    account: &AccountSecret,
+    user_id: &str,
+    vault_id: &str,
+    r: &VaultKeysResponse,
+) -> Result<Option<OwnKeysRequest>> {
+    reseal(account, user_id, vault_id, &r.envelopes)
+}
+
+/// [`reseal_vault_keys`] for a note shared with one (`PUT
+/// /vaults/{v}/objects/{o}/keys/own`). The owners' grant signatures stay
+/// valid: they sign the key, not the box.
+pub fn reseal_note_keys(
+    account: &AccountSecret,
+    user_id: &str,
+    vault_id: &str,
+    r: &ObjectKeysResponse,
+) -> Result<Option<OwnKeysRequest>> {
+    reseal(
+        account,
+        user_id,
+        &keys::object_scope(vault_id, &r.object_id),
+        &r.envelopes,
+    )
+}
+
+fn reseal(
+    account: &AccountSecret,
+    user_id: &str,
+    scope: &str,
+    envelopes: &[KeyEnvelope],
+) -> Result<Option<OwnKeysRequest>> {
+    let kem = account.pq_public().kem_public;
+    let mut out = Vec::new();
+    for e in envelopes
+        .iter()
+        .filter(|e| e.user_id == user_id && sealed_with_x25519(&e.envelope))
+    {
+        let key = keys::unwrap_vault_key(account, &e.envelope, scope, e.epoch, user_id)?;
+        let sealed = wrap_vault_key(&key, scope, e.epoch, user_id, Recipient::Kem(&kem))?;
+        let back = keys::unwrap_vault_key(account, &sealed, scope, e.epoch, user_id)?;
+        if back.0 != key.0 {
+            return Err(EngineError::Invalid(
+                "a key sealed again didn't open to itself".into(),
+            ));
+        }
+        out.push(OwnKeyEnvelope {
+            epoch: e.epoch,
+            envelope: sealed,
+        });
+    }
+    Ok((!out.is_empty()).then_some(OwnKeysRequest { envelopes: out }))
 }
 
 // ---------------------------------------------------------------- shared notes
@@ -798,13 +1019,15 @@ pub fn start_sharing(
 }
 
 /// New document key epoch for the given (remaining) recipients, e.g. after
-/// removing someone or after the vault key itself was rotated.
+/// removing someone or after the vault key itself was rotated: sealed to
+/// their KEM keys where `kem` has them.
 pub fn rotate_object_key(
     vault_ring: &VaultKeyring,
     doc_ring: &VaultKeyring,
     object_id: &str,
     meta: &ObjectMeta,
     recipients: &[PublicUser],
+    kem: &KemKeys,
 ) -> Result<(VaultKeyring, ObjectKeyUpdate)> {
     let (epoch, old) = doc_ring.current().ok_or(CryptoError::MissingEpoch(0))?;
     let new_epoch = epoch + 1;
@@ -827,7 +1050,7 @@ pub fn rotate_object_key(
                 &scope,
                 new_epoch,
                 &u.id,
-                Recipient::X25519(&public.enc_public),
+                kem.recipient(&u.id, &public.enc_public)?,
             )?,
             signature: None,
             signed_by: None,
@@ -849,11 +1072,13 @@ pub fn rotate_object_key(
     Ok((next, req))
 }
 
-/// Wrap a shared note's current document key for one more person.
+/// Wrap a shared note's current document key for one more person (to their
+/// KEM key if `kem` has it).
 pub fn object_share_envelope(
     doc_ring: &VaultKeyring,
     object_id: &str,
     user: &PublicUser,
+    kem: &KemKeys,
 ) -> Result<KeyEnvelope> {
     let key = user
         .account_key
@@ -875,7 +1100,7 @@ pub fn object_share_envelope(
             &scope,
             epoch,
             &user.id,
-            Recipient::X25519(&public.enc_public),
+            kem.recipient(&user.id, &public.enc_public)?,
         )?,
         signature: None,
         signed_by: None,
@@ -1981,7 +2206,14 @@ mod tests {
     fn replica_roundtrip_with_rotation() {
         let alice = AccountSecret::generate();
         let bob = AccountSecret::generate();
-        let (req, mut ring) = new_vault(&alice, "alice", &VaultMeta::named("Home"), 1).unwrap();
+        let (req, mut ring) = new_vault(
+            &alice,
+            "alice",
+            &VaultMeta::named("Home"),
+            1,
+            &KemKeys::none(),
+        )
+        .unwrap();
         let mut a = VaultReplica::new(&req.id, Role::Owner, ring.clone(), VaultMeta::named("Home"));
         let up = a.index.create("n1", "A.md", EntryKind::Note, 1).unwrap();
         let p1 = a.local_change(INDEX_OBJECT_ID, up).unwrap();
@@ -2007,7 +2239,7 @@ mod tests {
 
         // Bob gets the key via a share envelope and replays the log.
         let bob_user = member("bob", &bob, Role::Editor, false);
-        let env = share_envelope(&ring, &bob_user.user).unwrap();
+        let env = share_envelope(&ring, &bob_user.user, &KemKeys::none()).unwrap();
         let resp = VaultKeysResponse {
             current_epoch: 1,
             envelopes: vec![env],
@@ -2056,7 +2288,13 @@ mod tests {
             member("alice", &alice, Role::Owner, true),
             member("bob", &bob, Role::Editor, true),
         ];
-        let rot = rotate(&mut ring, &members, &VaultMeta::named("Home")).unwrap();
+        let rot = rotate(
+            &mut ring,
+            &members,
+            &VaultMeta::named("Home"),
+            &KemKeys::none(),
+        )
+        .unwrap();
         assert_eq!(rot.new_epoch, 2);
         assert_eq!(rot.envelopes.len(), 2);
         let resp = VaultKeysResponse {
@@ -2097,7 +2335,14 @@ mod tests {
         let bob = AccountSecret::generate();
         let carol = AccountSecret::generate();
         let user = |id: &str, a: &AccountSecret| member(id, a, Role::Viewer, true).user;
-        let (vreq, vring) = new_vault(&alice, "alice", &VaultMeta::named("Private"), 1).unwrap();
+        let (vreq, vring) = new_vault(
+            &alice,
+            "alice",
+            &VaultMeta::named("Private"),
+            1,
+            &KemKeys::none(),
+        )
+        .unwrap();
         let mut a = VaultReplica::new(
             &vreq.id,
             Role::Owner,
@@ -2111,7 +2356,7 @@ mod tests {
         let (ring, req) =
             start_sharing(&vring, "n", &ObjectMeta::titled("Hello"), &state, a.seq).unwrap();
         a.doc_keys.insert("n".into(), ring.clone());
-        let env = object_share_envelope(&ring, "n", &user("bob", &bob)).unwrap();
+        let env = object_share_envelope(&ring, "n", &user("bob", &bob), &KemKeys::none()).unwrap();
 
         // Bob builds his ring from the object keys response and reads the snapshot.
         let resp = ObjectKeysResponse {
@@ -2204,6 +2449,7 @@ mod tests {
             "n",
             &ObjectMeta::titled("Hello"),
             &[user("carol", &carol)],
+            &KemKeys::none(),
         )
         .unwrap();
         assert_eq!(rot.envelopes.len(), 1);
@@ -2241,7 +2487,14 @@ mod tests {
         use crate::comments::{Action, Record, Signed, Trust, anchor};
         let alice = AccountSecret::generate();
         let carol = AccountSecret::generate();
-        let (vreq, vring) = new_vault(&alice, "alice", &VaultMeta::named("Home"), 1).unwrap();
+        let (vreq, vring) = new_vault(
+            &alice,
+            "alice",
+            &VaultMeta::named("Home"),
+            1,
+            &KemKeys::none(),
+        )
+        .unwrap();
         let v = vreq.id.clone();
         let mut a = VaultReplica::new(&v, Role::Owner, vring.clone(), VaultMeta::named("Home"));
         a.seq = 4;
@@ -2327,6 +2580,7 @@ mod tests {
             &ring,
             "n",
             &member("carol", &carol, Role::Viewer, true).user,
+            &KemKeys::none(),
         )
         .unwrap();
         let resp = ObjectKeysResponse {
@@ -2371,7 +2625,8 @@ mod tests {
     #[test]
     fn no_snapshot_covers_content_waiting_for_a_key() {
         let alice = AccountSecret::generate();
-        let (_, ring) = new_vault(&alice, "alice", &VaultMeta::named("V"), 1).unwrap();
+        let (_, ring) =
+            new_vault(&alice, "alice", &VaultMeta::named("V"), 1, &KemKeys::none()).unwrap();
         let mut a = VaultReplica::new(
             ring.vault_id(),
             Role::Owner,
@@ -2424,7 +2679,8 @@ mod tests {
     #[test]
     fn an_undone_deletion_brings_the_note_back_once_its_changes_are_fetched() {
         let alice = AccountSecret::generate();
-        let (_, ring) = new_vault(&alice, "alice", &VaultMeta::named("V"), 1).unwrap();
+        let (_, ring) =
+            new_vault(&alice, "alice", &VaultMeta::named("V"), 1, &KemKeys::none()).unwrap();
         let mut a = VaultReplica::new(
             ring.vault_id(),
             Role::Owner,
@@ -2518,7 +2774,8 @@ mod tests {
     #[test]
     fn updates_that_cannot_be_kept_are_fetched_again() {
         let alice = AccountSecret::generate();
-        let (_, ring) = new_vault(&alice, "alice", &VaultMeta::named("V"), 1).unwrap();
+        let (_, ring) =
+            new_vault(&alice, "alice", &VaultMeta::named("V"), 1, &KemKeys::none()).unwrap();
         let mut a = VaultReplica::new(
             ring.vault_id(),
             Role::Owner,
@@ -2578,7 +2835,8 @@ mod tests {
     #[test]
     fn content_waiting_for_keys_is_replayed() {
         let alice = AccountSecret::generate();
-        let (_, ring) = new_vault(&alice, "alice", &VaultMeta::named("V"), 1).unwrap();
+        let (_, ring) =
+            new_vault(&alice, "alice", &VaultMeta::named("V"), 1, &KemKeys::none()).unwrap();
         let mut a = VaultReplica::new(
             ring.vault_id(),
             Role::Owner,
@@ -2680,7 +2938,7 @@ mod tests {
 
     #[test]
     fn bootstrap_is_consistent() {
-        let b = bootstrap_account("u1", "Firefox").unwrap();
+        let b = bootstrap_account("u1", "Firefox", false).unwrap();
         let dev = b.request.device.as_ref().unwrap();
         let back = b
             .device
@@ -2693,5 +2951,309 @@ mod tests {
             rk.unwrap_account(b.request.recovery_envelope.as_ref().unwrap(), "u1")
                 .is_ok()
         );
+    }
+
+    fn version(envelope: &[u8]) -> u8 {
+        crate::crypto::hpke_version(envelope).unwrap()
+    }
+
+    #[test]
+    fn keys_are_sealed_to_kem_keys_where_known() {
+        let alice = AccountSecret::generate();
+        let bob = AccountSecret::generate();
+        let carol = AccountSecret::generate();
+        let dave = AccountSecret::generate();
+        let mut kem = KemKeys::none();
+        kem.insert_own("alice", &alice);
+        kem.insert("bob", bob.pq_public().kem_public);
+        // Carol has none: X25519, as before.
+        let (req, mut ring) =
+            new_vault(&alice, "alice", &VaultMeta::named("Home"), 1, &kem).unwrap();
+        assert_eq!(version(&req.key_envelope.envelope), 2);
+        let members = vec![
+            member("alice", &alice, Role::Owner, true),
+            member("bob", &bob, Role::Editor, true),
+            member("carol", &carol, Role::Editor, true),
+        ];
+        let rot = rotate(&mut ring, &members, &VaultMeta::named("Home"), &kem).unwrap();
+        let of = |id: &str| {
+            &rot.envelopes
+                .iter()
+                .find(|e| e.user_id == id)
+                .unwrap()
+                .envelope
+        };
+        assert_eq!(
+            (
+                version(of("alice")),
+                version(of("bob")),
+                version(of("carol"))
+            ),
+            (2, 2, 1)
+        );
+        let k = keys::unwrap_vault_key(&bob, of("bob"), ring.vault_id(), 2, "bob").unwrap();
+        assert_eq!(k.0, ring.get(2).unwrap().0);
+        keys::unwrap_vault_key(&carol, of("carol"), ring.vault_id(), 2, "carol").unwrap();
+
+        // Someone refused (pinned with keys, shown without): nothing is
+        // sealed to them, and a failed rotation changes nothing.
+        kem.refuse("carol");
+        assert!(kem.refuses("carol") && !kem.has("carol"));
+        assert!(matches!(
+            share_envelope(&ring, &members[2].user, &kem),
+            Err(EngineError::KemKeyMissing(u)) if u == "carol"
+        ));
+        assert!(
+            missing_grants(&ring, &[member("carol", &carol, Role::Editor, false)], &kem).is_empty()
+        );
+        let before: Vec<u32> = ring.epochs().collect();
+        let notes: Vec<(String, &VaultKeyring, ObjectMeta, Vec<PublicUser>)> = vec![];
+        assert!(
+            rotate_with_notes(&mut ring, &members, &VaultMeta::named("Home"), &notes, &kem)
+                .is_err()
+        );
+        assert_eq!(ring.epochs().collect::<Vec<_>>(), before);
+        // A note's key, to a recipient refused or not.
+        let (doc, _) = start_sharing(&ring, "n1", &ObjectMeta::titled("T"), b"", 0).unwrap();
+        let dave_user = member("dave", &dave, Role::Viewer, false).user;
+        let env = object_share_envelope(&doc, "n1", &dave_user, &kem).unwrap();
+        assert_eq!(version(&env.envelope), 1);
+        kem.insert("dave", dave.pq_public().kem_public);
+        let env = object_share_envelope(&doc, "n1", &dave_user, &kem).unwrap();
+        assert_eq!(version(&env.envelope), 2);
+        kem.refuse("dave");
+        assert!(object_share_envelope(&doc, "n1", &dave_user, &kem).is_err());
+        assert!(
+            rotate_object_key(
+                &ring,
+                &doc,
+                "n1",
+                &ObjectMeta::titled("T"),
+                std::slice::from_ref(&dave_user),
+                &kem
+            )
+            .is_err()
+        );
+        // The vault's key goes through, a note's recipient is refused: the
+        // whole rotation fails, `ring` as it was.
+        let fine = vec![
+            member("alice", &alice, Role::Owner, true),
+            member("bob", &bob, Role::Editor, true),
+        ];
+        let notes = vec![(
+            "n1".to_string(),
+            &doc,
+            ObjectMeta::titled("T"),
+            vec![dave_user],
+        )];
+        let before: Vec<u32> = ring.epochs().collect();
+        assert!(matches!(
+            rotate_with_notes(&mut ring, &fine, &VaultMeta::named("Home"), &notes, &kem),
+            Err(EngineError::KemKeyMissing(u)) if u == "dave"
+        ));
+        assert_eq!(ring.epochs().collect::<Vec<_>>(), before);
+    }
+
+    #[test]
+    fn devices_with_kem_keys_are_approved_with_them() {
+        let alice = AccountSecret::generate();
+        let (old, reg) = new_device("old", false);
+        assert!(old.kem.is_none() && reg.kem_public.is_none());
+        let (dev, reg) = new_device("laptop", true);
+        let kem = reg.kem_public.clone().unwrap();
+        assert_eq!(dev.kem_public(), Some(kem.as_slice()));
+        let req = approve_device(&alice, "u1", &reg.device_id, &dev.public, Some(&kem)).unwrap();
+        assert_eq!(version(&req.account_envelope), 2);
+        alice
+            .public()
+            .verify_device_approval_v2("u1", &reg.device_id, &dev.public, &kem, &req.signature)
+            .unwrap();
+        check_approved_account(
+            &dev.unwrap_account(&req.account_envelope, "u1", &reg.device_id)
+                .unwrap(),
+            &alice.public(),
+        )
+        .unwrap();
+        // The code covers the KEM key: both sides compute it from what's
+        // registered.
+        let code = |kem: Option<&[u8]>| {
+            verification_code("u1", &reg.device_id, &dev.public, kem, &alice.public()).unwrap()
+        };
+        assert_ne!(code(Some(&kem)), code(None));
+        assert!(
+            approve_device(&alice, "u1", &reg.device_id, &dev.public, Some(&kem[1..])).is_err()
+        );
+
+        // An existing device's upgrade: once it has a KEM key.
+        assert!(upgrade_device(&alice, "u1", "d0", &old).is_err());
+        let mut upgraded = old.clone();
+        upgraded.kem = Some(keys::DeviceKem::generate());
+        let up = upgrade_device(&alice, "u1", "d0", &upgraded).unwrap();
+        assert_eq!(up.kem_public, upgraded.kem_public().unwrap());
+        alice
+            .public()
+            .verify_device_approval_v2(
+                "u1",
+                "d0",
+                &old.public,
+                &up.kem_public,
+                &up.approval_signature,
+            )
+            .unwrap();
+        assert!(
+            upgraded
+                .unwrap_account(&up.account_envelope, "u1", "d0")
+                .is_ok()
+        );
+        assert!(
+            old.unwrap_account(&up.account_envelope, "u1", "d0")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn new_accounts_start_with_their_keys_when_the_server_takes_them() {
+        let b = bootstrap_account("u1", "browser", true).unwrap();
+        let pq = b.request.pq_keys.as_ref().unwrap();
+        assert_eq!(
+            pq.verify(&b.account.public()).unwrap(),
+            b.account.pq_public()
+        );
+        let first = b.request.device.as_ref().unwrap();
+        let kem = first.registration.kem_public.as_ref().unwrap();
+        assert_eq!(b.device.kem_public(), Some(kem.as_slice()));
+        assert_eq!(version(&first.account_envelope), 2);
+        b.account
+            .public()
+            .verify_device_approval_v2(
+                "u1",
+                &b.device_id,
+                &b.device.public,
+                kem,
+                &first.approval_signature,
+            )
+            .unwrap();
+        // Not otherwise: as before.
+        let b = bootstrap_account("u1", "browser", false).unwrap();
+        assert!(b.request.pq_keys.is_none() && b.device.kem.is_none());
+        assert_eq!(version(&b.request.device.unwrap().account_envelope), 1);
+        let (agent, req) = bootstrap_agent("a1", true);
+        req.pq_keys.unwrap().verify(&agent.public()).unwrap();
+        assert!(bootstrap_agent("a1", false).1.pq_keys.is_none());
+    }
+
+    #[test]
+    fn ones_own_boxes_are_sealed_again() {
+        let alice = AccountSecret::generate();
+        let bob = AccountSecret::generate();
+        let (req, mut ring) = new_vault(
+            &alice,
+            "alice",
+            &VaultMeta::named("Home"),
+            1,
+            &KemKeys::none(),
+        )
+        .unwrap();
+        let members = vec![
+            member("alice", &alice, Role::Owner, true),
+            member("bob", &bob, Role::Editor, true),
+        ];
+        let rot = rotate(
+            &mut ring,
+            &members,
+            &VaultMeta::named("Home"),
+            &KemKeys::none(),
+        )
+        .unwrap();
+        let mut r = VaultKeysResponse {
+            current_epoch: 2,
+            envelopes: [req.key_envelope]
+                .into_iter()
+                .chain(rot.envelopes.into_iter().filter(|e| e.user_id == "alice"))
+                .collect(),
+            chain: vec![],
+            objects: vec![],
+            object_chain: vec![],
+            shared: None,
+            share_from: Default::default(),
+        };
+        assert!(vault_keys_to_reseal("alice", &r));
+        let own = reseal_vault_keys(&alice, "alice", ring.vault_id(), &r)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            own.envelopes.iter().map(|e| e.epoch).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert!(own.envelopes.iter().all(|e| version(&e.envelope) == 2));
+        // As the server stores them: the keys are the same, nothing left.
+        for e in &mut r.envelopes {
+            e.envelope = own
+                .envelopes
+                .iter()
+                .find(|o| o.epoch == e.epoch)
+                .unwrap()
+                .envelope
+                .clone();
+        }
+        let again = keyring_from_response(&alice, "alice", ring.vault_id(), &r).unwrap();
+        assert_eq!(again.get(1).unwrap().0, ring.get(1).unwrap().0);
+        assert_eq!(again.get(2).unwrap().0, ring.get(2).unwrap().0);
+        assert!(!vault_keys_to_reseal("alice", &r));
+        assert!(
+            reseal_vault_keys(&alice, "alice", ring.vault_id(), &r)
+                .unwrap()
+                .is_none()
+        );
+        // Only the boxes still sealed with X25519 are sealed again.
+        r.envelopes[1].envelope = keys::wrap_vault_key(
+            ring.get(2).unwrap(),
+            ring.vault_id(),
+            2,
+            "alice",
+            Recipient::X25519(&alice.public().enc_public),
+        )
+        .unwrap();
+        let mixed = reseal_vault_keys(&alice, "alice", ring.vault_id(), &r)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            mixed.envelopes.iter().map(|e| e.epoch).collect::<Vec<_>>(),
+            vec![2]
+        );
+        // A box that doesn't open is an error, not something sealed again.
+        r.envelopes[0].envelope = keys::wrap_vault_key(
+            &VaultKey::generate(),
+            "other",
+            1,
+            "alice",
+            Recipient::X25519(&alice.public().enc_public),
+        )
+        .unwrap();
+        assert!(reseal_vault_keys(&alice, "alice", ring.vault_id(), &r).is_err());
+
+        // A note shared with bob: his boxes, under the note's scope.
+        let (doc, _) = start_sharing(&ring, "n1", &ObjectMeta::titled("T"), b"", 0).unwrap();
+        let env = object_share_envelope(&doc, "n1", &members[1].user, &KemKeys::none()).unwrap();
+        let mut keys_resp = ObjectKeysResponse {
+            object_id: "n1".into(),
+            role: Role::Editor,
+            current_epoch: env.epoch,
+            envelopes: vec![env],
+            chain: vec![],
+            encrypted_meta: None,
+            member_envelopes: vec![],
+            shared: None,
+            signer_proof: vec![],
+        };
+        assert!(note_keys_to_reseal("bob", &keys_resp));
+        let own = reseal_note_keys(&bob, "bob", ring.vault_id(), &keys_resp)
+            .unwrap()
+            .unwrap();
+        keys_resp.envelopes[0].envelope = own.envelopes[0].envelope.clone();
+        assert!(!note_keys_to_reseal("bob", &keys_resp));
+        let got =
+            object_keyring_for_recipient(&bob, "bob", ring.vault_id(), &keys_resp, None).unwrap();
+        assert_eq!(got.current().unwrap().1.0, doc.current().unwrap().1.0);
     }
 }

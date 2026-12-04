@@ -31,6 +31,7 @@ pub async fn create_vault(session: &Session, name: &str) -> Result<Vault> {
         &session.user_id,
         &meta,
         notekpr_core::now_ms(),
+        &notekpr_core::engine::KemKeys::none(),
     )?;
     create_vault_with(session, &req, ring, meta).await
 }
@@ -71,6 +72,7 @@ pub async fn create_quick_notes(session: &Session) -> Result<Option<Vault>> {
         &session.user_id,
         &meta,
         notekpr_core::now_ms(),
+        &notekpr_core::engine::KemKeys::none(),
     )?;
     req.kind = VaultKind::QuickNotes;
     let info: VaultInfo = match session.api.post("/vaults", &req).await {
@@ -491,7 +493,11 @@ pub async fn share(
         session.accept_pin(&user.id, &vu.fingerprint)?;
     }
     let envelope = match &verified {
-        Some(_) => Some(engine::share_envelope(&ring, &user)?),
+        Some(_) => Some(engine::share_envelope(
+            &ring,
+            &user,
+            &notekpr_core::engine::KemKeys::none(),
+        )?),
         None => None,
     };
     let key_shared = envelope.is_some();
@@ -694,6 +700,7 @@ pub async fn pending_device(session: &Session, device_id: &str) -> Result<(Devic
         &session.user_id,
         &d.id,
         &d.enc_public,
+        None,
         &session.account().public(),
     )
     .ok_or_else(|| anyhow!("the device key is malformed"))?;
@@ -706,6 +713,7 @@ pub async fn approve_device(session: &Session, device: &DeviceInfo) -> Result<()
         &session.user_id,
         &device.id,
         &device.enc_public,
+        None,
     )?;
     session
         .api

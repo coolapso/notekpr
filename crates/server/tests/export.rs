@@ -118,7 +118,13 @@ async fn people_can_recover_their_notes_offline() {
         .put(&format!("/vaults/{v}/objects/n1/key"), &req)
         .await;
     let carol_pub: PublicUser = carol.public();
-    let env = engine::object_share_envelope(&doc, "n1", &carol_pub).unwrap();
+    let env = engine::object_share_envelope(
+        &doc,
+        "n1",
+        &carol_pub,
+        &notekpr_core::engine::KemKeys::none(),
+    )
+    .unwrap();
     let _: ObjectShareInfo = alice
         .api
         .post(

@@ -121,6 +121,7 @@ async fn quick_notes_need_no_vault_and_stay_flat() {
         &alice.user_id,
         &meta,
         notekpr_core::now_ms(),
+        &notekpr_core::engine::KemKeys::none(),
     )
     .unwrap();
     let info: VaultInfo = alice.api.post("/vaults", &req).await.unwrap();

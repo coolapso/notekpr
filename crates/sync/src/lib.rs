@@ -9,6 +9,8 @@
 //! * [`edits`]: turning local text changes into updates within the server's
 //!   size limit.
 //! * [`snapshot`]: when a snapshot may be stored.
+//! * [`members`], [`pq`]: whom to trust — the membership log, people's
+//!   post-quantum keys — and so whom keys are sealed to.
 //! * [`recover_from_rollback`]: re-uploading after the server lost history.
 //!
 //! It is *sans-IO*: no sockets, timers, storage or async runtime. Clients feed
@@ -21,6 +23,7 @@
 pub mod edits;
 pub mod members;
 pub mod outbox;
+pub mod pq;
 pub mod snapshot;
 
 pub use outbox::{

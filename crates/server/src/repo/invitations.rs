@@ -264,6 +264,29 @@ pub async fn accepted_role(
     Ok(role.map(Role::from))
 }
 
+/// Whether `user_id` accepted an invitation to a vault `owner` owns (or
+/// to one of its notes) that still waits for an owner's app: those apps
+/// then see their keys, to seal the vault's (or note's) key to.
+pub async fn accepted_for_owner(
+    db: impl SqliteExecutor<'_>,
+    owner: &str,
+    user_id: &str,
+    now: i64,
+) -> AppResult<bool> {
+    Ok(sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM invitations
+         WHERE accepted_by = ?2 AND state = 'accepted' AND expires_at > ?3
+           AND vault_id IN (SELECT vault_id FROM vault_members WHERE user_id = ?1 AND role = 'owner')
+         LIMIT 1",
+    )
+    .bind(owner)
+    .bind(user_id)
+    .bind(now)
+    .fetch_optional(db)
+    .await?
+    .is_some())
+}
+
 /// End the open invitations `inviter` made to this vault and its notes
 /// (they are no longer an owner of it); who they were for.
 pub async fn end_by(

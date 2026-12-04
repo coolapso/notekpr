@@ -1750,7 +1750,7 @@ fn ApproveDevice(device: DeviceInfo) -> impl IntoView {
     let (uid, account) = step(|c| (c.user_id.clone(), c.account.as_ref().map(|a| a.public())));
     let code = account
         .and_then(|a| {
-            notekpr_core::engine::verification_code(&uid, &device.id, &device.enc_public, &a)
+            notekpr_core::engine::verification_code(&uid, &device.id, &device.enc_public, None, &a)
         })
         .unwrap_or_default();
     let busy = RwSignal::new(false);
@@ -1767,7 +1767,7 @@ fn ApproveDevice(device: DeviceInfo) -> impl IntoView {
                     busy.set(true);
                     let d = d1.clone();
                     leptos::task::spawn_local(async move {
-                        let req = step(|c| c.account.as_ref().map(|a| notekpr_core::engine::approve_device(a, &c.user_id, &d.id, &d.enc_public)));
+                        let req = step(|c| c.account.as_ref().map(|a| notekpr_core::engine::approve_device(a, &c.user_id, &d.id, &d.enc_public, None)));
                         match req {
                             Some(Ok(r)) => match api::post::<_, ()>(&format!("/devices/{}/activate", d.id), &r).await {
                                 Ok(()) => { state::success("Device approved."); ui.modal.set(None); }

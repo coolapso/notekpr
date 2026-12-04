@@ -1342,7 +1342,7 @@ impl Session {
                 Err(e) => ui::warn(&format!("skipping {}: {e:#}", m.user.display_name)),
             }
         }
-        let envelopes = engine::missing_grants(&ring, &ok);
+        let envelopes = engine::missing_grants(&ring, &ok, &notekpr_core::engine::KemKeys::none());
         if envelopes.is_empty() {
             return Ok(vec![]);
         }
@@ -1583,8 +1583,13 @@ impl Session {
             })
             .collect();
         let mut ring = v.replica.keyring.clone();
-        let (mut req, rings) =
-            engine::rotate_with_notes(&mut ring, &members, &v.replica.meta, &notes)?;
+        let (mut req, rings) = engine::rotate_with_notes(
+            &mut ring,
+            &members,
+            &v.replica.meta,
+            &notes,
+            &notekpr_core::engine::KemKeys::none(),
+        )?;
         // Left out on purpose, so the server knows it's no oversight.
         req.without = left_out
             .iter()

@@ -638,7 +638,8 @@ mod tests {
     fn saved_shapes_are_recovered_as_a_library_file() {
         let alice = AccountSecret::generate();
         let meta = VaultMeta::named(crate::quick::NAME);
-        let (_, ring) = new_vault(&alice, "alice", &meta, 1).unwrap();
+        let (_, ring) =
+            new_vault(&alice, "alice", &meta, 1, &crate::engine::KemKeys::none()).unwrap();
         let vid = ring.vault_id().to_string();
         let mut r = VaultReplica::new(&vid, Role::Owner, ring, meta);
         let shapes = notekpr_draw::file::read_library(
@@ -674,7 +675,14 @@ mod tests {
     #[test]
     fn recovers_notes_attachments_trash_and_shared_notes() {
         let alice = AccountSecret::generate();
-        let (create, ring) = new_vault(&alice, "alice", &VaultMeta::named("Family"), 1).unwrap();
+        let (create, ring) = new_vault(
+            &alice,
+            "alice",
+            &VaultMeta::named("Family"),
+            1,
+            &crate::engine::KemKeys::none(),
+        )
+        .unwrap();
         let vid = ring.vault_id().to_string();
         let mut r = VaultReplica::new(&vid, Role::Owner, ring.clone(), VaultMeta::named("Family"));
         let index = IndexDoc::new();
@@ -791,7 +799,8 @@ mod tests {
                 &bob.sign_account_key("bob", 1),
             )),
         };
-        let bob_env = engine::object_share_envelope(&doc, "n1", &bob_user).unwrap();
+        let bob_env =
+            engine::object_share_envelope(&doc, "n1", &bob_user, &engine::KemKeys::none()).unwrap();
         let share_snapshot = req.snapshot.unwrap();
 
         let rk = RecoveryKey::generate();

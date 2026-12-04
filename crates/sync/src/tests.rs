@@ -717,6 +717,7 @@ mod invitations {
             "alice",
             &notekpr_core::engine::VaultMeta::named("Family"),
             1,
+            &notekpr_core::engine::KemKeys::none(),
         )
         .unwrap();
         let entries = vec![req.log_entry.unwrap(), req.signed_from_start.unwrap()];
@@ -777,8 +778,18 @@ mod invitations {
     fn an_owners_app_adds_whoever_accepted_with_the_vault_key_and_a_log_entry() {
         let (alice, bob, ring, log, inv) = setup(None);
         let now = notekpr_core::now_ms();
-        let (done, user, key) =
-            members::completion(&log, &alice, "alice", &ring, None, &inv, None, now).unwrap();
+        let (done, user, key) = members::completion(
+            &log,
+            &alice,
+            "alice",
+            &ring,
+            None,
+            &inv,
+            None,
+            &notekpr_core::engine::KemKeys::none(),
+            now,
+        )
+        .unwrap();
         assert_eq!(user.id, "bob");
         assert_eq!(key, bob.public());
         let Completion::Member(req) = done else {
@@ -805,8 +816,18 @@ mod invitations {
         // Pinned differently: the owner compares fingerprints first.
         let other = AccountSecret::generate().public().fingerprint();
         assert_eq!(
-            members::completion(&log, &alice, "alice", &ring, None, &inv, Some(&other), now)
-                .unwrap_err(),
+            members::completion(
+                &log,
+                &alice,
+                "alice",
+                &ring,
+                None,
+                &inv,
+                Some(&other),
+                &notekpr_core::engine::KemKeys::none(),
+                now
+            )
+            .unwrap_err(),
             NotCompleted::Refused(NotAdded::KeyChanged)
         );
         // No log: nothing.
@@ -819,6 +840,7 @@ mod invitations {
                 None,
                 &inv,
                 None,
+                &notekpr_core::engine::KemKeys::none(),
                 now
             )
             .unwrap_err(),
@@ -833,12 +855,32 @@ mod invitations {
         note.insert(notekpr_core::keys::FIRST_DOC_EPOCH, VaultKey::generate());
         let now = notekpr_core::now_ms();
         assert_eq!(
-            members::completion(&log, &alice, "alice", &ring, None, &inv, None, now).unwrap_err(),
+            members::completion(
+                &log,
+                &alice,
+                "alice",
+                &ring,
+                None,
+                &inv,
+                None,
+                &notekpr_core::engine::KemKeys::none(),
+                now
+            )
+            .unwrap_err(),
             NotCompleted::NoNoteKey
         );
-        let (done, ..) =
-            members::completion(&log, &alice, "alice", &ring, Some(&note), &inv, None, now)
-                .unwrap();
+        let (done, ..) = members::completion(
+            &log,
+            &alice,
+            "alice",
+            &ring,
+            Some(&note),
+            &inv,
+            None,
+            &notekpr_core::engine::KemKeys::none(),
+            now,
+        )
+        .unwrap();
         let Completion::Share {
             object_id,
             req,
@@ -870,5 +912,146 @@ mod invitations {
                 .contains_key(&("n1".into(), "bob".into()))
         );
         let _ = bob;
+    }
+}
+
+mod pq_keys {
+    use std::collections::BTreeMap;
+
+    use notekpr_core::engine::{self, KemKeys};
+    use notekpr_core::keys::{self, AccountSecret};
+    use notekpr_core::protocol::AccountPqKeys;
+
+    use crate::pq::{self, KemWithdrawn, PqStatus, Refusal};
+
+    #[test]
+    fn keys_are_pinned_then_held_to() {
+        let bob = AccountSecret::generate();
+        let account = bob.public();
+        let theirs = AccountPqKeys::new("bob", bob.sign_pq_keys("bob"));
+        let kem = bob.pq_public().kem_public;
+        let mut pins = BTreeMap::new();
+        // None yet: as before.
+        assert_eq!(pq::check(&mut pins, "bob", &account, None), PqStatus::None);
+        assert!(pins.is_empty());
+        // First seen: checked and pinned; then as pinned.
+        assert_eq!(
+            pq::check(&mut pins, "bob", &account, Some(&theirs)),
+            PqStatus::New(kem.clone())
+        );
+        assert_eq!(pins["bob"], bob.pq_public().pin());
+        let again = AccountPqKeys::new("bob", bob.sign_pq_keys("bob"));
+        assert_eq!(
+            pq::check(&mut pins, "bob", &account, Some(&again)),
+            PqStatus::Match(kem)
+        );
+        // Shown without them now: refused, not X25519.
+        assert_eq!(
+            pq::check(&mut pins, "bob", &account, None),
+            PqStatus::Refused(Refusal::Missing)
+        );
+        // Others, though vouched for by his account key: refused.
+        let mallory = AccountSecret::generate();
+        let mut others = mallory.sign_pq_keys("bob");
+        others.ml_dsa_by_ed25519 = bob
+            .sign(&keys::ml_dsa_key_statement(
+                "bob",
+                &others.keys.ml_dsa_public,
+            ))
+            .to_vec();
+        others.kem_by_ed25519 = bob
+            .sign(&keys::account_kem_statement(
+                "bob",
+                notekpr_core::crypto::KEM_SUITE,
+                &others.keys.kem_public,
+            ))
+            .to_vec();
+        let others = AccountPqKeys::new("bob", others);
+        assert_eq!(
+            pq::check(&mut pins, "bob", &account, Some(&others)),
+            PqStatus::Refused(Refusal::Changed)
+        );
+        assert_eq!(pins["bob"], bob.pq_public().pin(), "the pin stays");
+        // Keys that don't verify with his account key, or are someone
+        // else's: refused, pinned or not.
+        let mut fresh = BTreeMap::new();
+        let forged = AccountPqKeys::new("bob", mallory.sign_pq_keys("bob"));
+        assert_eq!(
+            pq::check(&mut fresh, "bob", &account, Some(&forged)),
+            PqStatus::Refused(Refusal::Invalid)
+        );
+        assert_eq!(
+            pq::check(&mut fresh, "carol", &account, Some(&theirs)),
+            PqStatus::Refused(Refusal::Invalid)
+        );
+        assert!(fresh.is_empty());
+    }
+
+    #[test]
+    fn keys_are_sealed_to_whom_they_check_out_for() {
+        let alice = AccountSecret::generate();
+        let bob = AccountSecret::generate();
+        let carol = AccountSecret::generate();
+        let dave = AccountSecret::generate();
+        let shown_bob = AccountPqKeys::new("bob", bob.sign_pq_keys("bob"));
+        let mut pins = BTreeMap::new();
+        // Dave was pinned with keys before; now the server hides them.
+        pins.insert("dave".to_string(), dave.pq_public().pin());
+        let (bp, cp, dp) = (bob.public(), carol.public(), dave.public());
+        let (kem, refused) = pq::kem_keys(
+            &mut pins,
+            [
+                ("bob", &bp, Some(&shown_bob)),
+                ("carol", &cp, None),
+                ("dave", &dp, None),
+            ],
+        );
+        assert!(kem.has("bob") && !kem.has("carol"));
+        assert!(kem.refuses("dave"));
+        assert_eq!(refused, vec![("dave".to_string(), Refusal::Missing)]);
+        // Someone pinned whom the app leaves out of the check is refused
+        // too, never sealed to with X25519.
+        let (left_out, _) = pq::kem_keys(&mut pins, [("carol", &cp, None)]);
+        assert!(left_out.refuses("bob") && left_out.refuses("dave"));
+        assert!(!left_out.refuses("carol"));
+
+        let (_, ring) = engine::new_vault(
+            &alice,
+            "alice",
+            &engine::VaultMeta::named("V"),
+            1,
+            &KemKeys::none(),
+        )
+        .unwrap();
+        let user = |id: &str, a: &AccountSecret| notekpr_core::protocol::PublicUser {
+            id: id.into(),
+            display_name: id.into(),
+            email: None,
+            kind: notekpr_core::protocol::PrincipalKind::Human,
+            account_key: Some(notekpr_core::protocol::PublicAccountKey::new(
+                id,
+                1,
+                &a.public(),
+                &a.sign_account_key(id, 1),
+            )),
+        };
+        let v = |e: &[u8]| notekpr_core::crypto::hpke_version(e).unwrap();
+        let to_bob = engine::share_envelope(&ring, &user("bob", &bob), &kem).unwrap();
+        assert_eq!(v(&to_bob.envelope), 2);
+        let to_carol = engine::share_envelope(&ring, &user("carol", &carol), &kem).unwrap();
+        assert_eq!(v(&to_carol.envelope), 1);
+        assert!(engine::share_envelope(&ring, &user("dave", &dave), &kem).is_err());
+    }
+
+    #[test]
+    fn a_server_that_stops_listing_the_suite_is_refused() {
+        let mut seen = false;
+        assert_eq!(pq::server_takes_kem(&mut seen, false), Ok(false));
+        assert!(!seen);
+        assert_eq!(pq::server_takes_kem(&mut seen, true), Ok(true));
+        assert!(seen);
+        assert_eq!(pq::server_takes_kem(&mut seen, false), Err(KemWithdrawn));
+        assert!(seen, "never unset");
+        assert_eq!(pq::server_takes_kem(&mut seen, true), Ok(true));
     }
 }

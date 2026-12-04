@@ -242,6 +242,7 @@ async fn complete_once(
                 note,
                 inv,
                 pin.as_deref(),
+                &notekpr_core::engine::KemKeys::none(),
                 notekpr_core::now_ms(),
             )
         };

@@ -981,8 +981,9 @@ impl std::fmt::Display for NotCompleted {
 /// The request that adds whoever accepted `inv`, signed by `signer` (an
 /// owner) on `log` as verified just now, with the vault's keys (`vault`)
 /// or, for a note, the note's (`note`). `pinned`: the fingerprint this app
-/// pinned for whoever accepted, if any. Also gives who accepted and the key
-/// wrapped to, for the app to pin.
+/// pinned for whoever accepted, if any; `kem`: their KEM key, if they have
+/// one (`pq::kem_keys`, checked with the key they accepted with). Also gives
+/// who accepted and the key wrapped to, for the app to pin.
 #[allow(clippy::too_many_arguments)]
 pub fn completion(
     log: &MemberLog,
@@ -992,6 +993,7 @@ pub fn completion(
     note: Option<&VaultKeyring>,
     inv: &notekpr_core::protocol::SentInvitation,
     pinned: Option<&str>,
+    kem: &notekpr_core::engine::KemKeys,
     now: i64,
 ) -> Result<
     (
@@ -1012,7 +1014,7 @@ pub fn completion(
     };
     let done = match &inv.object_id {
         None => {
-            let env = notekpr_core::engine::share_envelope(vault, &user)
+            let env = notekpr_core::engine::share_envelope(vault, &user, kem)
                 .map_err(|e| NotCompleted::Key(e.to_string()))?;
             Completion::Member(AddMemberRequest {
                 user_id: user.id.clone(),
@@ -1026,8 +1028,10 @@ pub fn completion(
         }
         Some(o) => {
             let ring = note.ok_or(NotCompleted::NoNoteKey)?;
-            let mut env = [notekpr_core::engine::object_share_envelope(ring, o, &user)
-                .map_err(|e| NotCompleted::Key(e.to_string()))?];
+            let mut env = [
+                notekpr_core::engine::object_share_envelope(ring, o, &user, kem)
+                    .map_err(|e| NotCompleted::Key(e.to_string()))?,
+            ];
             sign_grants(account, &inv.vault_id, o, ring, &mut env);
             let [env] = env;
             Completion::Share {

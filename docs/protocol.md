@@ -329,11 +329,10 @@ opening.
   Ed25519 key introduces both, the ML-DSA key signs itself and the KEM key.
   The server checks every signature against the stored account key. They're
   served apart from `PublicAccountKey` (~13 KB a person): `GET
-  /users/{id}/pq-keys`, wherever `GET /users/{id}` answers (`404` otherwise,
-  and while the person has none), and a vault's members' in one answer
-  (`GET /vaults/{v}/pq-keys`, members only). Clients check them with
-  `AccountPqKeys::verify` against the person's pinned account key before
-  sealing anything to the KEM key.
+  /users/{id}/pq-keys`, wherever `GET /users/{id}` answers, and to a
+  vault's owners for someone whose acceptance of an invitation to it waits
+  for their apps (`404` otherwise, and while the person has none); a
+  vault's members' in one answer (`GET /vaults/{v}/pq-keys`, members only).
 * **A device** makes its own KEM key from a random seed: from the start
   (`kem_public` when it registers; approved with `device-approval-v2`, its
   verification code `device-code-v3`), or later by upgrading itself
@@ -345,6 +344,17 @@ opening.
   that epoch (`409` for one they don't: nothing is added), all or none;
   nobody else's. A note's owners' grant signatures stay: they sign the key,
   not the box.
+* **Clients** (`notekpr_sync::pq`) seal a key to someone's KEM key only
+  if its signatures verify with their pinned account key
+  (`AccountPqKeys::verify`), and pin the keys' hash (`AccountPq::pin`) in
+  the synced settings' `pq_pins` (user id → hash), kept like `pins`: never
+  dropped or changed by another copy. Other keys later, or none for someone
+  pinned with some, are refused like a changed account key: nothing is
+  sealed to them, not even with X25519 (`EngineError::KemKeyMissing`; a
+  rotation leaves them out, `without`). Everyone else gets a version 1 box,
+  as before. Once one of a person's apps saw their server list the suite
+  (`GET /info`), it's remembered (`kem_seen`, never unset): a server that
+  stops listing it is refused.
 * **Sizes:** a box sealed to a person or device may be up to 4 KiB in
   version 2 (~1.7 KB for a key, ~1.8 KB for an account secret), 1 KiB in
   version 1. Requests carrying a vault key's rotation (`POST …/keys/rotate`,

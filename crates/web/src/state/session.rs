@@ -435,8 +435,8 @@ pub(super) fn show_pending(uid: &str, mut rec: DeviceRecord) {
             a
         }
     };
-    let code =
-        engine::verification_code(uid, &rec.device_id, &dev.public, &account).unwrap_or_default();
+    let code = engine::verification_code(uid, &rec.device_id, &dev.public, None, &account)
+        .unwrap_or_default();
     ui.phase.set(Phase::Enroll {
         pending: Some((rec.device_id.clone(), code)),
         error: None,
@@ -507,7 +507,7 @@ pub async fn setup_keys() {
                 after_login().await;
                 return;
             }
-            match engine::bootstrap_account(&uid, &device_name()) {
+            match engine::bootstrap_account(&uid, &device_name(), false) {
                 Ok(b) => b,
                 Err(e) => {
                     error(format!("Key generation failed: {e}"));
@@ -588,7 +588,7 @@ pub(super) const WELCOME: &str = include_str!("../welcome.md");
 pub async fn request_approval() {
     let ui = ui();
     let uid = step(|c| c.user_id.clone());
-    let (dev, reg) = engine::new_device(&device_name());
+    let (dev, reg) = engine::new_device(&device_name(), false);
     if let Err(e) = api::post::<_, ()>("/devices", &reg).await {
         ui.phase.set(Phase::Enroll {
             pending: None,
@@ -631,7 +631,7 @@ pub async fn recover(input: String) {
     let mut rec = match storage::device(&uid) {
         Some(r) => r,
         None => {
-            let (dev, reg) = engine::new_device(&device_name());
+            let (dev, reg) = engine::new_device(&device_name(), false);
             if let Err(e) = api::post::<_, ()>("/devices", &reg).await {
                 return fail(e.message);
             }
@@ -651,7 +651,7 @@ pub async fn recover(input: String) {
     let Ok(dev) = DeviceKey::from_secret(secret) else {
         return fail("Corrupt device record".into());
     };
-    let req = match engine::approve_device(&account, &uid, &rec.device_id, &dev.public) {
+    let req = match engine::approve_device(&account, &uid, &rec.device_id, &dev.public, None) {
         Ok(r) => r,
         Err(e) => return fail(e.to_string()),
     };

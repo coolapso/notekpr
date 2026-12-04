@@ -255,7 +255,14 @@ async fn a_new_vault_is_signed_from_its_start() {
     // older one), and then says the vault has got further than it has: the
     // app requires signatures from the start itself, never from there.
     let meta = VaultMeta::named("Trips");
-    let (mut req, ring) = engine::new_vault(alice.account(), &alice.user_id, &meta, 1).unwrap();
+    let (mut req, ring) = engine::new_vault(
+        alice.account(),
+        &alice.user_id,
+        &meta,
+        1,
+        &notekpr_core::engine::KemKeys::none(),
+    )
+    .unwrap();
     req.signed_from_start = None;
     let trips = manage::create_vault_with(&alice, &req, ring, meta)
         .await
@@ -374,8 +381,14 @@ async fn an_older_vault_gets_a_signed_checkpoint() {
     let carol = login(&srv, "carol").await;
     // A vault from before the log, shared the old way: Bob is a member, and
     // one note is shared with Carol.
-    let (mut req, ring) =
-        engine::new_vault(alice.account(), &alice.user_id, &VaultMeta::named("Old"), 1).unwrap();
+    let (mut req, ring) = engine::new_vault(
+        alice.account(),
+        &alice.user_id,
+        &VaultMeta::named("Old"),
+        1,
+        &notekpr_core::engine::KemKeys::none(),
+    )
+    .unwrap();
     req.log_entry = None;
     req.signed_from_start = None;
     let info: VaultInfo = alice.api.post("/vaults", &req).await.unwrap();
@@ -388,7 +401,14 @@ async fn an_older_vault_gets_a_signed_checkpoint() {
             &AddMemberRequest {
                 user_id: bob.user_id.clone(),
                 role: Role::Editor,
-                key_envelope: Some(engine::share_envelope(&ring, &bob_user).unwrap()),
+                key_envelope: Some(
+                    engine::share_envelope(
+                        &ring,
+                        &bob_user,
+                        &notekpr_core::engine::KemKeys::none(),
+                    )
+                    .unwrap(),
+                ),
                 log_entry: None,
                 invitation_id: Some(invited),
             },
@@ -429,7 +449,13 @@ async fn an_older_vault_gets_a_signed_checkpoint() {
             &AddObjectShareRequest {
                 user_id: carol.user_id.clone(),
                 role: Role::Editor,
-                envelope: engine::object_share_envelope(&doc, "n1", &carol_user).unwrap(),
+                envelope: engine::object_share_envelope(
+                    &doc,
+                    "n1",
+                    &carol_user,
+                    &notekpr_core::engine::KemKeys::none(),
+                )
+                .unwrap(),
                 log_entry: None,
                 invitation_id: Some(invited),
             },

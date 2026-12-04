@@ -49,9 +49,15 @@ pub async fn create_vault_of(name: &str, kind: VaultKind) -> Result<Option<Strin
         return Ok(None);
     }
     let made = step(|c| {
-        c.account
-            .as_ref()
-            .map(|a| engine::new_vault(a, &c.user_id, &VaultMeta::named(&name), now()))
+        c.account.as_ref().map(|a| {
+            engine::new_vault(
+                a,
+                &c.user_id,
+                &VaultMeta::named(&name),
+                now(),
+                &notekpr_core::engine::KemKeys::none(),
+            )
+        })
     });
     let (mut req, ring) = match made {
         Some(Ok(x)) => x,
@@ -391,9 +397,9 @@ pub async fn share(vault: &str, user: &PublicUser, role: Role) -> Result<(), Str
     let envelope = if user.account_key.is_some() {
         check_trust(user)?;
         let env = step(|c| {
-            c.replicas
-                .get(vault)
-                .map(|r| engine::share_envelope(&r.keyring, user))
+            c.replicas.get(vault).map(|r| {
+                engine::share_envelope(&r.keyring, user, &notekpr_core::engine::KemKeys::none())
+            })
         });
         match env {
             Some(Ok(e)) => Some(e),
@@ -661,7 +667,13 @@ async fn prepare_rotation(vault: &str, removing: Option<&str>) -> Result<Rotatio
             })
             .collect();
         let mut ring = r.keyring.clone();
-        let made = engine::rotate_with_notes(&mut ring, &members, &r.meta, &notes);
+        let made = engine::rotate_with_notes(
+            &mut ring,
+            &members,
+            &r.meta,
+            &notes,
+            &notekpr_core::engine::KemKeys::none(),
+        );
         Some(made.map(|(mut req, rings)| {
             let removal = removing.and_then(|u| {
                 state::log_entry(
@@ -786,9 +798,9 @@ pub async fn grant_missing_keys(vault: &str) {
             .into_iter()
             .filter(|m| state::vouched(c, vault, m))
             .collect();
-        c.replicas
-            .get(vault)
-            .map(|r| engine::missing_grants(&r.keyring, &trusted))
+        c.replicas.get(vault).map(|r| {
+            engine::missing_grants(&r.keyring, &trusted, &notekpr_core::engine::KemKeys::none())
+        })
     })
     .unwrap_or_default();
     if !env.is_empty()
@@ -861,12 +873,15 @@ pub async fn share_note(
         let ring = c.replicas.get(vault)?.doc_keys.get(note)?;
         let account = c.account.as_ref()?;
         // Signed by us, so they can tell the key is really ours.
-        Some(engine::object_share_envelope(ring, note, user).map(|env| {
-            let mut env = [env];
-            notekpr_sync::members::sign_grants(account, vault, note, ring, &mut env);
-            let [env] = env;
-            env
-        }))
+        Some(
+            engine::object_share_envelope(ring, note, user, &notekpr_core::engine::KemKeys::none())
+                .map(|env| {
+                    let mut env = [env];
+                    notekpr_sync::members::sign_grants(account, vault, note, ring, &mut env);
+                    let [env] = env;
+                    env
+                }),
+        )
     });
     let envelope = match env {
         Some(Ok(e)) => e,
@@ -1283,7 +1298,14 @@ async fn note_rotation(
         let ring = r.doc_keys.get(note)?;
         let meta = r.index.get(note).map(|e| ObjectMeta::of(&e));
         let meta = meta.unwrap_or_default();
-        let made = engine::rotate_object_key(&r.keyring, ring, note, &meta, &users);
+        let made = engine::rotate_object_key(
+            &r.keyring,
+            ring,
+            note,
+            &meta,
+            &users,
+            &notekpr_core::engine::KemKeys::none(),
+        );
         Some(made.map(|(next, mut req)| {
             if let Some(a) = &c.account {
                 notekpr_sync::members::sign_grants(a, vault, note, &next, &mut req.envelopes);

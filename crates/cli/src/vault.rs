@@ -2184,8 +2184,14 @@ mod tests {
 
     fn vault(dir: &std::path::Path) -> Vault {
         let account = AccountSecret::generate();
-        let (req, ring) =
-            notekpr_core::engine::new_vault(&account, "u1", &VaultMeta::named("T"), 1).unwrap();
+        let (req, ring) = notekpr_core::engine::new_vault(
+            &account,
+            "u1",
+            &VaultMeta::named("T"),
+            1,
+            &notekpr_core::engine::KemKeys::none(),
+        )
+        .unwrap();
         let key = std::sync::Arc::new(crate::secrets::LocalKey::load_or_create(dir).unwrap());
         let store = VaultStore::new(dir.join("vaults"), key, &req.id).unwrap();
         Vault::new(

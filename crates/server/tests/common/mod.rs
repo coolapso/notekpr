@@ -335,8 +335,14 @@ impl User {
     /// entries that follow themselves.
     pub async fn create_signed_vault(&mut self, name: &str) -> String {
         let meta = notekpr_core::engine::VaultMeta::named(name);
-        let (mut req, ring) =
-            notekpr_core::engine::new_vault(&self.account, &self.id, &meta, 1).unwrap();
+        let (mut req, ring) = notekpr_core::engine::new_vault(
+            &self.account,
+            &self.id,
+            &meta,
+            1,
+            &notekpr_core::engine::KemKeys::none(),
+        )
+        .unwrap();
         req.signed_from_start = None;
         let _: VaultInfo = self.api.post("/vaults", &req).await;
         self.keyrings.insert(req.id.clone(), ring);
@@ -347,8 +353,14 @@ impl User {
     /// before `signed_from_start` (tests push unsigned content to it).
     pub async fn create_quick_notes(&mut self) -> Result<VaultInfo, (u16, String)> {
         let meta = notekpr_core::engine::VaultMeta::named(notekpr_core::quick::NAME);
-        let (mut req, ring) =
-            notekpr_core::engine::new_vault(&self.account, &self.id, &meta, 1).unwrap();
+        let (mut req, ring) = notekpr_core::engine::new_vault(
+            &self.account,
+            &self.id,
+            &meta,
+            1,
+            &notekpr_core::engine::KemKeys::none(),
+        )
+        .unwrap();
         req.kind = VaultKind::QuickNotes;
         req.signed_from_start = None;
         let info: VaultInfo = self
@@ -748,6 +760,7 @@ impl User {
                 oid,
                 &notekpr_core::engine::ObjectMeta::titled("rotated"),
                 &users,
+                &notekpr_core::engine::KemKeys::none(),
             )
             .unwrap();
             update.without = without(gone.into_iter().map(|u| u.id).collect());
@@ -931,7 +944,13 @@ pub async fn share_note(owner: &User, v: &str, o: &str, with: &User) -> VaultKey
             &AddObjectShareRequest {
                 user_id: with.id.clone(),
                 role: Role::Editor,
-                envelope: engine::object_share_envelope(&ring, o, &public).unwrap(),
+                envelope: engine::object_share_envelope(
+                    &ring,
+                    o,
+                    &public,
+                    &notekpr_core::engine::KemKeys::none(),
+                )
+                .unwrap(),
                 log_entry: None,
                 invitation_id: Some(invitation_id),
             },

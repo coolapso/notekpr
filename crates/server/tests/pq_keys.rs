@@ -157,6 +157,35 @@ async fn keys_are_seen_where_the_account_key_is() {
     }
 }
 
+/// An owner's app adds whoever accepted an invitation, sealing them the
+/// vault's key: it sees their keys from then on (other members don't).
+#[tokio::test]
+async fn owners_see_the_keys_of_whoever_accepted() {
+    let srv = start().await;
+    let mut alice = new_user(&srv.base, "alice").await;
+    let bob = new_user(&srv.base, "bob").await;
+    let erin = new_user(&srv.base, "erin").await;
+    publish(&erin).await;
+    let v = alice.create_vault("Family").await;
+    alice.share(&v, &bob.id, Role::Editor).await.unwrap();
+    let of = format!("/users/{}/pq-keys", erin.id);
+    assert_eq!(alice.api.status::<()>(Method::GET, &of, None).await, 404);
+
+    let inv = alice
+        .invite(&v, None, &format!("erin@{DEV_EMAIL_DOMAIN}"), Role::Viewer)
+        .await
+        .unwrap();
+    // Not before they accepted.
+    assert_eq!(alice.api.status::<()>(Method::GET, &of, None).await, 404);
+    accept_as(&erin.api, &erin.account, &erin.id, &inv.id)
+        .await
+        .unwrap();
+    let keys: AccountPqKeys = alice.api.get(&of).await;
+    keys.verify(&erin.account.public()).unwrap();
+    // A member who isn't an owner doesn't.
+    assert_eq!(bob.api.status::<()>(Method::GET, &of, None).await, 404);
+}
+
 #[tokio::test]
 async fn members_replace_only_their_own_boxes() {
     let srv = start().await;

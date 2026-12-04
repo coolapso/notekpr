@@ -300,7 +300,7 @@ pub async fn login(dirs: &Dirs, profile: &str, opts: LoginOptions) -> Result<Log
 
     // 3. First device of the account.
     let Some(key) = me.account_key.clone() else {
-        let b = engine::bootstrap_account(&user.id, &device_name)?;
+        let b = engine::bootstrap_account(&user.id, &device_name, false)?;
         // Everything is kept locally *before* the upload: if the upload or
         // this process fails, the next login uploads the same keys and shows
         // the recovery key then. (Uploading first could leave an account
@@ -365,7 +365,7 @@ pub async fn login(dirs: &Dirs, profile: &str, opts: LoginOptions) -> Result<Log
             x
         }
         None => {
-            let (dev, reg) = engine::new_device(&device_name);
+            let (dev, reg) = engine::new_device(&device_name, false);
             api.post::<_, ()>("/devices", &reg)
                 .await
                 .context("registering this device")?;
@@ -378,7 +378,7 @@ pub async fn login(dirs: &Dirs, profile: &str, opts: LoginOptions) -> Result<Log
             (dev, reg.device_id)
         }
     };
-    let code = engine::verification_code(&user.id, &device_id, &device.public, &public)
+    let code = engine::verification_code(&user.id, &device_id, &device.public, None, &public)
         .unwrap_or_default();
 
     let (account, recovered) = match &opts.recovery_key {
@@ -448,7 +448,7 @@ pub async fn recover_with_key(
     let account = rk
         .unwrap_account(&env.recovery_envelope, user_id)
         .map_err(|_| anyhow!("the recovery key does not unlock this account"))?;
-    let req = engine::approve_device(&account, user_id, device_id, &device.public)?;
+    let req = engine::approve_device(&account, user_id, device_id, &device.public, None)?;
     api.post::<_, ()>(&format!("/devices/{device_id}/activate"), &req)
         .await
         .context("activating this device")?;
@@ -603,7 +603,7 @@ pub async fn agent_setup(
              copied: run the gateway where the agent was set up, or delete the agent and create a new one"
         ),
         (None, None) => {
-            let (a, req) = engine::bootstrap_agent(&agent_id);
+            let (a, req) = engine::bootstrap_agent(&agent_id, false);
             // Saved first: if the upload fails, running `agent setup` again
             // uploads this key (the case above) instead of being locked out.
             secrets.save_account(&agent_id, &a)?;

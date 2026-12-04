@@ -1609,7 +1609,13 @@ async fn individual_note_sharing() {
         .put(&format!("/vaults/{v}/objects/n1/key"), &req)
         .await;
     let bob_pub: PublicUser = bob.public();
-    let env = engine::object_share_envelope(&ring, "n1", &bob_pub).unwrap();
+    let env = engine::object_share_envelope(
+        &ring,
+        "n1",
+        &bob_pub,
+        &notekpr_core::engine::KemKeys::none(),
+    )
+    .unwrap();
     let _: ObjectShareInfo = alice
         .api
         .post(
@@ -1715,7 +1721,13 @@ async fn individual_note_sharing() {
     assert!(vaults.is_empty());
     // Bob can't share it further or change its key.
     let carol_pub: PublicUser = carol.public();
-    let env = engine::object_share_envelope(&bring, "n1", &carol_pub).unwrap();
+    let env = engine::object_share_envelope(
+        &bring,
+        "n1",
+        &carol_pub,
+        &notekpr_core::engine::KemKeys::none(),
+    )
+    .unwrap();
     let st = bob
         .api
         .status(
@@ -1820,7 +1832,13 @@ async fn individual_note_sharing() {
     assert_eq!(bob.push(&v, vec![forged]).await.unwrap_err().0, 404);
 
     // Viewer shares are read-only.
-    let carol_env = engine::object_share_envelope(&ring, "n1", &carol_pub).unwrap();
+    let carol_env = engine::object_share_envelope(
+        &ring,
+        "n1",
+        &carol_pub,
+        &notekpr_core::engine::KemKeys::none(),
+    )
+    .unwrap();
     let _: ObjectShareInfo = alice
         .api
         .post(
@@ -1879,6 +1897,7 @@ async fn individual_note_sharing() {
         "n1",
         &engine::ObjectMeta::titled("Trip"),
         &users,
+        &notekpr_core::engine::KemKeys::none(),
     )
     .unwrap();
     let bob_share = format!("/vaults/{v}/objects/n1/shares/{}", bob.id);
@@ -2394,7 +2413,13 @@ async fn note_positions_count_from_where_sharing_last_started() {
             &AddObjectShareRequest {
                 user_id: carol.id.clone(),
                 role: Role::Viewer,
-                envelope: engine::object_share_envelope(&fresh, "n", &public).unwrap(),
+                envelope: engine::object_share_envelope(
+                    &fresh,
+                    "n",
+                    &public,
+                    &notekpr_core::engine::KemKeys::none(),
+                )
+                .unwrap(),
                 log_entry: None,
                 invitation_id: Some(
                     alice
@@ -2725,7 +2750,13 @@ async fn role_dependent_writes_follow_role_changes() {
             &AddObjectShareRequest {
                 user_id: carol.id.clone(),
                 role: Role::Viewer,
-                envelope: engine::object_share_envelope(&doc_ring, "n1", &carol_pub).unwrap(),
+                envelope: engine::object_share_envelope(
+                    &doc_ring,
+                    "n1",
+                    &carol_pub,
+                    &notekpr_core::engine::KemKeys::none(),
+                )
+                .unwrap(),
                 log_entry: None,
                 invitation_id: Some(
                     alice
@@ -3488,7 +3519,13 @@ async fn notes_have_own_keys_and_recipients_never_get_the_history_before_sharing
 
     // Nobody can be added before sharing starts with a fresh key.
     let carol_pub: PublicUser = carol.public();
-    let early = engine::object_share_envelope(&doc, "n", &carol_pub).unwrap();
+    let early = engine::object_share_envelope(
+        &doc,
+        "n",
+        &carol_pub,
+        &notekpr_core::engine::KemKeys::none(),
+    )
+    .unwrap();
     let add = |env: KeyEnvelope, invitation_id: Option<String>| AddObjectShareRequest {
         user_id: carol.id.clone(),
         role: Role::Viewer,
@@ -3522,7 +3559,13 @@ async fn notes_have_own_keys_and_recipients_never_get_the_history_before_sharing
     assert!(start.chain_link.is_none());
     assert_eq!(put_key(&bob, &v, "n", &start).await.unwrap_err(), 403);
     put_key(&alice, &v, "n", &start).await.unwrap();
-    let env = engine::object_share_envelope(&shared, "n", &carol_pub).unwrap();
+    let env = engine::object_share_envelope(
+        &shared,
+        "n",
+        &carol_pub,
+        &notekpr_core::engine::KemKeys::none(),
+    )
+    .unwrap();
     let (invitation, _) = note_invitation_accepted(&alice, &v, "n", &carol, Role::Viewer).await;
     let _: ObjectShareInfo = alice
         .api
@@ -3597,6 +3640,7 @@ async fn notes_have_own_keys_and_recipients_never_get_the_history_before_sharing
                         .get::<Vec<MemberInfo>>(&format!("/vaults/{v}/members"))
                         .await,
                     &VaultMeta::named("Home"),
+                    &notekpr_core::engine::KemKeys::none(),
                 )
                 .unwrap(),
             ),
@@ -3771,7 +3815,13 @@ async fn membership_changes_carry_owner_signed_log_entries() {
     // Rotation needs its entry with the new key's commitment.
     let mut ring = alice.ring(&v).clone();
     let ms: Vec<MemberInfo> = alice.api.get(&members).await;
-    let mut req = notekpr_core::engine::rotate(&mut ring, &ms, &VaultMeta::named("S")).unwrap();
+    let mut req = notekpr_core::engine::rotate(
+        &mut ring,
+        &ms,
+        &VaultMeta::named("S"),
+        &notekpr_core::engine::KemKeys::none(),
+    )
+    .unwrap();
     let st = alice
         .api
         .status(
@@ -4100,7 +4150,9 @@ async fn note_keys_say_which_owner_signed_them() {
         .put(&format!("/vaults/{v}/objects/n1/key"), &req)
         .await;
     let public: PublicUser = dave.public();
-    let mut envelope = engine::object_share_envelope(&ring, "n1", &public).unwrap();
+    let mut envelope =
+        engine::object_share_envelope(&ring, "n1", &public, &notekpr_core::engine::KemKeys::none())
+            .unwrap();
     let (epoch, key) = ring.current().unwrap();
     envelope.signature = Some(memberlog::sign_note_grant(
         &bob.account,
@@ -4238,8 +4290,14 @@ async fn a_new_vault_requires_signed_changes_from_its_start() {
     let meta = VaultMeta::named("Signed");
     // Only a requirement from 0 may come with the creation: else nothing
     // is made.
-    let (mut req, _) =
-        notekpr_core::engine::new_vault(&alice.account, &alice.id, &meta, 1).unwrap();
+    let (mut req, _) = notekpr_core::engine::new_vault(
+        &alice.account,
+        &alice.id,
+        &meta,
+        1,
+        &notekpr_core::engine::KemKeys::none(),
+    )
+    .unwrap();
     req.signed_from_start = Some(LogEntry::sign(
         &alice.account,
         &alice.id,
@@ -4260,7 +4318,14 @@ async fn a_new_vault_requires_signed_changes_from_its_start() {
 
     // As the apps make it: the requirement is stored with it, before any
     // content.
-    let (req, ring) = notekpr_core::engine::new_vault(&alice.account, &alice.id, &meta, 1).unwrap();
+    let (req, ring) = notekpr_core::engine::new_vault(
+        &alice.account,
+        &alice.id,
+        &meta,
+        1,
+        &notekpr_core::engine::KemKeys::none(),
+    )
+    .unwrap();
     let v = req.id.clone();
     let _: VaultInfo = alice.api.post("/vaults", &req).await;
     alice.keyrings.insert(v.clone(), ring);
@@ -4416,7 +4481,9 @@ async fn note_key_grants_carry_the_owners_signature() {
     let carol_pub: PublicUser = carol.public();
     let rita_pub: PublicUser = rita.public();
     let share = |who: &PublicUser, signed: bool| {
-        let mut env = engine::object_share_envelope(&doc, "n", who).unwrap();
+        let mut env =
+            engine::object_share_envelope(&doc, "n", who, &notekpr_core::engine::KemKeys::none())
+                .unwrap();
         if signed {
             let (epoch, key) = doc.current().unwrap();
             env.signature = Some(memberlog::sign_note_grant(
@@ -4551,7 +4618,13 @@ async fn members_reload_one_notes_keys() {
             &AddObjectShareRequest {
                 user_id: carol.id.clone(),
                 role: Role::Viewer,
-                envelope: engine::object_share_envelope(&doc2, "n", &carol_pub).unwrap(),
+                envelope: engine::object_share_envelope(
+                    &doc2,
+                    "n",
+                    &carol_pub,
+                    &notekpr_core::engine::KemKeys::none(),
+                )
+                .unwrap(),
                 log_entry: None,
                 invitation_id: Some(
                     alice
@@ -4723,7 +4796,13 @@ async fn a_rotation_can_leave_out_people_whose_key_changed_on_purpose() {
     let share_dave = |ring: &keys::VaultKeyring| AddObjectShareRequest {
         user_id: dave.id.clone(),
         role: Role::Viewer,
-        envelope: engine::object_share_envelope(ring, "n1", &dave_pub).unwrap(),
+        envelope: engine::object_share_envelope(
+            ring,
+            "n1",
+            &dave_pub,
+            &notekpr_core::engine::KemKeys::none(),
+        )
+        .unwrap(),
         log_entry: None,
         invitation_id: None,
     };
@@ -4991,7 +5070,13 @@ async fn whoever_can_read_a_note_can_comment_on_it() {
         .put(&format!("/vaults/{v}/objects/m/key"), &req)
         .await;
     let erin_pub: PublicUser = erin.public();
-    let env = engine::object_share_envelope(&ring, "m", &erin_pub).unwrap();
+    let env = engine::object_share_envelope(
+        &ring,
+        "m",
+        &erin_pub,
+        &notekpr_core::engine::KemKeys::none(),
+    )
+    .unwrap();
     let _: ObjectShareInfo = alice
         .api
         .post(
@@ -5467,6 +5552,7 @@ async fn keys_someone_who_left_still_knows_are_marked_for_rotation() {
         "n1",
         &engine::ObjectMeta::titled("Shared"),
         &[],
+        &notekpr_core::engine::KemKeys::none(),
     )
     .unwrap();
     let with_key = RemoveShareRequest {
@@ -6333,7 +6419,13 @@ async fn notes_are_shared_by_invitation_and_owners_invitations_end_with_them() {
     let req = |invitation_id: Option<String>| AddObjectShareRequest {
         user_id: carol.id.clone(),
         role: Role::Viewer,
-        envelope: notekpr_core::engine::object_share_envelope(&ring, "n", &carol_pub).unwrap(),
+        envelope: notekpr_core::engine::object_share_envelope(
+            &ring,
+            "n",
+            &carol_pub,
+            &notekpr_core::engine::KemKeys::none(),
+        )
+        .unwrap(),
         log_entry: Some(entry.clone()),
         invitation_id,
     };

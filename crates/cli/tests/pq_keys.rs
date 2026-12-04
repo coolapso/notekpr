@@ -376,3 +376,86 @@ async fn a_retried_agent_setup_keeps_its_post_quantum_keys() {
     assert_eq!(keys.verify(&account.public()).unwrap(), account.pq_public());
     assert!(ps.load().unwrap().unwrap().kem_seen);
 }
+
+/// An upgrade the server refused (read-only, say) is tried again by the
+/// sync daemon: when the server accepts changes again, and when it
+/// connects (the server may have been updated meanwhile).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_upgrade_is_tried_again() {
+    use notekpr_core::protocol::InstanceSettingsUpdate;
+    let srv = start().await;
+    let erin = old_account(&srv, "erin").await;
+    let finn = old_account(&srv, "finn").await;
+    let set_read_only = |on: bool| {
+        let state = srv.state.clone();
+        async move {
+            let change = InstanceSettingsUpdate {
+                read_only: Some(on),
+                ..Default::default()
+            };
+            state.instance.update(&state.db, &change).await.unwrap();
+        }
+    };
+    let upgraded = |s: Arc<Session>| async move {
+        s.api
+            .get::<AccountPqKeys>(&format!("/users/{}/pq-keys", s.user_id))
+            .await
+            .is_ok()
+    };
+
+    set_read_only(true).await;
+    let erin_live = live(hub(&erin.session).await).await;
+    let finn_hub = hub(&finn.session).await;
+    assert!(!upgraded(erin.session.clone()).await, "refused");
+    assert!(!upgraded(finn.session.clone()).await, "refused");
+
+    set_read_only(false).await;
+    eventually(10, "erin's daemon upgrades once it may", || {
+        upgraded(erin.session.clone())
+    })
+    .await;
+    let uid = erin.session.user_id.clone();
+    eventually(10, "and seals its own boxes again", || async {
+        let r: VaultKeysResponse = erin.session.api.vault_keys(&erin.vault).await.unwrap();
+        versions(&r, &uid) == vec![HPKE_VERSION_KEM]
+    })
+    .await;
+    let finn_live = live(finn_hub).await;
+    eventually(10, "finn's daemon upgrades as it connects", || {
+        upgraded(finn.session.clone())
+    })
+    .await;
+    erin_live.stop().await;
+    finn_live.stop().await;
+}
+
+/// A copy kept of a vault one was removed from has nothing to seal again:
+/// it doesn't hold the daily check up (which would otherwise run on every
+/// connect).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_vault_left_doesnt_hold_the_upgrade_up() {
+    let srv = start().await;
+    let alice = login(&srv, "alice").await;
+    let bob = login(&srv, "bob").await;
+    notekpr_cli::manage::create_vault(&alice, "Team")
+        .await
+        .unwrap();
+    let alice_hub = hub(&alice).await;
+    let v = alice_hub.resolve("Team").await.unwrap();
+    let vid = v.lock().await.id().to_string();
+    share(&alice, &v, "bob", Role::Viewer, false).await.unwrap();
+    drop(hub(&bob).await);
+    assert!(bob.local_vault_ids().contains(&vid), "a copy kept");
+    notekpr_cli::manage::unshare(&alice, &v, "bob")
+        .await
+        .unwrap();
+
+    let ps = ProfileStore::new(&srv.dirs("bob"), "bob").unwrap();
+    ps.update(|p| p.pq_checked_at = 0).unwrap();
+    let again = Arc::new(Session::open(&srv.dirs("bob"), "bob").unwrap());
+    again.upgrade_pq(true).await.unwrap();
+    assert!(
+        ps.load().unwrap().unwrap().pq_checked_at > 0,
+        "checked through"
+    );
+}

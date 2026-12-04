@@ -31,10 +31,10 @@ in an issue or a discussion: [SECURITY.md](../SECURITY.md).
 | Drawings (what they show, their names, their pictures) | encrypted like notes, in their vault | which objects are drawings — never what they show or what they're called —, so how many each vault holds (it counts them against the vault's limit) |
 | A person's saved shapes (kept to drop into drawings) | in their Personal storage's encrypted index (their quick notes' vault) | that it changed (the size and time of the index update), never what it holds |
 | Public notes (a note's copy for its public link: name, icon, text, the files it shows) | encrypted under the link's own read key, which only the link holds (after its `#`, which browsers never send); signed with the link's own key, which only whoever made the link holds (sealed under their account key) | which notes are public, who made them so and when; each copy's size and when it changed; how many files it has and their sizes (which may tell which of the vault's attachments they are); when someone reads it, and the reader's address (in memory only, for limits). Never what it says — unless the link reaches whoever runs the server: anyone with it can read it, that's what public means |
-| Vault keys | HPKE to each member's account key | no |
-| Document keys (every note has its own) | wrapped under the vault key for members, HPKE to each person a note is shared with | no; it learns which notes are shared, with whom, and when sharing started |
-| Account secrets | HPKE to each device, and to the recovery key | no |
-| Identities, memberships, roles, devices, sessions | server-enforced authorization | yes (needed to operate) |
+| Vault keys | HPKE to each member's account key: to its post-quantum KEM key (ML-KEM-1024 + P-384) once they have one and the sealing app has seen it, X25519 before | no; it learns which kind of box each is |
+| Document keys (every note has its own) | wrapped under the vault key for members, HPKE to each person a note is shared with (as vault keys) | no; it learns which notes are shared, with whom, and when sharing started |
+| Account secrets | HPKE to each device (to its own KEM key once it has one, X25519 before), and under the recovery key (symmetric, XChaCha20-Poly1305) | no |
+| Identities, memberships, roles, devices, sessions | server-enforced authorization | yes (needed to operate), and whether each account and device has post-quantum keys yet |
 | Invitations (who invites whom, to which vault or note, as what) | signed by the inviting owner and, on accepting, by the person invited | yes, and the address of someone invited by it until the invitation ends — also one that has no account here (below). Never the vault's or the note's name |
 | Who has an account | invitations by address answer the same whether it has one or not; the apps suggest only people one already shares with | yes (it's the server's) — but not to other people, unless its administrator makes the directory searchable |
 
@@ -63,11 +63,14 @@ Nothing in the app or the logs shows it:
   has, what the vaults it owns and its Personal storage take, its own
   limits, until when it is suspended, and how many of its requests the
   limits per person refused in the last 24 hours (protocol §9) — which
-  shows that someone is very busy, not what they do;
+  shows that someone is very busy, not what they do —, whether it has
+  post-quantum keys yet and how many of its devices, and of the keys handed
+  to it, don't (which shows when its apps first opened after an update);
   each vault's id, owner, size, storage limit and how many drawings it
   holds and may hold (to give one more room;
   members read the id in its settings); plus
-  totals for the instance (accounts, vaults, objects, updates, storage), the
+  totals for the instance (accounts, vaults, objects, updates, storage, and
+  the accounts, devices and keys not upgraded yet), the
   server's version and the instance settings. Not a vault's name, not who
   is in which vault, not who shares with whom, not activity — and never
   content.
@@ -196,8 +199,10 @@ primitives. Formats:
 * **Recovery key**: 256 random bits plus a 16-bit checksum (typo detection),
   base32. No password-derived keys exist anywhere, so there is nothing to
   brute-force offline.
-* **Fingerprints**: 128-bit BLAKE3 hash of an account's public keys, shown for
-  out-of-band comparison; device verification codes are 60 bits.
+* **Fingerprints**: 128-bit BLAKE3 hash of an account's X25519 and Ed25519
+  keys, shown for out-of-band comparison (not of its post-quantum keys,
+  which the Ed25519 key signs and apps pin on first sight); device
+  verification codes are 60 bits and cover a device's KEM key too.
 * **Transport**: TLS terminates at the reverse proxy (HSTS is set when the
   public URL is https). All application-level protections above hold even
   without TLS, but sessions and metadata need it.
@@ -212,6 +217,21 @@ primitives. Formats:
   pinned key changes; fingerprints can be compared out of band. Residual risk:
   a server that substitutes keys *before* the first share between two people is
   only detected by comparing fingerprints.
+* **Keeps a copy to open once X25519 is broken?** Keys handed to people
+  and devices are sealed with a hybrid of ML-KEM-1024 and P-384, which
+  holds as long as either does, once their apps have post-quantum keys:
+  apps from 1.2.0 on move to them by themselves, and seal to the
+  post-quantum keys of whoever has them; once an app has seen someone's, a
+  server that hides them is refused. Content is under 256-bit symmetric
+  keys. Not covered:
+  copies taken before an upgrade (backups among them) keep the boxes sealed
+  with X25519, and those also open what's written later (a device's box
+  holds the account secret the new keys come from, and vault keys stay in
+  use); a device that never opens notekpr again keeps such a box of the
+  whole account secret (the devices list marks it *not upgraded*: remove
+  it), and someone who never comes back keeps theirs. A server that hides
+  someone's post-quantum keys from an app that hasn't seen them yet gets
+  it to seal to them with X25519 alone (residual risk 5).
 * **Adds a member on its own, or changes someone's role?** Every membership
   and key change is an entry in the vault's owner-signed, hash-chained
   membership log (protocol.md §5.2). Each entry must be signed by someone who
@@ -818,8 +838,19 @@ browser. What it adds to the above:
    can't be swapped).
 3. Metadata visible to the server (sizes, timing, social graph).
 4. Browser key storage relies on the browser profile's security.
-5. Post-quantum: key wrapping uses X25519 today; the format is versioned for a
-   move to hybrid ML-KEM (X-Wing).
+5. Post-quantum: keys are sealed with a hybrid KEM (above), but signatures
+   are Ed25519 alone. Someone who could forge them, with the server, could
+   show apps that haven't pinned a person's post-quantum keys yet a KEM
+   key of their own, and forge the membership log, grants and content —
+   adding a member, say, whom an owner's app then hands the vault key. So
+   the hybrid keys protect what a copy of the server's data holds, not
+   against a server that can forge signatures. Nor, today, against one that
+   hides a person's post-quantum keys from an app that hasn't seen them
+   yet: it seals to them with X25519, a box the server can keep to open
+   once that's broken (there's nothing signed yet that says they have
+   them). Planned: hybrid signatures
+   with the accounts' ML-DSA-87 keys
+   ([#79](https://github.com/coolapso/notekpr/issues/79)).
 6. Someone who leaves on their own still knows the key until the owners'
    apps renew it (above): content written in between is readable to them
    with the server's help.

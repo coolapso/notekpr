@@ -163,7 +163,7 @@ Defined in `crates/core/src/crypto.rs` and `keys.rs`.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /info` | server name, `version` (the release it was built as; `dev` for builds not made for a release), `dev_mode`, `oidc_enabled`, `oidc_display_name` (the login button's label; null without OIDC), size limits (`max_attachment_bytes`, `max_update_bytes`, `max_snapshot_bytes`; older servers omit the last: it is `max(16 × max_update_bytes, 32 MiB)`), `note_keys` (notes can have their own keys, §5.1), `read_only` (`manual` while the server refuses changes, §9; absent otherwise; older servers also said `storage_full`), `purge_undo_days` (how long deleting something for good can be undone, §6; 0 or absent: not at all), `app_sign_in` (apps can sign in through the system browser, below: false without OIDC; absent on older servers), `account_page` (`{url, label}`: where people manage their account elsewhere, §9 — what the link says, by default `Account at <host>`; absent when the server has none), `public_notes` (notes can be made public now, §5.7; absent on older servers), `feedback_url` (where the apps' *Feedback* link goes, `NOTEKPR_FEEDBACK_URL`; absent when the operator turned it off, and on older servers), `kem_suites` (the KEMs the server takes post-quantum keys for, §4.1: `["MLKEM1024-P384"]`; absent on older servers — and for now outside development mode, until every app upgrades) (no auth) |
+| `GET /info` | server name, `version` (the release it was built as; `dev` for builds not made for a release), `dev_mode`, `oidc_enabled`, `oidc_display_name` (the login button's label; null without OIDC), size limits (`max_attachment_bytes`, `max_update_bytes`, `max_snapshot_bytes`; older servers omit the last: it is `max(16 × max_update_bytes, 32 MiB)`), `note_keys` (notes can have their own keys, §5.1), `read_only` (`manual` while the server refuses changes, §9; absent otherwise; older servers also said `storage_full`), `purge_undo_days` (how long deleting something for good can be undone, §6; 0 or absent: not at all), `app_sign_in` (apps can sign in through the system browser, below: false without OIDC; absent on older servers), `account_page` (`{url, label}`: where people manage their account elsewhere, §9 — what the link says, by default `Account at <host>`; absent when the server has none), `public_notes` (notes can be made public now, §5.7; absent on older servers), `feedback_url` (where the apps' *Feedback* link goes, `NOTEKPR_FEEDBACK_URL`; absent when the operator turned it off, and on older servers), `kem_suites` (the KEMs the server takes post-quantum keys for, §4.1: `["MLKEM1024-P384"]`; absent on older servers) (no auth) |
 | `GET /auth/oidc/start?return_to=/path` | 303 to the identity provider (authorization code + PKCE + nonce); sets an HttpOnly, SameSite=Lax `notekpr_login` cookie that binds the login to this browser. An app's sign-in adds `redirect_uri`, `code_challenge` and `code_challenge_method` (below) |
 | `GET /auth/oidc/callback` | provider redirect target; requires the `notekpr_login` cookie of the browser that started the login (otherwise `#error=login_failed`, which closes login CSRF); redirects to `/auth/complete#code=…&return_to=…`, or for an app's sign-in to the page confirming it (below) |
 | `GET /auth/oidc/app`, `POST /auth/oidc/app {approve}` | an app's sign-in, confirmed by the person comparing a code (below) |
@@ -294,7 +294,7 @@ unless noted), not the `{error, message}` shape above; an unknown
 | `GET /me/recovery` | the recovery envelope (encrypted under the recovery key) |
 | `PUT /me/recovery {recovery_envelope, signature, version?}` | rotate the recovery key; signature by the account key. With a `version` (clients use the time in ms) the signature covers it and the server accepts only a higher one than the last (`409` otherwise); once one is stored, unversioned updates are refused too, so older updates can't be replayed |
 | `GET/PUT /me/prefs` | encrypted per-user data with `expected_version` optimistic concurrency. Inside the encryption the web client keeps a `counter` that goes up with every save, and its own sealed copy: an older copy from the server is not used. Whatever copy is used, clients keep the `pins`, `share_roots` and `log_heads` they have (none is dropped or changed by another copy; heads never go back), and save it again if it lacked some; the CLI keeps what it has seen of them, and the counter, in its profile, so it never saves a copy without them or counted lower |
-| `GET /me/export` | `EncryptedExport`: everything the caller can read, as stored — vaults (keys, the whole log, attachments, `owner_id`, `member_log`: the vault's membership log) and individually shared notes (with their vault's `owner_id`, and their keys' `signer_proof` as `GET …/keys` gives it), plus the recovery envelope, `prefs` (the caller's encrypted preferences: whom their apps trust, for a recovery to check the logs against; absent from older servers, like `member_log`) and `users` (`{id, display_name}` of the members of the caller's vaults and of the authors of what it holds; for notes shared with the caller only their owner and authors, never their vault's other members), so a recovery can name comments' authors. For offline decryption with `notekpr recover`; nothing else in it is readable without the caller's keys. `notekpr-server export-user` writes the same from a database or backup file. `format` is 1, or 2 once it holds a key sealed to a KEM key (a version 2 box, §2): an older `notekpr recover` then says it's too old. |
+| `GET /me/export` | `EncryptedExport`: everything the caller can read, as stored — vaults (keys, the whole log, attachments, `owner_id`, `member_log`: the vault's membership log) and individually shared notes (with their vault's `owner_id`, and their keys' `signer_proof` as `GET …/keys` gives it), plus the recovery envelope, `prefs` (the caller's encrypted preferences: whom their apps trust, for a recovery to check the logs against; absent from older servers, like `member_log`) and `users` (`{id, display_name}` of the members of the caller's vaults and of the authors of what it holds; for notes shared with the caller only their owner and authors, never their vault's other members), so a recovery can name comments' authors. For offline decryption with `notekpr recover`; nothing else in it is readable without the caller's keys. `notekpr-server export-user` writes the same from a database or backup file. `format` is 1, or 2 once it holds a key sealed to a KEM key (a version 2 box, §2): an older `notekpr recover` then says it's too old (servers before 1.2.0 say 1 whatever it holds). |
 | `GET /me/audit` | the newest 200 audit entries about the caller (devices, keys, agents, sessions) |
 | `PUT /me/session/device {device_id}` | label the current session with its device |
 | `GET /devices` | own non-revoked devices |
@@ -338,6 +338,12 @@ opening.
   (`kem_public` when it registers; approved with `device-approval-v2`, its
   verification code `device-code-v3`), or later by upgrading itself
   (`PUT /devices/{id}/kem`). Its account secret is then sealed to it.
+* **When:** apps learn from `GET /info` whether the server lists the
+  suite as they start, and again once their live connection reopens (the
+  server may have been updated meanwhile); then they upgrade the account,
+  the device, and their own boxes of what they have open. What was
+  refused (a read-only server, say) is tried again then, or as the server
+  accepts changes again. Every step can be repeated.
 * **One's own boxes** of vault keys and of notes shared with one are sealed
   again to one's KEM key with `PUT /vaults/{v}/keys/own` and
   `PUT /vaults/{v}/objects/{o}/keys/own` (`OwnKeysRequest {envelopes: [{epoch,
@@ -361,6 +367,11 @@ opening.
   checked against its own pin (an invitee's once their acceptance checked
   out). The desktop app's window upgrades the device it shares with its
   Markdown folder and hands it the KEM seed; the folder never makes one.
+* **Older apps** can't open version 2 boxes: servers from the release
+  that brought them (1.2.0) need apps from it on (§11). During an update
+  the previous server, still answering for a few seconds, accepts them,
+  so an older app may get a box it can't open before it's told to
+  update.
 * **Sizes:** a box sealed to a person or device may be up to 4 KiB in
   version 2 (~1.7 KB for a key, ~1.8 KB for an account secret), 1 KiB in
   version 1. Requests carrying a vault key's rotation (`POST …/keys/rotate`,

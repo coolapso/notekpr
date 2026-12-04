@@ -843,7 +843,11 @@ docker compose cp notekpr:/data/alice.json ./alice.json
 `--user` takes a user id, an e-mail address or a display name. A backup is
 read through a migrated temporary copy; the backup itself isn't changed.
 Nothing in the file is readable without the person's keys: they decrypt it
-offline with `notekpr recover` ([recovery.md](recovery.md)).
+offline with `notekpr recover` ([recovery.md](recovery.md)). Use the
+`export-user` of the release the server runs, or a later one: one from
+before 1.2.0 labels an export holding post-quantum boxes as format 1, which
+a `notekpr recover` from before 1.2.0 then fails to open instead of saying
+it's too old.
 
 Users should additionally export important vaults as Markdown (vault
 settings → Export, or `notekpr export`) — exports do not depend on

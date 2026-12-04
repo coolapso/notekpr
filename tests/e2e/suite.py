@@ -4523,14 +4523,15 @@ def test_app_sign_in(env):
 
 
 # Pretend the server doesn't take post-quantum keys (an app from before
-# #77): the app's `/info` comes without `kem_suites`.
+# #77): the app's `/info` comes without `kem_suites` (until the test sets
+# window.__showKem, as an update of the server would).
 HIDE_KEM_SUITES = """
 (() => {
   const f = window.fetch;
   window.fetch = async (...args) => {
     const r = await f(...args);
     const url = typeof args[0] === 'string' ? args[0] : args[0].url;
-    if (!url.endsWith('/api/v1/info')) return r;
+    if (!url.endsWith('/api/v1/info') || window.__showKem) return r;
     const info = await r.clone().json();
     delete info.kem_suites;
     return new Response(JSON.stringify(info), {status: r.status, headers: r.headers});
@@ -4570,10 +4571,30 @@ def test_post_quantum_upgrade(env):
     """An account and device made before post-quantum keys upgrade
     themselves when the app opens (two tabs at once), and everything still
     opens; a device approved after is born with its KEM key, and one
-    recovered too, whatever the server hid when it asked for approval."""
+    recovered too, whatever the server hid when it asked for approval. A
+    page open while its server starts taking them upgrades once it
+    reconnects."""
     name = uniq("quinn")
-    a, b2, b3 = Browser(), Browser(), Browser()
+    a, b2, b3, d = Browser(), Browser(), Browser(), Browser()
     try:
+        # Open while the server is updated: the connection drops and comes
+        # back, and the page upgrades without a reload.
+        cdp(d, "Page.addScriptToEvaluateOnNewDocument", {"source": HIDE_KEM_SUITES})
+        cdp(d, "Page.addScriptToEvaluateOnNewDocument", {"source": TRACK_SOCKETS})
+        signup(d, uniq("rhea"))
+        duid = api_get(d, "/me")["user"]["id"]
+        d.wait("return window.__sockets.some(s => s.readyState === 1)", 15, "the live connection")
+        check(api_get(d, f"/users/{duid}/pq-keys") is None, "not upgraded while the server doesn't take them")
+        dvault = api_get(d, "/vaults")[0]["id"]
+        check(box_versions(api_get(d, f"/vaults/{dvault}/keys")["envelopes"]) == [1], "its vault's key, open, sealed with X25519")
+        d.js("window.__showKem = true; window.__sockets.forEach(s => s.close())")
+        upgraded = lambda: (api_get(d, f"/users/{duid}/pq-keys") and api_get(d, "/devices")[0].get("kem_public")
+                            and box_versions(api_get(d, f"/vaults/{dvault}/keys")["envelopes"]) == [2])
+        deadline = time.time() + 20
+        while time.time() < deadline and not upgraded():
+            time.sleep(0.5)
+        check(upgraded(), "upgraded once the connection came back, the open vault's key too, without a reload")
+
         hide = cdp(a, "Page.addScriptToEvaluateOnNewDocument", {"source": HIDE_KEM_SUITES})["identifier"]
         signup(a, name)
         uid = api_get(a, "/me")["user"]["id"]
@@ -4679,6 +4700,7 @@ def test_post_quantum_upgrade(env):
         a.close()
         b2.close()
         b3.close()
+        d.close()
 
 
 TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_post_quantum_upgrade, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]

@@ -284,6 +284,11 @@ notes](writing.md) and [Drawings](drawings.md).
   Invitations are signed by the owner who sends them and accepted with a
   signature of the person's own key, so a server can't invent one, change
   it, or say yes for someone else; you see who accepted which address.
+* Keys handed to people and devices are sealed with post-quantum
+  cryptography (ML-KEM-1024 with P-384, a hybrid that holds as long as
+  either half does) once their apps are up to date. Apps move to it by
+  themselves; the devices list marks any device that hasn't opened
+  notekpr since.
 * Key fingerprints to check who you share with, and a loud warning when
   someone's key changes.
 * New devices are approved from one you already use (with a verification

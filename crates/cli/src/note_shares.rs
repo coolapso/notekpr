@@ -496,6 +496,21 @@ async fn recipient_ring(
     session: &Session,
     info: &SharedNote,
 ) -> Result<(notekpr_core::keys::VaultKeyring, Role)> {
+    let (ring, keys) = checked_ring(session, info).await?;
+    // Checked: our own boxes of it still sealed with X25519 alone are
+    // sealed again to our KEM key (#77).
+    if let Err(e) = reseal(session, &info.vault_id, &keys, &ring).await {
+        tracing::warn!(note = %info.object_id, "could not seal your keys again: {e:#}");
+    }
+    Ok((ring, keys.role))
+}
+
+/// [`recipient_ring`], without sealing anything again: the ring and the
+/// keys it came from.
+async fn checked_ring(
+    session: &Session,
+    info: &SharedNote,
+) -> Result<(notekpr_core::keys::VaultKeyring, ObjectKeysResponse)> {
     let (vault_id, note_id) = (&info.vault_id, &info.object_id);
     let keys: ObjectKeysResponse = session
         .api
@@ -550,12 +565,7 @@ async fn recipient_ring(
         &keys,
         Some(&signer_key),
     )?;
-    // Checked: our own boxes of it still sealed with X25519 alone are
-    // sealed again to our KEM key (#77).
-    if let Err(e) = reseal(session, vault_id, &keys, &ring).await {
-        tracing::warn!(note = %note_id, "could not seal your keys again: {e:#}");
-    }
-    Ok((ring, keys.role))
+    Ok((ring, keys))
 }
 
 /// Seal our own boxes of a note shared with us again (#77), once the
@@ -597,20 +607,38 @@ async fn reseal(
 }
 
 /// [`reseal`] every note shared with us (the post-quantum upgrade, once a
-/// day): opening each checks its key, then seals it again.
-pub async fn reseal_all(session: &Session) {
+/// day): opening each checks its key, then seals it again. Whether every
+/// note was that could be opened; one that can't (no owner's proof yet,
+/// say) waits until it can, one the server couldn't answer for now
+/// doesn't.
+pub async fn reseal_all(session: &Session) -> bool {
     let notes: Vec<SharedNote> = match session.api.get("/shares").await {
         Ok(n) => n,
         Err(e) => {
             tracing::warn!("could not list the notes shared with you: {e:#}");
-            return;
+            return false;
         }
     };
+    let mut all = true;
     for n in notes {
-        if let Err(e) = recipient_ring(session, &n).await {
-            tracing::debug!(note = %n.object_id, "not sealed again: {e:#}");
+        match checked_ring(session, &n).await {
+            Ok((ring, keys)) => {
+                if let Err(e) = reseal(session, &n.vault_id, &keys, &ring).await {
+                    tracing::warn!(note = %n.object_id, "could not seal your keys again: {e:#}");
+                    all = false;
+                }
+            }
+            Err(e) => {
+                tracing::debug!(note = %n.object_id, "not sealed again: {e:#}");
+                if e.downcast_ref::<crate::api::ApiError>()
+                    .is_some_and(|a| !a.is_not_found())
+                {
+                    all = false;
+                }
+            }
         }
     }
+    all
 }
 
 /// Pick a shared note by object id or (unique, case-insensitive) title.

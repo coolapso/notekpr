@@ -85,6 +85,7 @@ pub(super) fn on_server_message(m: ServerMessage) {
             }
             // What changed while we weren't connected.
             leptos::task::spawn_local(refresh_invitations());
+            leptos::task::spawn_local(super::pq::reconnected());
         }
         ServerMessage::Changes { vault_id, changes } => {
             let applied = step(|c| {
@@ -389,7 +390,12 @@ pub(super) fn on_server_message(m: ServerMessage) {
             }
         }
         ServerMessage::Pong { .. } => {}
-        ServerMessage::Mode { read_only } => step(|c| set_read_only(c, read_only)),
+        ServerMessage::Mode { read_only } => {
+            if step(|c| set_read_only(c, read_only)) {
+                // Refused while the server was read-only: tried again.
+                leptos::task::spawn_local(super::pq::upgrade());
+            }
+        }
         ServerMessage::VaultFull {
             vault_id,
             full,
@@ -483,15 +489,18 @@ fn retry_refused(c: &mut Core, retry_after: Option<u64>) {
 
 /// The server says whether it accepts changes. While it doesn't, edits stay
 /// queued (and stored in this browser); once it does, they all go out.
-fn set_read_only(c: &mut Core, read_only: Option<ReadOnly>) {
+/// Whether the server accepts changes again.
+fn set_read_only(c: &mut Core, read_only: Option<ReadOnly>) -> bool {
     let was = std::mem::replace(&mut c.read_only, read_only);
     ui().read_only.set(read_only);
-    if was.is_some() && read_only.is_none() {
+    let again = was.is_some() && read_only.is_none();
+    if again {
         let vaults: Vec<String> = c.replicas.keys().cloned().collect();
         for v in vaults {
             resend_pending(c, &v);
         }
     }
+    again
 }
 
 /// What to do after the server's answer to a push (see `notekpr_sync::Reaction`).

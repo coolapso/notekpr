@@ -16,10 +16,15 @@ use crate::state::AppState;
 /// those are then told to update. Administrators can raise it further
 /// (`oldest_app_version`, [`crate::instance::Instance::oldest_app`]).
 ///
-/// 0.21.0: limits per person (docs/protocol.md §9). Older apps don't know
-/// `write_limit` or `suspended`: they keep changes the server holds back
-/// but send them only once they reconnect or are restarted, without saying
-/// why, and a suspended one keeps reconnecting.
+/// 1.2.0: post-quantum keys (#77, docs/protocol.md §4.1). Once one of a
+/// person's apps upgrades the account, the keys handed to its devices and
+/// members come in version 2 boxes, which older apps can't open: they'd
+/// lose their own account's keys and every vault's.
+///
+/// (0.21.0: limits per person, §9. Older apps don't know `write_limit` or
+/// `suspended`: they keep changes the server holds back but send them only
+/// once they reconnect or are restarted, without saying why, and a
+/// suspended one keeps reconnecting.)
 ///
 /// (0.17.0: sharing is by invitation, §5.6. Older apps add people to vaults
 /// and notes directly, which the server refuses now, and don't add whoever
@@ -29,7 +34,7 @@ use crate::state::AppState;
 /// against the key of the owner the server names, which is no longer its
 /// creator once they have gone, and the keys of shared notes against that
 /// one owner only.)
-pub const OLDEST_APP_VERSION: Version = Version(0, 21, 0);
+pub const OLDEST_APP_VERSION: Version = Version(1, 2, 0);
 
 /// Refuse an app older than `oldest` (docs/protocol.md §11).
 pub fn check(app: Option<&str>, oldest: Version) -> AppResult<()> {

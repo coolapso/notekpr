@@ -358,6 +358,12 @@ struct Conn {
     nonce: u64,
 }
 
+/// [`Hub::upgrade_pq`] beside the live connection.
+fn spawn_upgrade(hub: &Arc<Hub>) {
+    let h = hub.clone();
+    tokio::spawn(async move { h.upgrade_pq().await });
+}
+
 async fn session_loop(
     hub: &Arc<Hub>,
     ws: Ws,
@@ -372,6 +378,10 @@ async fn session_loop(
         nonce: 0,
     };
     hub.set_online(true);
+    // The server may have been updated meanwhile: what it takes, again,
+    // and post-quantum keys if they're due (it may take them now).
+    hub.session.forget_server_info();
+    spawn_upgrade(hub);
     // Pick up vaults shared while we were away before subscribing.
     if let Ok(list) = hub.session.api.vaults().await
         && let Err(e) = hub.open_listed(&list).await
@@ -1017,6 +1027,7 @@ async fn handle(
                     )),
                     None if was.is_some() => {
                         ui::status("the server accepts changes again: uploading local changes");
+                        spawn_upgrade(hub);
                         // Vaults still catching up push when they're synced.
                         for id in &conn.synced {
                             spawn_push(hub, id);

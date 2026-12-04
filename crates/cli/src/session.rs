@@ -13,7 +13,7 @@ use notekpr_core::memberlog::{self, KeyCheckError, LogBody, LogEntry, LogError};
 use notekpr_core::protocol::*;
 use notekpr_sync::SnapshotAction;
 use notekpr_sync::members::{self, MemberLog};
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::Mutex;
 
 use crate::api::{Api, ApiError, Credentials};
 use crate::profile::{Dirs, Profile, ProfileStore, ServerLimits};
@@ -35,7 +35,15 @@ pub struct Session {
     pub kind: PrincipalKind,
     pub(crate) account: AccountSecret,
     pub local_key: Arc<LocalKey>,
-    info: OnceCell<ServerInfo>,
+    /// `/info` as last fetched ([`Session::server_info`]), and how many
+    /// times it was forgotten.
+    info: std::sync::Mutex<(u64, Option<Arc<ServerInfo>>)>,
+    /// Held while `/info` is fetched: one at a time, so a slower answer
+    /// never replaces a later one.
+    info_fetch: Mutex<()>,
+    /// Held while [`Session::upgrade_pq`] runs: a second call meanwhile
+    /// waits for it, then runs.
+    upgrading: Mutex<()>,
     limits: std::sync::Mutex<(ServerLimits, bool)>,
     /// Vaults whose pending keys are being renewed (one at a time each).
     renewing: std::sync::Mutex<std::collections::BTreeSet<String>>,
@@ -137,7 +145,9 @@ impl Session {
             user_id,
             account,
             local_key: Arc::new(secrets.into_local_key()),
-            info: OnceCell::new(),
+            info: Default::default(),
+            info_fetch: Mutex::new(()),
+            upgrading: Mutex::new(()),
             limits: std::sync::Mutex::new(limits),
             renewing: Default::default(),
             synced_heads: Default::default(),
@@ -160,9 +170,30 @@ impl Session {
         self.profiles.data_dir()
     }
 
-    /// `/info` (fetched once per process). Also refreshes [`Session::limits`].
-    pub async fn server_info(&self) -> Result<&ServerInfo, ApiError> {
-        let info = self.info.get_or_try_init(|| self.api.info()).await?;
+    /// `/info`: fetched once, and again after [`Session::forget_server_info`].
+    /// Also refreshes [`Session::limits`].
+    pub async fn server_info(&self) -> Result<Arc<ServerInfo>, ApiError> {
+        let known = self.info.lock().unwrap().1.clone();
+        let info = match known {
+            Some(i) => i,
+            None => {
+                let _one = self.info_fetch.lock().await;
+                let (asked, known) = self.info.lock().unwrap().clone();
+                match known {
+                    Some(i) => i,
+                    None => {
+                        let i = Arc::new(self.api.info().await?);
+                        // Not kept if forgotten meanwhile: it may be the
+                        // server's from before an update.
+                        let mut kept = self.info.lock().unwrap();
+                        if kept.0 == asked {
+                            kept.1 = Some(i.clone());
+                        }
+                        i
+                    }
+                }
+            }
+        };
         let fresh = ServerLimits {
             max_attachment_bytes: info.max_attachment_bytes,
             max_update_bytes: info.max_update_bytes,
@@ -177,6 +208,13 @@ impl Session {
             tracing::debug!("could not remember the server limits: {e:#}");
         }
         Ok(info)
+    }
+
+    /// `/info` is asked again next time: the live connection does on every
+    /// connect, as the server may have been updated meanwhile.
+    pub fn forget_server_info(&self) {
+        let mut kept = self.info.lock().unwrap();
+        *kept = (kept.0 + 1, None);
     }
 
     /// The server's size limits without touching the network: as last seen
@@ -260,7 +298,11 @@ impl Session {
         if !self.pq().await? {
             return Ok(());
         }
-        let r = self.api.vault_keys(vault_id).await?;
+        let r = match self.api.vault_keys(vault_id).await {
+            // No longer ours (a copy kept after leaving): nothing to seal.
+            Err(e) if e.is_not_found() => return Ok(()),
+            r => r?,
+        };
         if !engine::vault_keys_to_reseal(&self.user_id, &r) {
             return Ok(());
         }
@@ -1510,6 +1552,7 @@ impl Session {
     /// One's own boxes of vaults and notes are sealed again as they're
     /// opened ([`Session::verified_keys`], `note_shares`).
     pub async fn upgrade_pq(&self, with_device: bool) -> Result<()> {
+        let _running = self.upgrading.lock().await;
         let day = 24 * 3600 * 1000;
         let now = notekpr_core::now_ms();
         if self.profiles.update(|p| p.pq_checked_at)? > now - day {
@@ -1530,16 +1573,24 @@ impl Session {
         self.pin_everyones_pq_keys().await?;
         self.share_pq_trust().await?;
         // Our own boxes in the vaults this device keeps (their keys checked
-        // when they were set), and of the notes shared with us.
+        // when they were set), and of the notes shared with us. One not
+        // sealed again (a read-only server, say): checked again next time,
+        // not tomorrow.
+        let mut resealed = true;
         for id in self.local_vault_ids() {
-            if let Ok(Some(v)) = self.load_local(&id) {
-                self.reseal_vault(&id, &v.replica.keyring).await;
+            if let Ok(Some(v)) = self.load_local(&id)
+                && let Err(e) = self.try_reseal_vault(&id, &v.replica.keyring).await
+            {
+                tracing::warn!(vault = %id, "could not seal your keys again: {e:#}");
+                resealed = false;
             }
         }
         if self.kind == PrincipalKind::Human {
-            crate::note_shares::reseal_all(self).await;
+            resealed &= crate::note_shares::reseal_all(self).await;
         }
-        self.profiles.update(|p| p.pq_checked_at = now)?;
+        if resealed {
+            self.profiles.update(|p| p.pq_checked_at = now)?;
+        }
         Ok(())
     }
 

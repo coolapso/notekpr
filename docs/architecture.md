@@ -79,7 +79,7 @@ holds while an update runs two servers on one database.
 | CRDT | yrs 0.28 (Rust port of Yjs, update format v1), vendored as 0.28.2 with fixes for panics on crafted updates found by fuzzing (`vendor/yrs`, wired in with `[patch.crates-io]`; see `vendor/yrs/NOTEKPR.md`) | Automerge, diamond-types, custom OT | Mature, fast, compact updates, text + map types, undo manager, sticky indices for cursors; binary compatible with the Yjs ecosystem. |
 | Document model | One `Y.Text` with the Markdown source per note; one `Y.Map` index per vault | Rich-text CRDT (ProseMirror/XmlFragment) with Markdown export | Markdown stays the canonical format, so external editors (Neovim, Obsidian) map to text diffs and nothing proprietary is needed for portability. |
 | Symmetric crypto | XChaCha20-Poly1305 (RustCrypto, audited) | AES-256-GCM | 192-bit random nonces are safe without counters across many devices; fast in software/WASM. |
-| Public-key crypto | HPKE RFC 9180 (X25519, HKDF-SHA256, ChaCha20-Poly1305) via `hpke`; Ed25519 (`ed25519-dalek`, strict) | libsodium sealed boxes, age | Standardized construction with domain-separated info/AAD. Suite id in every envelope allows migrating to X-Wing (ML-KEM hybrid, already in the `hpke` crate) later. |
+| Public-key crypto | HPKE RFC 9180 (X25519, HKDF-SHA256, ChaCha20-Poly1305) via `hpke`; Ed25519 (`ed25519-dalek`, strict) | libsodium sealed boxes, age | Standardized construction with domain-separated info/AAD. A version byte in every box names the suite: version 2 seals to a hybrid KEM, ML-KEM-1024 + P-384 (draft-ietf-hpke-pq, in the same crate), chosen over X-Wing so that it doesn't rest on X25519. |
 | KDF / hashing | HKDF-SHA256 for subkeys, BLAKE3 derive-key for fingerprints | — | Standard, fast. |
 | Auth (people) | OIDC authorization code + PKCE (`openidconnect` crate) | Built-in passwords (forbidden by spec), SAML | Spec requirement; works with any compliant IdP. |
 | Auth (CLI) | RFC 8628 device authorization grant served by our server | Loopback redirect (RFC 8252) | Works over SSH and headless machines; approval happens in the already signed-in web app. |
@@ -129,8 +129,9 @@ full metadata analysis).
 ```
 Recovery key (256-bit, shown once) ─┐
 Device key (X25519 per device) ─────┼── wraps ──▶ Account secret ─┬─ X25519 key (receives vault keys via HPKE)
-                                    │                              ├─ Ed25519 key (self-signature, device approvals)
-                                    │                              └─ symmetric key (private prefs)
+  (and a KEM key, ML-KEM + P-384)   │                              ├─ Ed25519 key (self-signature, device approvals)
+                                    │                              └─ symmetric key (private prefs; derives the
+                                    │                                 KEM and ML-DSA keys, protocol.md §4.1)
 Account public key ──── HPKE ─────▶ Vault key, epoch N  ─┬─ HKDF subkeys per purpose (update, snapshot, meta, …)
                                                           └─ key chain: key_N encrypts key_{N-1}
 ```
@@ -400,8 +401,10 @@ period the server deletes the data and an admin's client drops the entry.
 * **Signed updates** (implemented): every update and snapshot carries its
   author's signature, so clients verify authorship even against a colluding
   server (security.md, residual risks).
-* **Post-quantum key wrapping**: switch the HPKE KEM to X-Wing via the version
-  byte; vault content encryption is already 256-bit symmetric.
+* **Post-quantum signatures**: keys are already sealed with a hybrid KEM
+  (ML-KEM-1024 + P-384, protocol.md §4.1) and content is under 256-bit
+  symmetric keys; signatures become hybrids of Ed25519 and each account's
+  ML-DSA-87 key ([#79](https://github.com/coolapso/notekpr/issues/79)).
 
 ## 9. Milestones
 

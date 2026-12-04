@@ -122,7 +122,11 @@ encryption is described in [protocol.md §2](protocol.md#2-encryption-formats):
    checksum) and open `recovery_envelope` (XChaCha20-Poly1305 symmetric
    envelope, purpose `Recovery`, context = your user id).
 2. Account secret → vault keys: open your `keys.envelopes` (HPKE RFC 9180,
-   X25519 / HKDF-SHA256 / ChaCha20-Poly1305) for each epoch; older epochs
+   X25519 / HKDF-SHA256 / ChaCha20-Poly1305; or, in a box whose first byte
+   is 2, the hybrid KEM `MLKEM1024-P384` with your account's KEM key,
+   derived from the account secret: protocol.md §2) for each epoch. An
+   export holding such boxes says `format: 2` (one an older server wrote
+   from a database 1.2.0 has used may still say 1). Older epochs
    follow from `keys.chain`. Shared notes' own keys come from `keys.objects`
    (wrapped under the vault key) or, for notes shared with you, from your
    envelopes in `shared_notes[].keys`.

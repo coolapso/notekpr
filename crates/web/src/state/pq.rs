@@ -174,12 +174,31 @@ async fn shown_keys(user_id: &str) -> Result<Option<AccountPqKeys>, String> {
 /// 2. this device's KEM key: made, saved and read back under a lock all of
 ///    this browser's tabs share (they share the device), then sent with the
 ///    account secret sealed to it; a retry sends the saved one;
-/// 3. once a day, everyone pinned already gets their post-quantum keys
+/// 3. one's own boxes of the vaults and notes open, sealed again
+///    ([`reseal_all`]; those opened later are as their keys are checked:
+///    [`reseal_vault`], [`reseal_note`]);
+/// 4. once a day, everyone pinned already gets their post-quantum keys
 ///    pinned too, while their account keys can still vouch for them.
 ///
-/// One's own boxes of vaults and notes are sealed again as their keys are
-/// checked ([`reseal_vault`], [`reseal_note`]).
+/// Called while it runs (a reconnect, the server writable again), it runs
+/// once more after.
 pub(crate) async fn upgrade() {
+    if UPGRADING.get() != Upgrading::Idle {
+        UPGRADING.set(Upgrading::Again);
+        return;
+    }
+    UPGRADING.set(Upgrading::Running);
+    let _running = Running;
+    loop {
+        upgrade_once().await;
+        if UPGRADING.get() != Upgrading::Again {
+            break;
+        }
+        UPGRADING.set(Upgrading::Running);
+    }
+}
+
+async fn upgrade_once() {
     match step(takes_kem) {
         Ok(true) => {}
         Ok(false) => return,
@@ -196,6 +215,13 @@ pub(crate) async fn upgrade() {
         util::warn(&format!("this device's keys weren't upgraded: {e}"));
     }
     let uid = step(|c| c.user_id.clone());
+    if RESEALED.with_borrow(|r| r.as_ref() != Some(&uid)) {
+        RESEALED.set(Some(uid.clone()));
+        if let Err(e) = reseal_all().await {
+            RESEALED.set(None);
+            util::warn(&format!("your keys weren't all sealed again: {e}"));
+        }
+    }
     let day = 24.0 * 3600.0 * 1000.0;
     if storage::pq_swept_at(&uid).is_none_or(|t| t < js_sys::Date::now() - day) {
         if let Err(e) = pin_everyone().await {
@@ -204,6 +230,94 @@ pub(crate) async fn upgrade() {
             storage::set_pq_swept_at(&uid, js_sys::Date::now());
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Upgrading {
+    Idle,
+    Running,
+    /// Running, and called again meanwhile.
+    Again,
+}
+
+thread_local! {
+    static UPGRADING: std::cell::Cell<Upgrading> = const { std::cell::Cell::new(Upgrading::Idle) };
+    /// Whose own boxes this page sealed again ([`reseal_all`]), with none
+    /// failing since ([`reseal_vault`], [`reseal_note`]): the next upgrade
+    /// sweeps again otherwise.
+    static RESEALED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// How many times [`reconnected`] asked for `/info`.
+    static INFO_ASKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+struct Running;
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        UPGRADING.set(Upgrading::Idle);
+    }
+}
+
+/// Our own boxes of every vault and shared note this page has open, sealed
+/// again: those opened before the server took KEM keys, or while it refused
+/// changes. Each with the keys checked when it was opened; one no longer
+/// ours has nothing to seal.
+async fn reseal_all() -> Result<(), String> {
+    let (vaults, notes) = step(|c| {
+        let vaults: Vec<(String, VaultKeyring)> = c
+            .replicas
+            .iter()
+            .filter(|(_, r)| r.member)
+            .map(|(id, r)| (id.clone(), r.keyring.clone()))
+            .collect();
+        let notes: Vec<(String, String)> = c
+            .replicas
+            .iter()
+            .filter(|(_, r)| !r.member)
+            .flat_map(|(v, r)| r.doc_keys.keys().map(|n| (v.clone(), n.clone())))
+            .collect();
+        (vaults, notes)
+    });
+    let mut done = Ok(());
+    for (vault, ring) in vaults {
+        let keys = api::get::<VaultKeysResponse>(&format!("/vaults/{vault}/keys")).await;
+        let sealed = match keys {
+            Ok(keys) => reseal_vault_now(vault, keys, ring).await,
+            Err(e) if e.status == 404 => Ok(()),
+            Err(e) => Err(e.message),
+        };
+        if sealed.is_err() {
+            done = sealed;
+        }
+    }
+    for (vault, note) in notes {
+        let keys =
+            api::get::<ObjectKeysResponse>(&format!("/vaults/{vault}/objects/{note}/keys")).await;
+        let sealed = match keys {
+            Ok(keys) => reseal_note_now(vault, keys).await,
+            Err(e) if e.status == 404 => Ok(()),
+            Err(e) => Err(e.message),
+        };
+        if sealed.is_err() {
+            done = sealed;
+        }
+    }
+    done
+}
+
+/// The live connection is open again: the server may have been updated
+/// meanwhile, so its `/info` again, then [`upgrade`] (it may take
+/// post-quantum keys now), which repeats nothing already done.
+pub(crate) async fn reconnected() {
+    // The latest reconnect's answer wins, whichever comes last.
+    let asked = INFO_ASKED.get() + 1;
+    INFO_ASKED.set(asked);
+    if let Ok(i) = api::get::<ServerInfo>("/info").await
+        && INFO_ASKED.get() == asked
+    {
+        ui().server.set(Some(i));
+    }
+    upgrade().await;
 }
 
 async fn publish() -> Result<(), String> {
@@ -307,79 +421,90 @@ async fn pin_everyone() -> Result<(), String> {
 /// vault's membership log checked. In the background; failing changes
 /// nothing, and is tried again the next time.
 pub(crate) fn reseal_vault(vault: String, keys: VaultKeysResponse, ring: VaultKeyring) {
-    let uid = step(|c| c.user_id.clone());
-    if !engine::vault_keys_to_reseal(&uid, &keys) {
-        return;
-    }
     leptos::task::spawn_local(async move {
-        let made = step(|c| {
-            if !takes_kem(c)? {
-                return Ok(None);
-            }
-            let a = c.account.as_ref().ok_or("no account keys")?;
-            let own = engine::reseal_vault_keys(a, &c.user_id, &vault, &keys)
-                .map_err(|e| e.to_string())?;
-            checked(own, |e| {
-                notekpr_core::keys::unwrap_vault_key(a, &e.envelope, &vault, e.epoch, &c.user_id)
-                    .ok()
-                    .and_then(|k| Some(ring.get(e.epoch)?.0 == k.0))
-                    == Some(true)
-            })
-        });
-        match made {
-            Ok(Some(own)) => {
-                if let Err(e) = api::put::<_, ()>(&format!("/vaults/{vault}/keys/own"), &own).await
-                {
-                    util::warn(&format!("your keys weren't sealed again: {}", e.message));
-                }
-            }
-            Ok(None) => {}
-            Err(e) => util::warn(&format!("your keys weren't sealed again: {e}")),
+        if let Err(e) = reseal_vault_now(vault, keys, ring).await {
+            RESEALED.set(None);
+            util::warn(&format!("your keys weren't sealed again: {e}"));
         }
     });
+}
+
+async fn reseal_vault_now(
+    vault: String,
+    keys: VaultKeysResponse,
+    ring: VaultKeyring,
+) -> Result<(), String> {
+    let uid = step(|c| c.user_id.clone());
+    if !engine::vault_keys_to_reseal(&uid, &keys) {
+        return Ok(());
+    }
+    let made = step(|c| {
+        if !takes_kem(c)? {
+            return Ok(None);
+        }
+        let a = c.account.as_ref().ok_or("no account keys")?;
+        let own =
+            engine::reseal_vault_keys(a, &c.user_id, &vault, &keys).map_err(|e| e.to_string())?;
+        checked(own, |e| {
+            notekpr_core::keys::unwrap_vault_key(a, &e.envelope, &vault, e.epoch, &c.user_id)
+                .ok()
+                .and_then(|k| Some(ring.get(e.epoch)?.0 == k.0))
+                == Some(true)
+        })
+    });
+    match made? {
+        Some(own) => api::put::<_, ()>(&format!("/vaults/{vault}/keys/own"), &own)
+            .await
+            .map_err(|e| e.message),
+        None => Ok(()),
+    }
 }
 
 /// [`reseal_vault`] for a note shared with us, once its key was checked
 /// (the owner's grant): the keyring we keep for it.
 pub(crate) fn reseal_note(vault: String, keys: ObjectKeysResponse) {
-    let uid = step(|c| c.user_id.clone());
-    if !engine::note_keys_to_reseal(&uid, &keys) {
-        return;
-    }
     leptos::task::spawn_local(async move {
-        let note = keys.object_id.clone();
-        let made = step(|c| {
-            if !takes_kem(c)? {
-                return Ok(None);
-            }
-            let ring = c
-                .replicas
-                .get(&vault)
-                .filter(|r| !r.member)
-                .and_then(|r| r.doc_keys.get(&note))
-                .ok_or("the note's key isn't checked")?;
-            let a = c.account.as_ref().ok_or("no account keys")?;
-            let own = engine::reseal_note_keys(a, &c.user_id, &vault, &keys)
-                .map_err(|e| e.to_string())?;
-            let scope = notekpr_core::keys::object_scope(&vault, &note);
-            checked(own, |e| {
-                notekpr_core::keys::unwrap_vault_key(a, &e.envelope, &scope, e.epoch, &c.user_id)
-                    .ok()
-                    .and_then(|k| Some(ring.get(e.epoch)?.0 == k.0))
-                    == Some(true)
-            })
-        });
-        match made {
-            Ok(Some(own)) => {
-                let path = format!("/vaults/{vault}/objects/{note}/keys/own");
-                if let Err(e) = api::put::<_, ()>(&path, &own).await {
-                    util::warn(&format!("your keys weren't sealed again: {}", e.message));
-                }
-            }
-            Ok(None) => {}
-            Err(e) => util::warn(&format!("your keys weren't sealed again: {e}")),
+        if let Err(e) = reseal_note_now(vault, keys).await {
+            RESEALED.set(None);
+            util::warn(&format!("your keys weren't sealed again: {e}"));
         }
     });
+}
+
+async fn reseal_note_now(vault: String, keys: ObjectKeysResponse) -> Result<(), String> {
+    let uid = step(|c| c.user_id.clone());
+    if !engine::note_keys_to_reseal(&uid, &keys) {
+        return Ok(());
+    }
+    let note = keys.object_id.clone();
+    let made = step(|c| {
+        if !takes_kem(c)? {
+            return Ok(None);
+        }
+        let ring = c
+            .replicas
+            .get(&vault)
+            .filter(|r| !r.member)
+            .and_then(|r| r.doc_keys.get(&note))
+            .ok_or("the note's key isn't checked")?;
+        let a = c.account.as_ref().ok_or("no account keys")?;
+        let own =
+            engine::reseal_note_keys(a, &c.user_id, &vault, &keys).map_err(|e| e.to_string())?;
+        let scope = notekpr_core::keys::object_scope(&vault, &note);
+        checked(own, |e| {
+            notekpr_core::keys::unwrap_vault_key(a, &e.envelope, &scope, e.epoch, &c.user_id)
+                .ok()
+                .and_then(|k| Some(ring.get(e.epoch)?.0 == k.0))
+                == Some(true)
+        })
+    });
+    match made? {
+        Some(own) => {
+            let path = format!("/vaults/{vault}/objects/{note}/keys/own");
+            api::put::<_, ()>(&path, &own).await.map_err(|e| e.message)
+        }
+        None => Ok(()),
+    }
 }
 
 /// `own`, if every box in it holds a key as checked (`holds`).

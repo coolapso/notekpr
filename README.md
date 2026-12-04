@@ -17,7 +17,9 @@ notekpr is also hosted for you at [notekpr.md](https://notekpr.md): every
 feature on every plan, and there too only your devices hold the keys.
 
 * **Private by design** — notes, file names, folders, attachments and history
-  are encrypted on your devices. The server stores ciphertext and coordinates.
+  are encrypted on your devices, and the keys passed between them are sealed
+  with post-quantum cryptography (ML-KEM) once everyone's apps are up to
+  date. The server stores ciphertext and coordinates.
 * **Collaborative** — share vaults with family or colleagues as editor or
   viewer; edit the same note simultaneously with live cursors. Conflict-free
   merging (CRDTs), also after working offline.

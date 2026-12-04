@@ -151,6 +151,8 @@ pub struct Hub {
     live: AtomicBool,
     /// Vaults a command changed, whose public copies it checks at its end.
     public_dirty: std::sync::Mutex<BTreeSet<String>>,
+    /// [`HubOptions::shared_device`].
+    shared_device: bool,
 }
 
 fn lower(s: &str) -> String {
@@ -181,15 +183,11 @@ impl Hub {
             public: Default::default(),
             live: AtomicBool::new(false),
             public_dirty: Default::default(),
+            shared_device: opts.shared_device,
         });
         hub.load(&opts).await?;
-        // Post-quantum keys (#77, #78), once the server takes them: checked
-        // once a day, nothing waits for it.
-        if !opts.detached
-            && hub.is_online()
-            && let Err(e) = hub.session.upgrade_pq(!opts.shared_device).await
-        {
-            ui::warn(&format!("{e:#}"));
+        if !opts.detached && hub.is_online() {
+            hub.upgrade_pq().await;
         }
         if opts.catch_up && hub.is_online() {
             for v in hub.vault_ids() {
@@ -481,6 +479,15 @@ impl Hub {
             .retain(|id, _| ids.contains(id));
         *self.allowed.write().unwrap() = Some(ids);
         Ok(())
+    }
+
+    /// Post-quantum keys (#77, #78), once the server takes them: checked
+    /// through once a day; a warning if it fails. Also on every connect of
+    /// the live connection, and when the server accepts changes again.
+    pub async fn upgrade_pq(&self) {
+        if let Err(e) = self.session.upgrade_pq(!self.shared_device).await {
+            ui::warn(&format!("{e:#}"));
+        }
     }
 
     pub fn is_online(&self) -> bool {

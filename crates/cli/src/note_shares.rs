@@ -125,15 +125,13 @@ pub async fn share_note(
         session.accept_pin(&user.id, &verified.fingerprint)?;
     }
     ensure_document_key(session, vault, &id, &note_id).await?;
+    let (kem, _) = session
+        .kem_keys_for_users(None, &[], std::slice::from_ref(&user))
+        .await?;
     let envelope = {
         let v = vault.lock().await;
         let ring = &v.replica.doc_keys[&note_id];
-        let mut env = [engine::object_share_envelope(
-            ring,
-            &note_id,
-            &user,
-            &notekpr_core::engine::KemKeys::none(),
-        )?];
+        let mut env = [engine::object_share_envelope(ring, &note_id, &user, &kem)?];
         // Signed by us, so they can tell the key is really ours.
         members::sign_grants(session.account(), &id, &note_id, ring, &mut env);
         let [env] = env;
@@ -404,7 +402,15 @@ async fn note_rotation(
         .into_iter()
         .filter(|s| Some(s.user.id.as_str()) != removing)
         .collect();
-    let (users, changed) = session.note_recipients(&vault.lock().await.log, note_id, shares);
+    let (mut users, mut changed) =
+        session.note_recipients(&vault.lock().await.log, note_id, shares);
+    // Their post-quantum keys (#77): anyone refused is left out too.
+    let (kem, refused) = session.kem_keys_for_users(None, &[], &users).await?;
+    let (fine, out): (Vec<PublicUser>, Vec<PublicUser>) = users
+        .into_iter()
+        .partition(|u| !refused.iter().any(|(id, _)| *id == u.id));
+    users = fine;
+    changed.extend(out);
     let (next, req) = {
         let v = vault.lock().await;
         let ring = v
@@ -418,14 +424,8 @@ async fn note_rotation(
             .get(note_id)
             .map(|e| ObjectMeta::of(&e))
             .unwrap_or_default();
-        let (next, mut req) = engine::rotate_object_key(
-            &v.replica.keyring,
-            ring,
-            note_id,
-            &meta,
-            &users,
-            &notekpr_core::engine::KemKeys::none(),
-        )?;
+        let (next, mut req) =
+            engine::rotate_object_key(&v.replica.keyring, ring, note_id, &meta, &users, &kem)?;
         members::sign_grants(session.account(), id, note_id, &next, &mut req.envelopes);
         req.without = changed.iter().map(|u| u.id.clone()).collect();
         (next, req)
@@ -543,16 +543,74 @@ async fn recipient_ring(
             proven.key
         }
     };
-    Ok((
-        engine::object_keyring_for_recipient(
+    let ring = engine::object_keyring_for_recipient(
+        &session.account,
+        &session.user_id,
+        vault_id,
+        &keys,
+        Some(&signer_key),
+    )?;
+    // Checked: our own boxes of it still sealed with X25519 alone are
+    // sealed again to our KEM key (#77).
+    if let Err(e) = reseal(session, vault_id, &keys, &ring).await {
+        tracing::warn!(note = %note_id, "could not seal your keys again: {e:#}");
+    }
+    Ok((ring, keys.role))
+}
+
+/// Seal our own boxes of a note shared with us again (#77), once the
+/// server takes them: only those holding keys of `ring`, as checked.
+async fn reseal(
+    session: &Session,
+    vault_id: &str,
+    keys: &ObjectKeysResponse,
+    ring: &notekpr_core::keys::VaultKeyring,
+) -> Result<()> {
+    if !engine::note_keys_to_reseal(&session.user_id, keys) || !session.pq().await? {
+        return Ok(());
+    }
+    let Some(own) = engine::reseal_note_keys(&session.account, &session.user_id, vault_id, keys)?
+    else {
+        return Ok(());
+    };
+    let scope = notekpr_core::keys::object_scope(vault_id, &keys.object_id);
+    for e in &own.envelopes {
+        let k = notekpr_core::keys::unwrap_vault_key(
             &session.account,
+            &e.envelope,
+            &scope,
+            e.epoch,
             &session.user_id,
-            vault_id,
-            &keys,
-            Some(&signer_key),
-        )?,
-        keys.role,
-    ))
+        )?;
+        if ring.get(e.epoch).map(|c| c.0) != Some(k.0) {
+            bail!("a key the server holds for you isn't the note's, as checked");
+        }
+    }
+    session
+        .api
+        .put::<_, ()>(
+            &format!("/vaults/{vault_id}/objects/{}/keys/own", keys.object_id),
+            &own,
+        )
+        .await?;
+    Ok(())
+}
+
+/// [`reseal`] every note shared with us (the post-quantum upgrade, once a
+/// day): opening each checks its key, then seals it again.
+pub async fn reseal_all(session: &Session) {
+    let notes: Vec<SharedNote> = match session.api.get("/shares").await {
+        Ok(n) => n,
+        Err(e) => {
+            tracing::warn!("could not list the notes shared with you: {e:#}");
+            return;
+        }
+    };
+    for n in notes {
+        if let Err(e) = recipient_ring(session, &n).await {
+            tracing::debug!(note = %n.object_id, "not sealed again: {e:#}");
+        }
+    }
 }
 
 /// Pick a shared note by object id or (unique, case-insensitive) title.

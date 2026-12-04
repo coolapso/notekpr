@@ -298,9 +298,25 @@ pub async fn login(dirs: &Dirs, profile: &str, opts: LoginOptions) -> Result<Log
         }
     }
 
+    // The server takes post-quantum keys (#77): new accounts and devices
+    // start with them. Once this profile saw it take them, a server that
+    // stops isn't believed: no device is set up with X25519 alone on its
+    // word.
+    let listed = api
+        .info()
+        .await
+        .context("asking the server what it takes")?
+        .takes_kem();
+    let mut seen = p.kem_seen || p.synced_trust.kem_seen;
+    let pq = notekpr_sync::pq::server_takes_kem(&mut seen, listed)
+        .map_err(|e| anyhow!("SECURITY: {e}. Nothing was changed; tell your administrator"))?;
+    if seen && !p.kem_seen {
+        ps.update(|p| p.kem_seen = true)?;
+    }
+
     // 3. First device of the account.
     let Some(key) = me.account_key.clone() else {
-        let b = engine::bootstrap_account(&user.id, &device_name, false)?;
+        let b = engine::bootstrap_account(&user.id, &device_name, pq)?;
         // Everything is kept locally *before* the upload: if the upload or
         // this process fails, the next login uploads the same keys and shows
         // the recovery key then. (Uploading first could leave an account
@@ -365,7 +381,7 @@ pub async fn login(dirs: &Dirs, profile: &str, opts: LoginOptions) -> Result<Log
             x
         }
         None => {
-            let (dev, reg) = engine::new_device(&device_name, false);
+            let (dev, reg) = engine::new_device(&device_name, pq);
             api.post::<_, ()>("/devices", &reg)
                 .await
                 .context("registering this device")?;
@@ -378,8 +394,14 @@ pub async fn login(dirs: &Dirs, profile: &str, opts: LoginOptions) -> Result<Log
             (dev, reg.device_id)
         }
     };
-    let code = engine::verification_code(&user.id, &device_id, &device.public, None, &public)
-        .unwrap_or_default();
+    let code = engine::verification_code(
+        &user.id,
+        &device_id,
+        &device.public,
+        device.kem_public(),
+        &public,
+    )
+    .unwrap_or_default();
 
     let (account, recovered) = match &opts.recovery_key {
         Some(k) => (
@@ -448,11 +470,44 @@ pub async fn recover_with_key(
     let account = rk
         .unwrap_account(&env.recovery_envelope, user_id)
         .map_err(|_| anyhow!("the recovery key does not unlock this account"))?;
-    let req = engine::approve_device(&account, user_id, device_id, &device.public, None)?;
+    // The person's apps use post-quantum keys (#77; their synced settings
+    // say so): a device without a KEM key isn't unlocked with X25519
+    // alone, whatever the server says now.
+    if device.kem.is_none() && synced_kem_seen(api, &account, user_id).await? {
+        bail!(
+            "SECURITY: your account uses post-quantum keys, but the server didn't let this device make \
+             one. Nothing was changed; tell your administrator"
+        );
+    }
+    let req = engine::approve_device(
+        &account,
+        user_id,
+        device_id,
+        &device.public,
+        device.kem_public(),
+    )?;
     api.post::<_, ()>(&format!("/devices/{device_id}/activate"), &req)
         .await
         .context("activating this device")?;
     Ok(account)
+}
+
+/// Whether the person's synced settings say one of their apps saw the
+/// server take post-quantum keys (`kem_seen`).
+async fn synced_kem_seen(api: &Api, account: &AccountSecret, user_id: &str) -> Result<bool> {
+    let blob: PrefsBlob = api
+        .get("/me/prefs")
+        .await
+        .context("reading your settings")?;
+    let Some(ct) = blob.ciphertext else {
+        return Ok(false);
+    };
+    let pt = account
+        .open_private(user_id, &ct)
+        .map_err(|e| anyhow!("your settings can't be read: {e}"))?;
+    let prefs: serde_json::Value =
+        serde_json::from_slice(&pt).context("your settings can't be read")?;
+    Ok(prefs.get("kem_seen").and_then(|v| v.as_bool()) == Some(true))
 }
 
 async fn wait_for_approval(
@@ -572,6 +627,17 @@ pub async fn agent_setup(
     }
     let secrets = SecretStore::open(&ps.data_dir())?;
     let local = secrets.load_account(&agent_id)?;
+    // The server takes post-quantum keys (#77): the agent's account has
+    // them from the start (an upload retried too). Once seen, a server
+    // that stops isn't believed.
+    let listed = api
+        .info()
+        .await
+        .context("asking the server what it takes")?
+        .takes_kem();
+    let mut seen = existing.as_ref().is_some_and(|p| p.kem_seen);
+    let pq = notekpr_sync::pq::server_takes_kem(&mut seen, listed)
+        .map_err(|e| anyhow!("SECURITY: {e}. Nothing was changed; tell your administrator"))?;
     let (account, created) = match (local, &me.account_key) {
         (Some(a), Some(k)) => {
             if k.verify()? != a.public() {
@@ -589,7 +655,7 @@ pub async fn agent_setup(
                     &a.public(),
                     &a.sign_account_key(&agent_id, 1),
                 ),
-                pq_keys: None,
+                pq_keys: pq.then(|| engine::pq_keys(&a, &agent_id)),
                 recovery_envelope: None,
                 device: None,
             };
@@ -603,7 +669,7 @@ pub async fn agent_setup(
              copied: run the gateway where the agent was set up, or delete the agent and create a new one"
         ),
         (None, None) => {
-            let (a, req) = engine::bootstrap_agent(&agent_id, false);
+            let (a, req) = engine::bootstrap_agent(&agent_id, pq);
             // Saved first: if the upload fails, running `agent setup` again
             // uploads this key (the case above) instead of being locked out.
             secrets.save_account(&agent_id, &a)?;
@@ -628,6 +694,7 @@ pub async fn agent_setup(
                 client_id: opts.client_id.clone(),
                 client_secret_file: secret_file.clone(),
             });
+            p.kem_seen |= seen;
         },
     )?;
     Ok(AgentOutcome {
@@ -689,6 +756,9 @@ pub struct Adopt {
     pub device_name: Option<String>,
     /// The device's X25519 secret.
     pub device_secret: zeroize::Zeroizing<[u8; 32]>,
+    /// The device's KEM key's seed, once it has one (#77): the account
+    /// secret is then sealed to it.
+    pub device_kem_seed: Option<zeroize::Zeroizing<[u8; 32]>>,
     /// The account key the device was approved for, as the handing app
     /// pinned it: the account secret must belong to exactly this key.
     pub account_public: AccountPublic,
@@ -735,8 +805,24 @@ pub async fn adopt(dirs: &Dirs, profile: &str, a: Adopt) -> Result<()> {
              the server was compromised or the account was reset; refusing to continue"
         );
     }
-    let device =
-        DeviceKey::from_secret(*a.device_secret).map_err(|e| anyhow!("not a device key: {e}"))?;
+    let device = DeviceKey::from_secrets(*a.device_secret, a.device_kem_seed.as_deref().copied())
+        .map_err(|e| anyhow!("not a device key: {e}"))?;
+    // The keys handed over are the device's, as registered: its box may be
+    // sealed to its KEM key alone (#77), which a wrong X25519 secret would
+    // still open.
+    let devices: Vec<DeviceInfo> = api.get("/devices").await.context("listing your devices")?;
+    let listed = devices
+        .iter()
+        .find(|d| d.id == a.device_id)
+        .ok_or_else(|| anyhow!("this device isn't one of your devices"))?;
+    if listed.enc_public != device.public
+        || listed
+            .kem_public
+            .as_deref()
+            .is_some_and(|k| Some(k) != device.kem_public())
+    {
+        bail!("these aren't this device's keys; refusing to continue");
+    }
     let env: DeviceEnvelope = api
         .get(&format!("/devices/{}/envelope", a.device_id))
         .await

@@ -67,6 +67,16 @@ pub struct PushOutcome {
     pub carried: usize,
 }
 
+/// What checking people's post-quantum keys gave ([`Session::check_kem_keys`]).
+#[derive(Default)]
+pub struct KemCheck {
+    pub kem: engine::KemKeys,
+    /// Whom nothing may be sealed to, and why.
+    pub refused: Vec<(String, notekpr_sync::pq::Refusal)>,
+    /// Pins made by the check, not kept yet.
+    pub new_pins: std::collections::BTreeMap<String, String>,
+}
+
 /// A fetched user whose account key passed verification.
 #[derive(Debug, Clone)]
 pub struct VerifiedUser {
@@ -232,7 +242,48 @@ impl Session {
     pub async fn verified_keys(&self, v: &mut Vault) -> Result<Keys> {
         let keys = self.unchecked_keys(v.id()).await?;
         self.verify_member_log(v, &keys.ring).await?;
+        self.reseal_vault(v.id(), &keys.ring).await;
         Ok(keys)
+    }
+
+    /// Seal our own boxes of a vault's keys still sealed with X25519 alone
+    /// again, to our KEM key (#77), once the server takes them: only those
+    /// holding the keys of `ring`, which the vault's membership log checked.
+    /// Failing changes nothing, and is tried again later.
+    pub async fn reseal_vault(&self, vault_id: &str, ring: &VaultKeyring) {
+        if let Err(e) = self.try_reseal_vault(vault_id, ring).await {
+            tracing::warn!(vault = %vault_id, "could not seal your keys again: {e:#}");
+        }
+    }
+
+    async fn try_reseal_vault(&self, vault_id: &str, ring: &VaultKeyring) -> Result<()> {
+        if !self.pq().await? {
+            return Ok(());
+        }
+        let r = self.api.vault_keys(vault_id).await?;
+        if !engine::vault_keys_to_reseal(&self.user_id, &r) {
+            return Ok(());
+        }
+        let Some(own) = engine::reseal_vault_keys(&self.account, &self.user_id, vault_id, &r)?
+        else {
+            return Ok(());
+        };
+        for e in &own.envelopes {
+            let k = notekpr_core::keys::unwrap_vault_key(
+                &self.account,
+                &e.envelope,
+                vault_id,
+                e.epoch,
+                &self.user_id,
+            )?;
+            if ring.get(e.epoch).map(|c| c.0) != Some(k.0) {
+                bail!("a key the server holds for you isn't the vault's, as checked");
+            }
+        }
+        self.api
+            .put::<_, ()>(&format!("/vaults/{vault_id}/keys/own"), &own)
+            .await?;
+        Ok(())
     }
 
     /// Open a vault the server listed: the local replica if there is one
@@ -1244,6 +1295,352 @@ impl Session {
         Ok(pt)
     }
 
+    // ------------------------------------------------------------ post-quantum keys (#77, #78)
+
+    /// Whether to use post-quantum keys with this server: its `/info`
+    /// lists our KEM. Once one of the person's apps saw it listed, a server
+    /// that stops is refused (`notekpr_sync::pq::server_takes_kem`): an
+    /// error here, so nothing is sealed with X25519 on its word.
+    pub async fn pq(&self) -> Result<bool> {
+        let listed = self
+            .server_info()
+            .await
+            .map_err(|e| anyhow!(e).context("asking the server what it takes"))?
+            .takes_kem();
+        let (mut seen, was) = self.profiles.update(|p| {
+            let seen = p.kem_seen || p.synced_trust.kem_seen;
+            (seen, p.kem_seen)
+        })?;
+        let on = notekpr_sync::pq::server_takes_kem(&mut seen, listed).map_err(|e| {
+            anyhow!(
+                "SECURITY: {e}. Nothing is shared or renewed until it does again; tell your administrator"
+            )
+        })?;
+        if seen && !was {
+            self.profiles.update(|p| p.kem_seen = true)?;
+        }
+        Ok(on)
+    }
+
+    /// The KEM keys to seal keys to these people with
+    /// (`notekpr_sync::pq::kem_keys`): `members` of `vault_id` (their keys
+    /// in one request) and `others` (one each), with their account keys,
+    /// already checked against their pins. Theirs are checked with those,
+    /// and pinned; ours is added. Also whom nothing may be sealed to (their
+    /// keys changed or went missing): leave them out, as for a changed
+    /// account key. With a server that doesn't take KEM keys: none.
+    pub async fn kem_keys(
+        &self,
+        vault_id: Option<&str>,
+        members: &[(String, AccountPublic)],
+        others: &[(String, AccountPublic)],
+    ) -> Result<(engine::KemKeys, Vec<(String, notekpr_sync::pq::Refusal)>)> {
+        let checked = self.check_kem_keys(vault_id, members, others).await?;
+        self.keep_kem_pins(&checked).await?;
+        Ok((checked.kem, checked.refused))
+    }
+
+    /// [`Session::kem_keys`] without keeping the pins made: for when what
+    /// they're for is still to be checked ([`Session::keep_kem_pins`] once
+    /// it is).
+    pub async fn check_kem_keys(
+        &self,
+        vault_id: Option<&str>,
+        members: &[(String, AccountPublic)],
+        others: &[(String, AccountPublic)],
+    ) -> Result<KemCheck> {
+        if !self.pq().await? {
+            return Ok(KemCheck::default());
+        }
+        let mut shown: std::collections::BTreeMap<String, AccountPqKeys> = Default::default();
+        if let Some(v) = vault_id.filter(|_| !members.is_empty()) {
+            let all: Vec<AccountPqKeys> = self
+                .api
+                .get(&format!("/vaults/{v}/pq-keys"))
+                .await
+                .context("fetching the vault's members' post-quantum keys")?;
+            shown.extend(all.into_iter().map(|k| (k.user_id.clone(), k)));
+        }
+        for (id, _) in others.iter().filter(|(id, _)| *id != self.user_id) {
+            if let Some(k) = self.shown_pq_keys(id).await? {
+                shown.insert(id.clone(), k);
+            }
+        }
+        let people: Vec<&(String, AccountPublic)> = members
+            .iter()
+            .chain(others)
+            .filter(|(id, _)| *id != self.user_id)
+            .collect();
+        let mut pins = self.pq_pins()?;
+        let before = pins.clone();
+        let (mut kem, refused) = notekpr_sync::pq::kem_keys(
+            &mut pins,
+            people.iter().map(|(id, a)| (id.as_str(), a, shown.get(id))),
+        );
+        let new_pins = pins
+            .into_iter()
+            .filter(|(k, _)| !before.contains_key(k))
+            .collect();
+        kem.insert_own(&self.user_id, &self.account);
+        for (id, why) in &refused {
+            ui::warn(&format!(
+                "NOT sharing keys with {id}: their post-quantum keys {} since they were pinned. The \
+                 server may be trying to read what they're given; tell your administrator",
+                match why {
+                    notekpr_sync::pq::Refusal::Changed => "changed",
+                    notekpr_sync::pq::Refusal::Missing => "are missing",
+                    notekpr_sync::pq::Refusal::Invalid => "don't check out",
+                }
+            ));
+        }
+        Ok(KemCheck {
+            kem,
+            refused,
+            new_pins,
+        })
+    }
+
+    /// Keep the post-quantum pins a check made: in this profile, and in the
+    /// person's synced settings, for their other apps (tried again with the
+    /// daily check if that fails now).
+    pub async fn keep_kem_pins(&self, checked: &KemCheck) -> Result<()> {
+        if checked.new_pins.is_empty() {
+            return Ok(());
+        }
+        self.profiles.update(|p| {
+            for (k, v) in &checked.new_pins {
+                p.pq_pins.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+        })?;
+        if let Err(e) = self.share_pq_trust().await {
+            tracing::warn!("could not save the pins in your settings: {e:#}");
+        }
+        Ok(())
+    }
+
+    /// Put this app's post-quantum pins, and that the server took KEM
+    /// keys, into the person's synced settings, where their other apps keep
+    /// them too (`members::keep_known`; `kem_seen` never unset).
+    async fn share_pq_trust(&self) -> Result<()> {
+        let (pins, seen) = self.profiles.update(|p| (p.pq_pins.clone(), p.kem_seen))?;
+        let synced = self.profiles.update(|p| p.synced_trust.clone())?;
+        let mut merged = synced.pq_pins.clone();
+        if !members::keep_known(&mut merged, &pins) && (!seen || synced.kem_seen) {
+            return Ok(());
+        }
+        crate::prefs::update(self, |prefs| {
+            let mut theirs: std::collections::BTreeMap<String, String> = prefs
+                .get("pq_pins")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let mut changed = members::keep_known(&mut theirs, &pins);
+            prefs.insert(
+                "pq_pins".into(),
+                serde_json::to_value(&theirs).unwrap_or_default(),
+            );
+            if seen && prefs.get("kem_seen").and_then(|v| v.as_bool()) != Some(true) {
+                prefs.insert("kem_seen".into(), true.into());
+                changed = true;
+            }
+            changed
+        })
+        .await
+    }
+
+    /// [`Session::kem_keys`] for people given as the server shows them.
+    pub async fn kem_keys_for_users(
+        &self,
+        vault_id: Option<&str>,
+        members: &[PublicUser],
+        others: &[PublicUser],
+    ) -> Result<(engine::KemKeys, Vec<(String, notekpr_sync::pq::Refusal)>)> {
+        let keyed = |users: &[PublicUser]| -> Vec<(String, AccountPublic)> {
+            users
+                .iter()
+                .filter_map(|u| {
+                    let k = u.account_key.as_ref()?;
+                    (k.user_id == u.id).then(|| Some((u.id.clone(), k.verify().ok()?)))?
+                })
+                .collect()
+        };
+        self.kem_keys(vault_id, &keyed(members), &keyed(others))
+            .await
+    }
+
+    /// Just ours: for a new vault.
+    pub async fn own_kem_keys(&self) -> Result<engine::KemKeys> {
+        let mut kem = engine::KemKeys::none();
+        if self.pq().await? {
+            kem.insert_own(&self.user_id, &self.account);
+        }
+        Ok(kem)
+    }
+
+    /// Someone's post-quantum keys as the server shows them (`None`: none,
+    /// or not shown to us).
+    async fn shown_pq_keys(&self, user_id: &str) -> Result<Option<AccountPqKeys>> {
+        match self.api.get(&format!("/users/{user_id}/pq-keys")).await {
+            Ok(k) => Ok(Some(k)),
+            Err(e) if e.is_not_found() => Ok(None),
+            Err(e) => Err(anyhow!(e).context("fetching post-quantum keys")),
+        }
+    }
+
+    /// Everyone's pinned post-quantum keys: this app's own pins over what
+    /// the person's other apps pinned (`members::keep_known`).
+    fn pq_pins(&self) -> Result<std::collections::BTreeMap<String, String>> {
+        self.profiles.update(|p| {
+            let mut all = p.synced_trust.pq_pins.clone();
+            members::keep_known(&mut all, &p.pq_pins);
+            all
+        })
+    }
+
+    /// Bring this account and this device up to post-quantum keys (#77,
+    /// #78) once the server takes them; every step can be repeated, and is
+    /// checked again at most once a day:
+    ///
+    /// 1. the account's KEM and ML-DSA keys, published once (derived from
+    ///    the account secret: what the server shows for us must be them);
+    /// 2. this device's KEM key: saved (and read back) before it's sent, so
+    ///    a retry sends the same one; the account secret sealed to it;
+    /// 3. everyone pinned already gets their post-quantum keys pinned too,
+    ///    while their account keys can still be trusted to vouch for them.
+    ///
+    /// One's own boxes of vaults and notes are sealed again as they're
+    /// opened ([`Session::verified_keys`], `note_shares`).
+    pub async fn upgrade_pq(&self, with_device: bool) -> Result<()> {
+        let day = 24 * 3600 * 1000;
+        let now = notekpr_core::now_ms();
+        if self.profiles.update(|p| p.pq_checked_at)? > now - day {
+            return Ok(());
+        }
+        match self.pq().await {
+            Ok(true) => {}
+            Ok(false) => return Ok(()),
+            Err(e) => {
+                ui::warn(&format!("{e:#}"));
+                return Ok(());
+            }
+        }
+        self.publish_pq_keys().await?;
+        if self.kind == PrincipalKind::Human && with_device {
+            self.upgrade_device().await?;
+        }
+        self.pin_everyones_pq_keys().await?;
+        self.share_pq_trust().await?;
+        // Our own boxes in the vaults this device keeps (their keys checked
+        // when they were set), and of the notes shared with us.
+        for id in self.local_vault_ids() {
+            if let Ok(Some(v)) = self.load_local(&id) {
+                self.reseal_vault(&id, &v.replica.keyring).await;
+            }
+        }
+        if self.kind == PrincipalKind::Human {
+            crate::note_shares::reseal_all(self).await;
+        }
+        self.profiles.update(|p| p.pq_checked_at = now)?;
+        Ok(())
+    }
+
+    async fn publish_pq_keys(&self) -> Result<()> {
+        let ours = self.account.pq_public();
+        match self.shown_pq_keys(&self.user_id).await? {
+            Some(k) => {
+                let shown = k.verify(&self.account.public()).ok();
+                if shown.as_ref() != Some(&ours) {
+                    bail!(
+                        "SECURITY: the server shows other post-quantum keys for your account than yours. It \
+                         may have been tampered with; tell your administrator"
+                    );
+                }
+            }
+            None => self
+                .api
+                .put::<_, ()>(
+                    "/me/pq-keys",
+                    &engine::pq_keys(&self.account, &self.user_id),
+                )
+                .await
+                .context("publishing your post-quantum keys")?,
+        }
+        Ok(())
+    }
+
+    /// This device's KEM key: made, saved and read back under the profile's
+    /// lock (two processes of this profile never make two), then sent with
+    /// the account secret sealed to it until the server has it.
+    async fn upgrade_device(&self) -> Result<()> {
+        let Some(device_id) = self
+            .profile
+            .device_id
+            .clone()
+            .filter(|_| !self.profile.device_pending)
+        else {
+            return Ok(());
+        };
+        let secrets = SecretStore::open(&self.data_dir())?;
+        let user_id = self.user_id.clone();
+        let device = self
+            .profiles
+            .update(|_| -> Result<notekpr_core::keys::DeviceKey> {
+                let mut d = secrets
+                    .load_device(&user_id, &device_id)?
+                    .ok_or_else(|| anyhow!("this device's keys are missing"))?;
+                if d.kem.is_none() {
+                    d.kem = Some(notekpr_core::keys::DeviceKem::generate());
+                    secrets.save_device(&user_id, &device_id, &d)?;
+                    let back = secrets.load_device(&user_id, &device_id)?;
+                    if back.as_ref().and_then(|b| b.kem_public()) != d.kem_public() {
+                        bail!("this device's new key couldn't be saved");
+                    }
+                }
+                Ok(d)
+            })??;
+        let devices: Vec<DeviceInfo> = self.api.get("/devices").await?;
+        let ours = devices.iter().find(|d| d.id == device_id);
+        match ours.and_then(|d| d.kem_public.as_deref()) {
+            Some(k) if Some(k) == device.kem_public() => Ok(()),
+            Some(_) => bail!(
+                "SECURITY: the server has another post-quantum key for this device than the one it made. \
+                 Nothing was changed; tell your administrator"
+            ),
+            None => {
+                let req =
+                    engine::upgrade_device(&self.account, &self.user_id, &device_id, &device)?;
+                self.api
+                    .put::<_, ()>(&format!("/devices/{device_id}/kem"), &req)
+                    .await
+                    .context("upgrading this device's keys")
+            }
+        }
+    }
+
+    /// Fetch and pin the post-quantum keys of everyone whose account key is
+    /// pinned already (members of our vaults, people notes are shared with
+    /// or from), vouched for by those pinned keys.
+    async fn pin_everyones_pq_keys(&self) -> Result<()> {
+        // This app's own pins: what `verify_user` checks account keys
+        // against.
+        let pinned: Vec<String> = self.profiles.update(|p| p.pins.keys().cloned().collect())?;
+        let mut people = Vec::new();
+        for id in pinned.into_iter().filter(|id| *id != self.user_id) {
+            let user: PublicUser = match self.api.get(&format!("/users/{id}")).await {
+                Ok(u) => u,
+                Err(e) if e.is_not_found() => continue,
+                Err(e) => return Err(anyhow!(e).context("fetching someone's keys")),
+            };
+            if let Ok(Some(vu)) = self.verify_user(&user)
+                && vu.pin != PinStatus::Changed
+                && let Some(key) = user.account_key.as_ref().and_then(|k| k.verify().ok())
+            {
+                people.push((id, key));
+            }
+        }
+        self.kem_keys(None, &[], &people).await?;
+        Ok(())
+    }
+
     // ------------------------------------------------------------ trust
 
     /// Verify a user's account key signature and check it against the pinned
@@ -1342,7 +1739,9 @@ impl Session {
                 Err(e) => ui::warn(&format!("skipping {}: {e:#}", m.user.display_name)),
             }
         }
-        let envelopes = engine::missing_grants(&ring, &ok, &notekpr_core::engine::KemKeys::none());
+        let users: Vec<PublicUser> = ok.iter().map(|m| m.user.clone()).collect();
+        let (kem, _) = self.kem_keys_for_users(Some(&id), &users, &[]).await?;
+        let envelopes = engine::missing_grants(&ring, &ok, &kem);
         if envelopes.is_empty() {
             return Ok(vec![]);
         }
@@ -1517,7 +1916,7 @@ impl Session {
         // purpose and gets it once verified.
         let (_, changed) =
             self.split_changed_keys(members.iter().map(|m| m.user.clone()).collect());
-        let (members, left_out): (Vec<MemberInfo>, Vec<MemberInfo>) = {
+        let (mut members, mut left_out): (Vec<MemberInfo>, Vec<MemberInfo>) = {
             let v = vault.lock().await;
             members.into_iter().partition(|m| {
                 m.user.account_key.is_none()
@@ -1564,6 +1963,31 @@ impl Session {
             );
             recipients.insert(oid.clone(), users);
         }
+        // Their post-quantum keys (#77): anyone refused (keys changed or
+        // missing since pinned) is left out, as for a changed account key.
+        let member_users: Vec<PublicUser> = members.iter().map(|m| m.user.clone()).collect();
+        let mut others: Vec<PublicUser> = recipients.values().flatten().cloned().collect();
+        others.retain(|u| !member_users.iter().any(|m| m.id == u.id));
+        let (kem, refused) = self
+            .kem_keys_for_users(Some(&id), &member_users, &others)
+            .await?;
+        let refuses = |uid: &str| refused.iter().any(|(r, _)| r == uid);
+        let (fine, out): (Vec<MemberInfo>, Vec<MemberInfo>) =
+            members.into_iter().partition(|m| !refuses(&m.user.id));
+        members = fine;
+        not_given.extend(out.iter().map(|m| m.user.display_name.clone()));
+        left_out.extend(out);
+        for (oid, users) in recipients.iter_mut() {
+            let (fine, out): (Vec<PublicUser>, Vec<PublicUser>) = std::mem::take(users)
+                .into_iter()
+                .partition(|u| !refuses(&u.id));
+            *users = fine;
+            not_given.extend(out.iter().map(|u| u.display_name.clone()));
+            recipients_out
+                .entry(oid.clone())
+                .or_insert_with(Vec::new)
+                .extend(out.into_iter().map(|u| u.id));
+        }
         let v = vault.lock().await;
         let notes: Vec<_> = keyed
             .iter()
@@ -1583,13 +2007,8 @@ impl Session {
             })
             .collect();
         let mut ring = v.replica.keyring.clone();
-        let (mut req, rings) = engine::rotate_with_notes(
-            &mut ring,
-            &members,
-            &v.replica.meta,
-            &notes,
-            &notekpr_core::engine::KemKeys::none(),
-        )?;
+        let (mut req, rings) =
+            engine::rotate_with_notes(&mut ring, &members, &v.replica.meta, &notes, &kem)?;
         // Left out on purpose, so the server knows it's no oversight.
         req.without = left_out
             .iter()

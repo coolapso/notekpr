@@ -29,6 +29,7 @@ fn handoff(s: &Session) -> Adopt {
         device_id,
         device_name: Some("desktop".into()),
         device_secret: Zeroizing::new(device.secret),
+        device_kem_seed: device.kem.as_ref().map(|k| Zeroizing::new(k.seed)),
         account_public: s.account().public(),
         token: p.session_token.clone().unwrap(),
         expires_at: p.session_expires_at.unwrap(),
@@ -127,10 +128,18 @@ async fn a_hand_over_that_doesnt_add_up_is_refused() {
             .contains("differs from the one this device was approved for")
     );
 
-    // A device key that isn't the device's.
+    // A device key that isn't the device's, nor its KEM key.
     let mut a = handoff(&alice);
     a.device_secret = Zeroizing::new(notekpr_core::crypto::random_bytes::<32>());
-    assert!(refused(a).await.contains("could not be decrypted"));
+    assert!(refused(a).await.contains("aren't this device's keys"));
+    let mut a = handoff(&alice);
+    assert!(a.device_kem_seed.is_some(), "made with a KEM key");
+    a.device_kem_seed = Some(Zeroizing::new(notekpr_core::crypto::random_bytes::<32>()));
+    let e = refused(a).await;
+    assert!(
+        e.contains("aren't this device's keys") || e.contains("could not be decrypted"),
+        "{e}"
+    );
 
     // Someone else's session, or one of alice's not bound to this device.
     let mut a = handoff(&alice);

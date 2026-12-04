@@ -62,6 +62,10 @@ pub struct HubOptions {
     /// Open the person's quick notes as well, whatever `vaults` says; with
     /// `vaults` empty, only them.
     pub quick_notes: bool,
+    /// The device is another app's too (the desktop app's window, which
+    /// handed it to its Markdown folder): that app gives it its KEM key
+    /// (#77) and hands it over; this one never makes one for it.
+    pub shared_device: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -179,6 +183,14 @@ impl Hub {
             public_dirty: Default::default(),
         });
         hub.load(&opts).await?;
+        // Post-quantum keys (#77, #78), once the server takes them: checked
+        // once a day, nothing waits for it.
+        if !opts.detached
+            && hub.is_online()
+            && let Err(e) = hub.session.upgrade_pq(!opts.shared_device).await
+        {
+            ui::warn(&format!("{e:#}"));
+        }
         if opts.catch_up && hub.is_online() {
             for v in hub.vault_ids() {
                 if let Err(e) = hub.sync_vault(&v).await {

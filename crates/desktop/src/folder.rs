@@ -366,6 +366,8 @@ impl Folder {
                 catch_up: true,
                 detached: false,
                 quick_notes: false,
+                // The window's device: the window upgrades it (#77).
+                shared_device: true,
             },
         )
         .await?;
@@ -705,6 +707,8 @@ async fn run(
                 catch_up: true,
                 detached: false,
                 quick_notes: false,
+                // The window's device: the window upgrades it (#77).
+                shared_device: true,
             },
         )
         .await?;
@@ -875,6 +879,7 @@ mod tests {
             device_id: "d2".into(),
             device_name: None,
             device_secret: zeroize::Zeroizing::new([7; 32]),
+            device_kem_seed: None,
             account_public: notekpr_core::keys::AccountPublic {
                 sign_public: [1; 32],
                 enc_public: [2; 32],

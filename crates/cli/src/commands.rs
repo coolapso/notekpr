@@ -83,6 +83,7 @@ impl Ctx {
             catch_up: !self.detached,
             detached: self.detached,
             quick_notes,
+            shared_device: false,
         };
         let hub = Hub::start(self.session()?, opts).await?;
         if !self.detached {
@@ -1455,18 +1456,36 @@ async fn devices(ctx: &Ctx, c: DevicesCmd) -> Result<()> {
                 ctx.print_json(&list);
                 return Ok(());
             }
+            // Devices without post-quantum keys yet (#77): until they open
+            // again (or are removed), the account secret is also sealed to
+            // them with X25519 alone.
+            let pq = s.pq().await.unwrap_or(false);
+            let not_upgraded = |d: &notekpr_core::protocol::DeviceInfo| {
+                pq && d.status == DeviceStatus::Active && d.kem_public.is_none()
+            };
             for d in &list {
                 let cur = if Some(&d.id) == s.profile.device_id.as_ref() {
                     "  <- this device"
                 } else {
                     ""
                 };
+                let old = if not_upgraded(d) {
+                    "  (not upgraded)"
+                } else {
+                    ""
+                };
                 crate::out!(
-                    "{:<10} {:<36} {:<30} added {}{cur}",
+                    "{:<10} {:<36} {:<30} added {}{cur}{old}",
                     d.status.as_str(),
                     d.id,
                     d.name,
                     ui::fmt_time(d.created_at)
+                );
+            }
+            if list.iter().any(not_upgraded) {
+                crate::out!(
+                    "\nDevices marked \"not upgraded\" haven't opened notekpr since it moved to post-quantum \
+                     keys: until they do (or you remove them), your keys are also sealed to them the old way."
                 );
             }
             let pending: Vec<_> = list
@@ -2794,6 +2813,7 @@ async fn sync_hub(ctx: &Ctx, vaults: &[String]) -> Result<Arc<Hub>> {
             catch_up: true,
             detached: false,
             quick_notes: false,
+            shared_device: false,
         },
     )
     .await
@@ -3123,6 +3143,7 @@ async fn gateway_cmd(ctx: &Ctx, a: GatewayArgs) -> Result<()> {
             catch_up: true,
             detached: false,
             quick_notes: false,
+            shared_device: false,
         },
     )
     .await?;

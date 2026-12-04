@@ -163,7 +163,7 @@ Defined in `crates/core/src/crypto.rs` and `keys.rs`.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /info` | server name, `version` (the release it was built as; `dev` for builds not made for a release), `dev_mode`, `oidc_enabled`, `oidc_display_name` (the login button's label; null without OIDC), size limits (`max_attachment_bytes`, `max_update_bytes`, `max_snapshot_bytes`; older servers omit the last: it is `max(16 × max_update_bytes, 32 MiB)`), `note_keys` (notes can have their own keys, §5.1), `read_only` (`manual` while the server refuses changes, §9; absent otherwise; older servers also said `storage_full`), `purge_undo_days` (how long deleting something for good can be undone, §6; 0 or absent: not at all), `app_sign_in` (apps can sign in through the system browser, below: false without OIDC; absent on older servers), `account_page` (`{url, label}`: where people manage their account elsewhere, §9 — what the link says, by default `Account at <host>`; absent when the server has none), `public_notes` (notes can be made public now, §5.7; absent on older servers), `feedback_url` (where the apps' *Feedback* link goes, `NOTEKPR_FEEDBACK_URL`; absent when the operator turned it off, and on older servers) (no auth) |
+| `GET /info` | server name, `version` (the release it was built as; `dev` for builds not made for a release), `dev_mode`, `oidc_enabled`, `oidc_display_name` (the login button's label; null without OIDC), size limits (`max_attachment_bytes`, `max_update_bytes`, `max_snapshot_bytes`; older servers omit the last: it is `max(16 × max_update_bytes, 32 MiB)`), `note_keys` (notes can have their own keys, §5.1), `read_only` (`manual` while the server refuses changes, §9; absent otherwise; older servers also said `storage_full`), `purge_undo_days` (how long deleting something for good can be undone, §6; 0 or absent: not at all), `app_sign_in` (apps can sign in through the system browser, below: false without OIDC; absent on older servers), `account_page` (`{url, label}`: where people manage their account elsewhere, §9 — what the link says, by default `Account at <host>`; absent when the server has none), `public_notes` (notes can be made public now, §5.7; absent on older servers), `feedback_url` (where the apps' *Feedback* link goes, `NOTEKPR_FEEDBACK_URL`; absent when the operator turned it off, and on older servers), `kem_suites` (the KEMs the server takes post-quantum keys for, §4.1: `["MLKEM1024-P384"]`; absent on older servers — and for now outside development mode, until every app upgrades) (no auth) |
 | `GET /auth/oidc/start?return_to=/path` | 303 to the identity provider (authorization code + PKCE + nonce); sets an HttpOnly, SameSite=Lax `notekpr_login` cookie that binds the login to this browser. An app's sign-in adds `redirect_uri`, `code_challenge` and `code_challenge_method` (below) |
 | `GET /auth/oidc/callback` | provider redirect target; requires the `notekpr_login` cookie of the browser that started the login (otherwise `#error=login_failed`, which closes login CSRF); redirects to `/auth/complete#code=…&return_to=…`, or for an app's sign-in to the page confirming it (below) |
 | `GET /auth/oidc/app`, `POST /auth/oidc/app {approve}` | an app's sign-in, confirmed by the person comparing a code (below) |
@@ -353,8 +353,13 @@ opening.
   sealed to them, not even with X25519 (`EngineError::KemKeyMissing`; a
   rotation leaves them out, `without`). Everyone else gets a version 1 box,
   as before. Once one of a person's apps saw their server list the suite
-  (`GET /info`), it's remembered (`kem_seen`, never unset): a server that
-  stops listing it is refused.
+  (`GET /info`), it's remembered (`kem_seen` in the synced settings, never
+  unset): a server that stops listing it is refused, and a new device
+  without a KEM key is neither approved nor unlocked with the recovery key.
+  An app pins someone's post-quantum keys only with an account key it
+  checked against its own pin (an invitee's once their acceptance checked
+  out). The desktop app's window upgrades the device it shares with its
+  Markdown folder and hands it the KEM seed; the folder never makes one.
 * **Sizes:** a box sealed to a person or device may be up to 4 KiB in
   version 2 (~1.7 KB for a key, ~1.8 KB for an account secret), 1 KiB in
   version 1. Requests carrying a vault key's rotation (`POST …/keys/rotate`,

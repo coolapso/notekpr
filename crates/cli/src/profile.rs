@@ -406,6 +406,18 @@ pub struct Profile {
     /// saves one again without these (`crate::prefs`).
     #[serde(default)]
     pub synced_trust: SyncedTrust,
+    /// People's post-quantum keys as first seen (#77, `notekpr_sync::pq`):
+    /// user id -> hash. Other keys later, or none, are refused.
+    #[serde(default)]
+    pub pq_pins: BTreeMap<String, String>,
+    /// This server listed the KEM suite once: one that stops is refused
+    /// (`notekpr_sync::pq::server_takes_kem`). Never unset.
+    #[serde(default)]
+    pub kem_seen: bool,
+    /// When the post-quantum upgrade was last checked through (ms;
+    /// `Session::upgrade_pq`, at most once a day).
+    #[serde(default)]
+    pub pq_checked_at: i64,
 }
 
 /// See [`Profile::synced_trust`]: the synced settings' fields of that name.
@@ -422,6 +434,12 @@ pub struct SyncedTrust {
     /// Public links the person's apps never use again.
     #[serde(default)]
     pub public_links_off: Vec<String>,
+    /// People's post-quantum keys, as the person's apps pinned them.
+    #[serde(default)]
+    pub pq_pins: BTreeMap<String, String>,
+    /// One of the person's apps saw the server list the KEM suite.
+    #[serde(default)]
+    pub kem_seen: bool,
 }
 
 impl Profile {
@@ -444,6 +462,9 @@ impl Profile {
             pins: BTreeMap::new(),
             share_roots: BTreeMap::new(),
             synced_trust: SyncedTrust::default(),
+            pq_pins: BTreeMap::new(),
+            kem_seen: false,
+            pq_checked_at: 0,
         }
     }
 }

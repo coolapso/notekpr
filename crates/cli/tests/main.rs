@@ -17,6 +17,7 @@ mod mirror;
 mod moving;
 mod note_keys;
 mod notes;
+mod pq_keys;
 mod public;
 mod quick;
 mod recover;

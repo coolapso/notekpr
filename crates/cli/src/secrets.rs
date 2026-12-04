@@ -24,6 +24,8 @@ use crate::fsutil;
 const LOCAL_KEY_FILE: &str = "local.key";
 const ACCOUNT_FILE: &str = "account.sealed";
 const DEVICE_FILE: &str = "device.sealed";
+/// The device record's version with a KEM key ([`SecretStore::save_device`]).
+const DEVICE_RECORD_KEM: u8 = 2;
 /// A first-device setup not finished yet: keys created but maybe not uploaded,
 /// recovery key not shown yet (see `account::login`).
 const BOOTSTRAP_FILE: &str = "bootstrap.sealed";
@@ -154,11 +156,22 @@ impl SecretStore {
         })?))
     }
 
+    /// The device's keys: its X25519 secret alone (32 bytes, as before
+    /// #77), or, once it has a KEM key, `2 ‖ X25519 secret ‖ KEM seed`.
     pub fn save_device(&self, user_id: &str, device_id: &str, device: &DeviceKey) -> Result<()> {
+        let mut record = Zeroizing::new(Vec::with_capacity(65));
+        match &device.kem {
+            None => record.extend_from_slice(&device.secret),
+            Some(kem) => {
+                record.push(DEVICE_RECORD_KEM);
+                record.extend_from_slice(&device.secret);
+                record.extend_from_slice(&kem.seed);
+            }
+        }
         self.key.write_sealed(
             &self.dir.join(DEVICE_FILE),
             &format!("device/{user_id}/{device_id}"),
-            &device.secret,
+            &record,
         )
     }
 
@@ -170,13 +183,18 @@ impl SecretStore {
         else {
             return Ok(None);
         };
-        let secret: [u8; 32] = pt
-            .as_slice()
-            .try_into()
-            .map_err(|_| anyhow!("stored device key is corrupt"))?;
-        Ok(Some(DeviceKey::from_secret(secret).map_err(|e| {
-            anyhow!("stored device key is invalid: {e}")
-        })?))
+        let key32 = |b: &[u8]| -> Result<[u8; 32]> {
+            b.try_into()
+                .map_err(|_| anyhow!("stored device key is corrupt"))
+        };
+        let (secret, kem_seed) = match pt.len() {
+            32 => (key32(&pt)?, None),
+            65 if pt[0] == DEVICE_RECORD_KEM => (key32(&pt[1..33])?, Some(key32(&pt[33..])?)),
+            _ => bail!("stored device key is corrupt (or from a newer notekpr)"),
+        };
+        Ok(Some(DeviceKey::from_secrets(secret, kem_seed).map_err(
+            |e| anyhow!("stored device key is invalid: {e}"),
+        )?))
     }
 
     /// Remember a first-device setup until it is uploaded and its recovery

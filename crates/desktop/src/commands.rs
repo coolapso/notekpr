@@ -539,6 +539,9 @@ pub struct Handoff {
     pub device_id: String,
     /// The device's secret, base64.
     pub device_secret: String,
+    /// The device's KEM key's seed, base64, once it has one (#77).
+    #[serde(default)]
+    pub device_kem_seed: Option<String>,
     /// The account key the device was approved for (signing ‖ encryption
     /// public key, base64).
     pub account: String,
@@ -554,6 +557,15 @@ fn adopt_from(server: String, h: Handoff) -> Res<Adopt> {
         .as_slice()
         .try_into()
         .map_err(|_| "not a device key")?;
+    let device_kem_seed = match &h.device_kem_seed {
+        None => None,
+        Some(s) => {
+            let seed =
+                Zeroizing::new(notekpr_core::b64::decode(s).map_err(|_| "not a device key")?);
+            let seed: [u8; 32] = seed.as_slice().try_into().map_err(|_| "not a device key")?;
+            Some(Zeroizing::new(seed))
+        }
+    };
     let account = notekpr_core::b64::decode(&h.account).map_err(|_| "not an account key")?;
     if account.len() != 64 {
         return Err("not an account key".into());
@@ -565,6 +577,7 @@ fn adopt_from(server: String, h: Handoff) -> Res<Adopt> {
         device_id: h.device_id,
         device_name: Some(notekpr_cli::account::host_name()),
         device_secret: Zeroizing::new(device_secret),
+        device_kem_seed,
         account_public: AccountPublic {
             sign_public: account[..32].try_into().expect("64 bytes"),
             enc_public: account[32..].try_into().expect("64 bytes"),

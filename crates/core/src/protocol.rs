@@ -206,6 +206,21 @@ pub struct ServerInfo {
     /// apps link to it. Absent on older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feedback_url: Option<String>,
+    /// The KEMs the server takes post-quantum keys for (#77, §4.1:
+    /// [`crate::crypto::KEM_SUITE_NAME`]); apps upgrade once theirs is
+    /// listed, and refuse a server that stops listing it. Absent on older
+    /// servers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kem_suites: Vec<String>,
+}
+
+impl ServerInfo {
+    /// Whether the server takes post-quantum keys with our KEM.
+    pub fn takes_kem(&self) -> bool {
+        self.kem_suites
+            .iter()
+            .any(|s| s == crate::crypto::KEM_SUITE_NAME)
+    }
 }
 
 /// A page where people manage their account elsewhere — a hosted service's

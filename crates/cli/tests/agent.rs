@@ -95,6 +95,12 @@ async fn agent_gateway_is_scoped_audited_and_syncs() {
     .await
     .unwrap();
     assert_eq!(again.fingerprint, setup.fingerprint);
+    // Its post-quantum keys from the start (#77): its owner sees them.
+    let _: notekpr_core::protocol::AccountPqKeys = alice
+        .api
+        .get(&format!("/users/{}/pq-keys", setup.agent_id))
+        .await
+        .unwrap();
 
     // The owner compares the fingerprint, then shares exactly one vault.
     let fp = manage::agent_fingerprint(&alice, &setup.agent_id)

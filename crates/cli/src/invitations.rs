@@ -228,6 +228,23 @@ async fn complete_once(
         }
         let user = &inv.accepted.as_ref().expect("filtered").user;
         let pin = pinned(session, &user.id)?;
+        // Their post-quantum keys, checked with the key they accepted with;
+        // pinned only once `completion` checked that key and the acceptance.
+        let accepted_key: Vec<(String, notekpr_core::keys::AccountPublic)> = user
+            .account_key
+            .as_ref()
+            .filter(|k| k.user_id == user.id)
+            .and_then(|k| k.verify().ok())
+            .map(|k| (user.id.clone(), k))
+            .into_iter()
+            .collect();
+        let checked = match session.check_kem_keys(None, &[], &accepted_key).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!("not adding who accepted an invitation: {e:#}");
+                continue;
+            }
+        };
         let made = {
             let v = vault.lock().await;
             let note = inv
@@ -242,7 +259,7 @@ async fn complete_once(
                 note,
                 inv,
                 pin.as_deref(),
-                &notekpr_core::engine::KemKeys::none(),
+                &checked.kem,
                 notekpr_core::now_ms(),
             )
         };
@@ -268,6 +285,7 @@ async fn complete_once(
                 tracing::debug!("pinned the key of {}", user.id);
             }
         })?;
+        session.keep_kem_pins(&checked).await?;
         let id = &inv.vault_id;
         let sent = match &done {
             Completion::Member(req) => session

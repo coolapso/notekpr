@@ -44,6 +44,13 @@ pub async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
         account_page: AccountPage::from_settings(&settings),
         public_notes: settings.public_notes,
         feedback_url: state.config.feedback_url().map(str::to_string),
+        // Until every app upgrades (#77), only in development mode: the
+        // tests and the demo.
+        kem_suites: if state.config.dev_mode {
+            vec![notekpr_core::crypto::KEM_SUITE_NAME.to_string()]
+        } else {
+            vec![]
+        },
         demo_resets_at: state
             .config
             .demo_resets_at

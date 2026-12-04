@@ -31,7 +31,7 @@ pub async fn create_vault(session: &Session, name: &str) -> Result<Vault> {
         &session.user_id,
         &meta,
         notekpr_core::now_ms(),
-        &notekpr_core::engine::KemKeys::none(),
+        &session.own_kem_keys().await?,
     )?;
     create_vault_with(session, &req, ring, meta).await
 }
@@ -72,7 +72,7 @@ pub async fn create_quick_notes(session: &Session) -> Result<Option<Vault>> {
         &session.user_id,
         &meta,
         notekpr_core::now_ms(),
-        &notekpr_core::engine::KemKeys::none(),
+        &session.own_kem_keys().await?,
     )?;
     req.kind = VaultKind::QuickNotes;
     let info: VaultInfo = match session.api.post("/vaults", &req).await {
@@ -493,11 +493,12 @@ pub async fn share(
         session.accept_pin(&user.id, &vu.fingerprint)?;
     }
     let envelope = match &verified {
-        Some(_) => Some(engine::share_envelope(
-            &ring,
-            &user,
-            &notekpr_core::engine::KemKeys::none(),
-        )?),
+        Some(_) => {
+            let (kem, _) = session
+                .kem_keys_for_users(None, &[], std::slice::from_ref(&user))
+                .await?;
+            Some(engine::share_envelope(&ring, &user, &kem)?)
+        }
         None => None,
     };
     let key_shared = envelope.is_some();
@@ -696,24 +697,42 @@ pub async fn pending_device(session: &Session, device_id: &str) -> Result<(Devic
             d.status.as_str()
         );
     }
+    require_kem_if_used(session, &d).await?;
     let code = engine::verification_code(
         &session.user_id,
         &d.id,
         &d.enc_public,
-        None,
+        d.kem_public.as_deref(),
         &session.account().public(),
     )
     .ok_or_else(|| anyhow!("the device key is malformed"))?;
     Ok((d, code))
 }
 
+/// Once the account's apps use post-quantum keys (#77), a new device without
+/// a KEM key isn't approved: the account secret would be sealed to it with
+/// X25519 alone (a server hiding that it takes them would want just that).
+async fn require_kem_if_used(session: &Session, device: &DeviceInfo) -> Result<()> {
+    if device.kem_public.is_none() && session.pq().await? {
+        bail!(
+            "device '{}' was set up without post-quantum keys: update notekpr there (or use the web \
+             app), remove it, and set it up again",
+            device.name
+        );
+    }
+    Ok(())
+}
+
 pub async fn approve_device(session: &Session, device: &DeviceInfo) -> Result<()> {
+    require_kem_if_used(session, device).await?;
+    // A device with a KEM key is approved with it (the code shown covers
+    // it), and gets the account secret sealed to it.
     let req = engine::approve_device(
         session.account(),
         &session.user_id,
         &device.id,
         &device.enc_public,
-        None,
+        device.kem_public.as_deref(),
     )?;
     session
         .api

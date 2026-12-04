@@ -102,7 +102,15 @@ def severe_logs(*browsers):
             m = l.get("message", "")
             # Requests cut off on purpose (set_offline, a stopped server) aren't errors.
             expected = ("WebSocket connection", "ERR_CONNECTION_REFUSED", "ERR_INTERNET_DISCONNECTED")
-            if l.get("level") == "SEVERE" and not any(e in m for e in expected):
+            # Settings saved meanwhile by another of the person's apps (the
+            # CLI keeps its post-quantum pins there too): the app merges
+            # them and saves again (protocol.md §4, `expected_version`).
+            settings_saved_elsewhere = "/api/v1/me/prefs" in m and "409" in m
+            if (
+                l.get("level") == "SEVERE"
+                and not any(e in m for e in expected)
+                and not settings_saved_elsewhere
+            ):
                 out.append(m[:300])
     for m in out:
         print(f"    ! browser: {m}")

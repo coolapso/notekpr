@@ -82,6 +82,50 @@ async fn prepare(state: &AppState) -> anyhow::Result<()> {
 fn spawn_background(state: &AppState) {
     spawn_maintenance(state.clone());
     spawn_storage_check(state.clone());
+    spawn_checkpoints(state.clone());
+}
+
+/// Checkpoint the write-ahead log (`db::checkpoint`): at once (a server
+/// taking over does what the one before may not have finished), every few
+/// minutes (whatever was deleted meanwhile), and a second after keys were
+/// sealed again or a device removed ([`AppState::checkpoint_soon`]), so that
+/// a burst makes one. Each try while this server writes; a few tries, apart,
+/// while readers hold it back.
+fn spawn_checkpoints(state: AppState) {
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(Duration::from_secs(300));
+        loop {
+            tokio::select! {
+                _ = every.tick() => {}
+                _ = state.checkpoint.notified() => {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+            let mut done = false;
+            for attempt in 1..=10u64 {
+                let Some(working) = state.write_lock.work() else {
+                    return;
+                };
+                match db::checkpoint(&state.db).await {
+                    Ok(true) => done = true,
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!(error = %e, "could not checkpoint the write-ahead log")
+                    }
+                }
+                drop(working);
+                if done {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200 * attempt)).await;
+            }
+            if !done {
+                tracing::warn!(
+                    "readers held the write-ahead log's checkpoint back: trying again at the next"
+                );
+            }
+        }
+    });
 }
 
 /// Wait for the server writing to the database to hand over, then write.

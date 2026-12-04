@@ -2,7 +2,7 @@
 //! keys, private preferences, and the people directory.
 
 use notekpr_core::protocol::{
-    AdminUser, Allowance, PrincipalKind, PublicAccountKey, PublicUser, UserInfo,
+    AccountPqKeys, AdminUser, Allowance, PrincipalKind, PublicAccountKey, PublicUser, UserInfo,
 };
 use sqlx::{Row, SqliteExecutor};
 
@@ -221,6 +221,97 @@ pub async fn account_key(
         sign_public: r.get("sign_public"),
         signature: r.get("signature"),
     }))
+}
+
+/// An account's post-quantum keys (#77, #78), once it has them.
+pub async fn pq_keys(
+    db: impl SqliteExecutor<'_>,
+    user_id: &str,
+) -> AppResult<Option<AccountPqKeys>> {
+    Ok(sqlx::query(
+        "SELECT kem_suite, kem_public, ml_dsa_public, ml_dsa_by_ed25519, ml_dsa_by_ml_dsa, kem_by_ed25519, kem_by_ml_dsa
+         FROM account_keys WHERE user_id = ? AND kem_public IS NOT NULL",
+    )
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?
+    .map(|r| pq_keys_of(user_id, &r)))
+}
+
+/// The post-quantum keys of a vault's members who have them.
+pub async fn members_pq_keys(
+    db: impl SqliteExecutor<'_>,
+    vault_id: &str,
+) -> AppResult<Vec<AccountPqKeys>> {
+    Ok(sqlx::query(
+        "SELECT k.user_id, k.kem_suite, k.kem_public, k.ml_dsa_public, k.ml_dsa_by_ed25519, k.ml_dsa_by_ml_dsa,
+                k.kem_by_ed25519, k.kem_by_ml_dsa
+         FROM vault_members m JOIN account_keys k ON k.user_id = m.user_id
+         WHERE m.vault_id = ? AND k.kem_public IS NOT NULL ORDER BY k.user_id",
+    )
+    .bind(vault_id)
+    .fetch_all(db)
+    .await?
+    .iter()
+    .map(|r| pq_keys_of(&r.get::<String, _>("user_id"), r))
+    .collect())
+}
+
+fn pq_keys_of(user_id: &str, r: &sqlx::sqlite::SqliteRow) -> AccountPqKeys {
+    AccountPqKeys {
+        user_id: user_id.to_string(),
+        kem_suite: r.get::<i64, _>("kem_suite") as u16,
+        kem_public: r.get("kem_public"),
+        ml_dsa_public: r.get("ml_dsa_public"),
+        ml_dsa_by_ed25519: r.get("ml_dsa_by_ed25519"),
+        ml_dsa_by_ml_dsa: r.get("ml_dsa_by_ml_dsa"),
+        kem_by_ed25519: r.get("kem_by_ed25519"),
+        kem_by_ml_dsa: r.get("kem_by_ml_dsa"),
+    }
+}
+
+/// What became of an account's post-quantum keys ([`set_pq_keys`]).
+#[derive(Debug, PartialEq, Eq)]
+pub enum PqSet {
+    Stored,
+    /// The same keys were stored already.
+    Same,
+    /// Others were (they're derived from the account secret: never from its
+    /// own apps).
+    Other,
+}
+
+/// Store an account's post-quantum keys, once.
+pub async fn set_pq_keys(
+    tx: &mut sqlx::SqliteConnection,
+    keys: &AccountPqKeys,
+    now: i64,
+) -> AppResult<PqSet> {
+    let set = sqlx::query(
+        "UPDATE account_keys SET kem_suite = ?, kem_public = ?, ml_dsa_public = ?, ml_dsa_by_ed25519 = ?,
+                ml_dsa_by_ml_dsa = ?, kem_by_ed25519 = ?, kem_by_ml_dsa = ?, updated_at = ?
+         WHERE user_id = ? AND kem_public IS NULL",
+    )
+    .bind(keys.kem_suite as i64)
+    .bind(&keys.kem_public)
+    .bind(&keys.ml_dsa_public)
+    .bind(&keys.ml_dsa_by_ed25519)
+    .bind(&keys.ml_dsa_by_ml_dsa)
+    .bind(&keys.kem_by_ed25519)
+    .bind(&keys.kem_by_ml_dsa)
+    .bind(now)
+    .bind(&keys.user_id)
+    .execute(&mut *tx)
+    .await?;
+    if set.rows_affected() == 1 {
+        return Ok(PqSet::Stored);
+    }
+    let same = pq_keys(&mut *tx, &keys.user_id).await?.is_some_and(|k| {
+        k.kem_suite == keys.kem_suite
+            && k.kem_public == keys.kem_public
+            && k.ml_dsa_public == keys.ml_dsa_public
+    });
+    Ok(if same { PqSet::Same } else { PqSet::Other })
 }
 
 pub async fn has_account_key(db: impl SqliteExecutor<'_>, user_id: &str) -> AppResult<bool> {
@@ -493,8 +584,18 @@ pub async fn admin_list(
                 (SELECT COALESCE(SUM(v.storage_bytes), 0) FROM vaults v
                  WHERE v.owner_id = u.id AND v.kind = 'regular') AS storage_bytes,
                 (SELECT COALESCE(SUM(v.storage_bytes), 0) FROM vaults v
-                 WHERE v.owner_id = u.id AND v.kind = 'quick_notes') AS quick_notes_storage_bytes
+                 WHERE v.owner_id = u.id AND v.kind = 'quick_notes') AS quick_notes_storage_bytes,
+                EXISTS (SELECT 1 FROM account_keys k WHERE k.user_id = u.id AND k.kem_public IS NOT NULL) AS pq_keys,
+                (SELECT COUNT(*) FROM devices d WHERE d.user_id = u.id AND d.status = 'active'
+                 AND d.kem_public IS NULL) AS devices_not_upgraded,
+                COALESCE(old.n, 0) AS boxes_not_upgraded
          FROM users u
+         LEFT JOIN (SELECT user_id, COUNT(*) AS n
+                    FROM (SELECT user_id, envelope FROM vault_keys
+                          UNION ALL
+                          SELECT user_id, envelope FROM object_keys WHERE user_id != '')
+                    WHERE substr(envelope, 1, 1) = x'01'
+                    GROUP BY user_id) old ON old.user_id = u.id
          WHERE (?1 IS NULL OR lower(u.email) = lower(?1))
            AND (?2 IS NULL OR EXISTS (SELECT 1 FROM identities i
                                       WHERE i.user_id = u.id AND i.issuer = ?2 AND i.subject = ?3))
@@ -533,6 +634,9 @@ pub async fn admin_list(
             suspended_until: r.get("suspended_until"),
             // Counted in memory (`person_limits.rs`), filled in by the route.
             refused: Default::default(),
+            pq_keys: r.get("pq_keys"),
+            devices_not_upgraded: r.get("devices_not_upgraded"),
+            boxes_not_upgraded: r.get("boxes_not_upgraded"),
         })
         .collect())
 }

@@ -22,7 +22,12 @@ pub async fn connect(path: &Path) -> anyhow::Result<Db> {
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Normal)
         .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(15));
+        .busy_timeout(Duration::from_secs(15))
+        // What's deleted or replaced is overwritten in the file, not left
+        // in a free page: keys sealed with X25519 alone among them, once
+        // sealed again (#77). The write-ahead log keeps the old pages until
+        // a checkpoint ([`checkpoint`]).
+        .pragma("secure_delete", "ON");
     let pool = SqlitePoolOptions::new()
         .max_connections(8)
         .min_connections(1)
@@ -35,6 +40,29 @@ pub async fn connect(path: &Path) -> anyhow::Result<Db> {
         .await
         .with_context(|| format!("opening database {}", path.display()))?;
     Ok(pool)
+}
+
+/// One try at copying the write-ahead log into the database and emptying
+/// it (`wal_checkpoint(TRUNCATE)`), so pages replaced before (with
+/// `secure_delete`, their old content) are gone from both. On a connection
+/// that doesn't wait: a reader on an older snapshot, or a write under way,
+/// holds it back (`Ok(false)`, try again later) instead of the checkpoint
+/// holding up every write while it waits for them. That connection is then
+/// closed, not handed out again.
+pub async fn checkpoint(db: &Db) -> anyhow::Result<bool> {
+    let mut conn = db.acquire().await?;
+    conn.close_on_drop();
+    sqlx::query("PRAGMA busy_timeout = 0")
+        .execute(&mut *conn)
+        .await?;
+    let done = sqlx::query_as::<_, (i64, i64, i64)>("PRAGMA wal_checkpoint(TRUNCATE)")
+        .fetch_one(&mut *conn)
+        .await;
+    Ok(match done {
+        Ok((busy, _log, _copied)) => busy == 0,
+        Err(sqlx::Error::Database(e)) if e.message().contains("locked") => false,
+        Err(e) => return Err(e.into()),
+    })
 }
 
 /// On some errors (an I/O error, a full disk) SQLite ends the transaction

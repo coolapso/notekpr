@@ -141,6 +141,7 @@ pub async fn user_export(
         }
     }
     Ok(EncryptedExport {
+        // `with_format` sets the one its contents need.
         format: EXPORT_FORMAT,
         user_id: user_id.to_string(),
         created_at: db::now(),
@@ -149,5 +150,6 @@ pub async fn user_export(
         shared_notes,
         users,
         prefs: repo::users::prefs(db, user_id).await?.map(|(ct, _)| ct),
-    })
+    }
+    .with_format())
 }

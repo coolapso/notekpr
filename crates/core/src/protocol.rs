@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::b64;
 use crate::crypto::{CryptoError, Key32};
-use crate::keys::AccountPublic;
+use crate::keys::{AccountPq, AccountPublic, SignedAccountPq};
 pub use crate::memberlog::LogEntry;
 
 pub const API_PREFIX: &str = "/api/v1";
@@ -390,6 +390,95 @@ impl PublicAccountKey {
     }
 }
 
+/// An account's post-quantum keys with the signatures that introduce them
+/// (#77, #78; docs/protocol.md §4.1): its KEM key, which
+/// receives keys in version 2 boxes, and its ML-DSA-87 key. Served apart
+/// from [`PublicAccountKey`], which every member list carries: these are
+/// ~13 KB.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct AccountPqKeys {
+    pub user_id: String,
+    /// The KEM's HPKE id ([`crate::crypto::KEM_SUITE`]).
+    pub kem_suite: u16,
+    #[serde(with = "b64")]
+    pub kem_public: Vec<u8>,
+    #[serde(with = "b64")]
+    pub ml_dsa_public: Vec<u8>,
+    /// Ed25519 over `account-ml-dsa`.
+    #[serde(with = "b64")]
+    pub ml_dsa_by_ed25519: Vec<u8>,
+    /// ML-DSA over `account-ml-dsa`.
+    #[serde(with = "b64")]
+    pub ml_dsa_by_ml_dsa: Vec<u8>,
+    /// Ed25519 over `account-kem`.
+    #[serde(with = "b64")]
+    pub kem_by_ed25519: Vec<u8>,
+    /// ML-DSA over `account-kem`.
+    #[serde(with = "b64")]
+    pub kem_by_ml_dsa: Vec<u8>,
+}
+
+impl AccountPqKeys {
+    pub fn new(user_id: &str, signed: SignedAccountPq) -> Self {
+        AccountPqKeys {
+            user_id: user_id.to_string(),
+            kem_suite: signed.keys.kem_suite,
+            kem_public: signed.keys.kem_public,
+            ml_dsa_public: signed.keys.ml_dsa_public,
+            ml_dsa_by_ed25519: signed.ml_dsa_by_ed25519,
+            ml_dsa_by_ml_dsa: signed.ml_dsa_by_ml_dsa,
+            kem_by_ed25519: signed.kem_by_ed25519,
+            kem_by_ml_dsa: signed.kem_by_ml_dsa,
+        }
+    }
+
+    /// Check every signature, the Ed25519 ones with `account` (the person's
+    /// pinned or stored account key). Apps must call this before sealing
+    /// anything to the KEM key.
+    pub fn verify(&self, account: &AccountPublic) -> Result<AccountPq, CryptoError> {
+        let signed = SignedAccountPq {
+            keys: AccountPq {
+                kem_suite: self.kem_suite,
+                kem_public: self.kem_public.clone(),
+                ml_dsa_public: self.ml_dsa_public.clone(),
+            },
+            ml_dsa_by_ed25519: self.ml_dsa_by_ed25519.clone(),
+            ml_dsa_by_ml_dsa: self.ml_dsa_by_ml_dsa.clone(),
+            kem_by_ed25519: self.kem_by_ed25519.clone(),
+            kem_by_ml_dsa: self.kem_by_ml_dsa.clone(),
+        };
+        signed.verify(&self.user_id, account).cloned()
+    }
+}
+
+/// A device's own upgrade (#77, `PUT /devices/{id}/kem`): its KEM key, the
+/// account's approval covering it (`device-approval-v2`), and the account
+/// secret sealed to it (a version 2 box), applied together or not at all.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct DeviceKemRequest {
+    #[serde(with = "b64")]
+    pub kem_public: Vec<u8>,
+    #[serde(with = "b64")]
+    pub approval_signature: Vec<u8>,
+    #[serde(with = "b64")]
+    pub account_envelope: Vec<u8>,
+}
+
+/// One's own wrapped keys sealed again (#77, `PUT /vaults/{v}/keys/own`,
+/// `PUT /vaults/{v}/objects/{o}/keys/own`): each replaces the box the
+/// caller already has at that epoch.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct OwnKeysRequest {
+    pub envelopes: Vec<OwnKeyEnvelope>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct OwnKeyEnvelope {
+    pub epoch: u32,
+    #[serde(with = "b64")]
+    pub envelope: Vec<u8>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SessionInfo {
     pub id: String,
@@ -412,6 +501,10 @@ pub struct DeviceRegistration {
     pub name: String,
     #[serde(with = "b64")]
     pub enc_public: Vec<u8>,
+    /// The device's KEM key (#77): its approval then covers it
+    /// (`device-approval-v2`), and its verification code (`device-code-v3`).
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub kem_public: Option<Vec<u8>>,
 }
 
 /// First-time key setup for an account. Humans also register their first device
@@ -423,6 +516,9 @@ pub struct AccountSetupRequest {
     pub recovery_envelope: Option<Vec<u8>>,
     #[serde(default)]
     pub device: Option<FirstDevice>,
+    /// The account's post-quantum keys (#77, #78), from the start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_keys: Option<AccountPqKeys>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -511,6 +607,10 @@ pub struct DeviceInfo {
     pub last_seen_at: Option<i64>,
     /// True for the device bound to the requesting session.
     pub current: bool,
+    /// The device's KEM key (#77); absent: it hasn't upgraded (or an older
+    /// server).
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub kem_public: Option<Vec<u8>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -520,8 +620,10 @@ pub struct DeviceEnvelope {
 }
 
 /// Activate a pending device. `signature` is the account's signature over the
-/// device approval statement and proves the caller holds the account secret
-/// (either an existing device, or the new device after using the recovery key).
+/// device approval statement (`device-approval-v2` for a device with a KEM
+/// key, whose envelope is then a version 2 box) and proves the caller holds
+/// the account secret (either an existing device, or the new device after
+/// using the recovery key).
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ActivateDeviceRequest {
     #[serde(with = "b64")]
@@ -1597,6 +1699,20 @@ pub struct AdminUser {
     /// less).
     #[serde(default)]
     pub refused: Refused,
+    /// Whether the account has its post-quantum keys (#77, #78); absent
+    /// from older servers.
+    #[serde(default)]
+    pub pq_keys: bool,
+    /// Of its active devices, those without a KEM key yet: until they
+    /// upgrade or are removed, the account secret is also sealed to them
+    /// with X25519 alone.
+    #[serde(default)]
+    pub devices_not_upgraded: i64,
+    /// Keys handed to it still sealed with X25519 alone (version 1 boxes):
+    /// of vaults it's in and of notes shared with it. Upgraded once this,
+    /// `devices_not_upgraded` and `!pq_keys` are all nothing.
+    #[serde(default)]
+    pub boxes_not_upgraded: i64,
 }
 
 /// Requests the limits per person refused ([`AdminUser::refused`]).
@@ -1702,6 +1818,17 @@ pub struct AdminStats {
     /// Bytes the database uses (freed pages not counted): what
     /// [`InstanceSettings::max_storage_mb`] is compared with.
     pub storage_bytes: i64,
+    /// Accounts (people and agents) with keys but without their
+    /// post-quantum keys yet (#77, #78); absent from older servers.
+    #[serde(default)]
+    pub accounts_not_upgraded: i64,
+    /// Active devices without a KEM key yet.
+    #[serde(default)]
+    pub devices_not_upgraded: i64,
+    /// Keys handed to people still sealed with X25519 alone (version 1
+    /// boxes of vault keys and of notes' keys).
+    #[serde(default)]
+    pub boxes_not_upgraded: i64,
 }
 
 /// A limit on how many of something there may be: a number, or none. In
@@ -2686,6 +2813,35 @@ pub enum ServerMessage {
 
 /// Format version of [`EncryptedExport`].
 pub const EXPORT_FORMAT: u32 = 1;
+/// [`EncryptedExport`]'s format once it holds a key sealed to a KEM key (a
+/// version 2 box, #77): an older `notekpr recover`, which can't open one,
+/// then says it's too old rather than failing on the box. Otherwise the
+/// same as [`EXPORT_FORMAT`].
+pub const EXPORT_FORMAT_KEM: u32 = 2;
+
+impl EncryptedExport {
+    /// This export with the format its contents need.
+    pub fn with_format(mut self) -> Self {
+        self.format = self.format_needed();
+        self
+    }
+
+    /// The format this export's contents need ([`EXPORT_FORMAT_KEM`] if it
+    /// holds a version 2 box).
+    pub fn format_needed(&self) -> u32 {
+        let kem = |e: &KeyEnvelope| e.envelope.first() == Some(&crate::crypto::HPKE_VERSION_KEM);
+        let vaults = self.vaults.iter().any(|v| v.keys.envelopes.iter().any(kem));
+        let notes = self
+            .shared_notes
+            .iter()
+            .any(|n| n.keys.envelopes.iter().any(kem));
+        if vaults || notes {
+            EXPORT_FORMAT_KEM
+        } else {
+            EXPORT_FORMAT
+        }
+    }
+}
 
 /// Everything one person needs to read their notes without the server or
 /// the apps: the ciphertexts and key envelopes of what they can access.

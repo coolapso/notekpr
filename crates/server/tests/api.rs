@@ -758,6 +758,7 @@ async fn device_enrollment_and_recovery() {
                 device_id: dev2_id.clone(),
                 name: "laptop".into(),
                 enc_public: dev2.public.to_vec(),
+                kem_public: None,
             },
         )
         .await;
@@ -846,6 +847,7 @@ async fn device_enrollment_and_recovery() {
                 device_id: dev3_id.clone(),
                 name: "new phone".into(),
                 enc_public: dev3.public.to_vec(),
+                kem_public: None,
             },
         )
         .await;
@@ -1043,6 +1045,7 @@ async fn agents_are_scoped_to_shared_vaults() {
                     &agent_secret.public(),
                     &agent_secret.sign_account_key(&aid, 1),
                 ),
+                pq_keys: None,
                 recovery_envelope: None,
                 device: None,
             },

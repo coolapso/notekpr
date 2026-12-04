@@ -723,12 +723,12 @@ async fn devices_belong_to_one_account() {
     human(db, "mallory").await;
 
     assert!(
-        devices::insert(db, "d1", "alice", "laptop", &[7; 32], None, NOW)
+        devices::insert(db, "d1", "alice", "laptop", &[7; 32], None, None, None, NOW)
             .await
             .unwrap()
     );
     assert!(
-        !devices::insert(db, "d1", "mallory", "x", &[8; 32], None, NOW)
+        !devices::insert(db, "d1", "mallory", "x", &[8; 32], None, None, None, NOW)
             .await
             .unwrap()
     );
@@ -758,12 +758,55 @@ async fn devices_belong_to_one_account() {
     assert_eq!(devices::revoke(db, "d1", "mallory", NOW).await.unwrap(), 0);
     assert!(devices::list(db, "mallory", None).await.unwrap().is_empty());
 
-    let (status, key) = devices::public_key(db, "d1", "alice")
+    let (status, key, kem) = devices::public_key(db, "d1", "alice")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!((status.as_str(), key), ("pending", vec![7; 32]));
-    devices::activate(db, "d1", b"env", NOW).await.unwrap();
+    assert_eq!((status.as_str(), key, kem), ("pending", vec![7; 32], None));
+    // A pending device isn't upgraded (#77): it's approved with its key.
+    let mut conn = db.acquire().await.unwrap();
+    assert_eq!(
+        devices::set_kem(&mut conn, "d1", "alice", b"kem", b"sig", b"env2")
+            .await
+            .unwrap(),
+        devices::KemSet::NotActive
+    );
+    devices::activate(db, "d1", b"env", None, NOW)
+        .await
+        .unwrap();
+    assert_eq!(
+        devices::envelope(db, "d1", "alice").await.unwrap(),
+        Some(("active".to_string(), Some(b"env".to_vec())))
+    );
+    // Its upgrade: only its account's, the same key again, never another.
+    assert_eq!(
+        devices::set_kem(&mut conn, "d1", "mallory", b"kem", b"sig", b"env2")
+            .await
+            .unwrap(),
+        devices::KemSet::NotActive
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            devices::set_kem(&mut conn, "d1", "alice", b"kem", b"sig", b"env2")
+                .await
+                .unwrap(),
+            devices::KemSet::Done
+        );
+    }
+    assert_eq!(
+        devices::set_kem(&mut conn, "d1", "alice", b"other", b"sig", b"env3")
+            .await
+            .unwrap(),
+        devices::KemSet::Other
+    );
+    drop(conn);
+    assert_eq!(
+        devices::list(db, "alice", None).await.unwrap()[0].kem_public,
+        Some(b"kem".to_vec())
+    );
+    devices::activate(db, "d1", b"env", None, NOW)
+        .await
+        .unwrap();
     assert_eq!(
         devices::envelope(db, "d1", "alice").await.unwrap(),
         Some(("active".to_string(), Some(b"env".to_vec())))
@@ -791,9 +834,19 @@ async fn sessions_are_found_by_token_hash_and_revoked_per_account() {
     human(db, "alice").await;
     human(db, "bob").await;
     agent(db, "bot", "alice").await;
-    devices::insert(db, "d1", "alice", "laptop", &[7; 32], Some(&b"e"[..]), NOW)
-        .await
-        .unwrap();
+    devices::insert(
+        db,
+        "d1",
+        "alice",
+        "laptop",
+        &[7; 32],
+        None,
+        Some(&b"e"[..]),
+        None,
+        NOW,
+    )
+    .await
+    .unwrap();
 
     let far = NOW + 1_000_000;
     sessions::insert(

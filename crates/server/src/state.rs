@@ -32,6 +32,8 @@ pub struct Inner {
     /// Becomes true when the server shuts down: live connections close with
     /// [`CLOSE_RESTARTING`](notekpr_core::protocol::CLOSE_RESTARTING).
     pub shutting_down: tokio::sync::watch::Sender<bool>,
+    /// Asks for a checkpoint of the write-ahead log ([`Self::checkpoint_soon`]).
+    pub checkpoint: tokio::sync::Notify,
 }
 
 impl AppState {
@@ -54,7 +56,16 @@ impl AppState {
             metrics,
             instance,
             shutting_down: tokio::sync::watch::Sender::new(false),
+            checkpoint: tokio::sync::Notify::new(),
         })))
+    }
+
+    /// Something secret was replaced or deleted (a key sealed with X25519
+    /// alone, #77; a removed device's box): checkpoint the write-ahead log
+    /// soon, so its old pages don't stay there (`db::checkpoint`, `lib.rs`;
+    /// otherwise within a few minutes).
+    pub fn checkpoint_soon(&self) {
+        self.checkpoint.notify_one();
     }
 
     /// Stop writing, for the next version of this server to take over

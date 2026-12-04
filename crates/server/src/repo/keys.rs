@@ -122,6 +122,27 @@ pub async fn put_vault_key(
     Ok(())
 }
 
+/// Replace a member's own box of a vault key at `epoch` (#77: sealed again
+/// to their KEM key), never adding one; whether there was one.
+pub async fn replace_own_vault_key(
+    db: impl SqliteExecutor<'_>,
+    vault_id: &str,
+    epoch: i64,
+    user_id: &str,
+    envelope: &[u8],
+) -> AppResult<bool> {
+    let r = sqlx::query(
+        "UPDATE vault_keys SET envelope = ? WHERE vault_id = ? AND epoch = ? AND user_id = ?",
+    )
+    .bind(envelope)
+    .bind(vault_id)
+    .bind(epoch)
+    .bind(user_id)
+    .execute(db)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
 /// Drop every vault-key envelope of a (removed) member.
 /// Drop someone's copies of the vault's keys; whether they had any.
 pub async fn delete_vault_keys_of(
@@ -288,6 +309,32 @@ pub async fn put_document_key(
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Replace someone's own box of a note's key at `epoch` (#77), keeping the
+/// owner's grant signature and who signed it (they sign the key, not the
+/// box); never adds one, nor touches the members' copy. Whether there was
+/// one.
+pub async fn replace_own_document_key(
+    db: impl SqliteExecutor<'_>,
+    vault_id: &str,
+    object_id: &str,
+    epoch: i64,
+    user_id: &str,
+    envelope: &[u8],
+) -> AppResult<bool> {
+    let r = sqlx::query(
+        "UPDATE object_keys SET envelope = ?
+         WHERE vault_id = ? AND object_id = ? AND epoch = ? AND user_id = ? AND user_id != ''",
+    )
+    .bind(envelope)
+    .bind(vault_id)
+    .bind(object_id)
+    .bind(epoch)
+    .bind(user_id)
+    .execute(db)
+    .await?;
+    Ok(r.rows_affected() == 1)
 }
 
 /// Whether `user_id` holds the note's key at `epoch`.

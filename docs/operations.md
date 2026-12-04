@@ -750,6 +750,23 @@ notekpr-server backup --data-dir /var/lib/notekpr --out /backups/notekpr-$(date 
 notekpr-server backup --data-dir /var/lib/notekpr --out-dir /backups --keep 14
 ```
 
+**What's deleted is overwritten.** The server overwrites what it deletes or
+replaces in `notekpr.db` (SQLite's `secure_delete`), and empties the
+write-ahead log a second after keys are sealed again (post-quantum keys,
+[protocol.md §4.1](protocol.md#41-post-quantum-keys)) or a device is
+removed, and every five minutes, so a copy of `notekpr.db` and its log
+taken later doesn't hold them. Backups are written afresh (`VACUUM INTO`)
+and never hold deleted data — but they hold whatever was there when they
+were made, keys sealed before an upgrade too: so do the copy the server
+makes before migrating (§7, `backups/pre-migration-*.db`) and the one
+before a restore. Let them expire as your other backups do. What servers
+deleted before they did this may still be in the file's free pages: to
+clear them, stop the server and run `sqlite3 /var/lib/notekpr/notekpr.db
+'VACUUM'` once (it needs as much free disk as the database). `GET /admin/stats` counts the accounts and
+devices that don't have their post-quantum keys yet and the keys still
+sealed with X25519 alone (`accounts_not_upgraded`, `devices_not_upgraded`,
+`boxes_not_upgraded`; per person in `GET /admin/users`).
+
 **Attachments in a file store** are backed up with your usual tools,
 after the database: files are never changed once written, so a copy of the
 folder (restic, rsync, a volume snapshot) taken after a database backup has

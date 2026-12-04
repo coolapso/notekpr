@@ -289,27 +289,74 @@ unless noted), not the `{error, message}` shape above; an unknown
 |---|---|
 | `GET /me` | `MeResponse {user, account_key?, has_recovery, session}` |
 | `DELETE /me` | people (agents `403`): delete one's account for good, at once — refused (`409`) while one is the last owner of a vault other people are in (one's own agents aside): someone else is made an owner of it first, or it is deleted. The vaults only one owns go, with everything in them (members — one's agents — get `deleted`); one leaves those one owns with others, which stay theirs; then one's quick notes, agents, devices, sessions, keys, sign-in identities and preferences; one leaves the other vaults (`members_changed`) and notes shared with one (`shares_changed`), whose owners' apps renew the keys one held (§5.4). Signing in again makes a new account. `204` |
-| `PUT /me/account-key` | one-time `AccountSetupRequest`. Humans must include `recovery_envelope` and `device` (first device with its account envelope and an approval signature). Agents send only `key`. |
+| `PUT /me/account-key` | one-time `AccountSetupRequest`. Humans must include `recovery_envelope` and `device` (first device with its account envelope and an approval signature). Agents send only `key`. Optional `pq_keys`: the account's post-quantum keys from the start (§4.1); a first device with a `kem_public` is approved with it (§4.1) |
+| `PUT /me/pq-keys` `AccountPqKeys` | people and agents: publish the account's post-quantum keys (§4.1), once; the same keys again are taken (`204`), others refused (`409`); signatures that don't verify with the stored account key `400` |
 | `GET /me/recovery` | the recovery envelope (encrypted under the recovery key) |
 | `PUT /me/recovery {recovery_envelope, signature, version?}` | rotate the recovery key; signature by the account key. With a `version` (clients use the time in ms) the signature covers it and the server accepts only a higher one than the last (`409` otherwise); once one is stored, unversioned updates are refused too, so older updates can't be replayed |
 | `GET/PUT /me/prefs` | encrypted per-user data with `expected_version` optimistic concurrency. Inside the encryption the web client keeps a `counter` that goes up with every save, and its own sealed copy: an older copy from the server is not used. Whatever copy is used, clients keep the `pins`, `share_roots` and `log_heads` they have (none is dropped or changed by another copy; heads never go back), and save it again if it lacked some; the CLI keeps what it has seen of them, and the counter, in its profile, so it never saves a copy without them or counted lower |
-| `GET /me/export` | `EncryptedExport`: everything the caller can read, as stored — vaults (keys, the whole log, attachments, `owner_id`, `member_log`: the vault's membership log) and individually shared notes (with their vault's `owner_id`, and their keys' `signer_proof` as `GET …/keys` gives it), plus the recovery envelope, `prefs` (the caller's encrypted preferences: whom their apps trust, for a recovery to check the logs against; absent from older servers, like `member_log`) and `users` (`{id, display_name}` of the members of the caller's vaults and of the authors of what it holds; for notes shared with the caller only their owner and authors, never their vault's other members), so a recovery can name comments' authors. For offline decryption with `notekpr recover`; nothing else in it is readable without the caller's keys. `notekpr-server export-user` writes the same from a database or backup file. |
+| `GET /me/export` | `EncryptedExport`: everything the caller can read, as stored — vaults (keys, the whole log, attachments, `owner_id`, `member_log`: the vault's membership log) and individually shared notes (with their vault's `owner_id`, and their keys' `signer_proof` as `GET …/keys` gives it), plus the recovery envelope, `prefs` (the caller's encrypted preferences: whom their apps trust, for a recovery to check the logs against; absent from older servers, like `member_log`) and `users` (`{id, display_name}` of the members of the caller's vaults and of the authors of what it holds; for notes shared with the caller only their owner and authors, never their vault's other members), so a recovery can name comments' authors. For offline decryption with `notekpr recover`; nothing else in it is readable without the caller's keys. `notekpr-server export-user` writes the same from a database or backup file. `format` is 1, or 2 once it holds a key sealed to a KEM key (a version 2 box, §2): an older `notekpr recover` then says it's too old. |
 | `GET /me/audit` | the newest 200 audit entries about the caller (devices, keys, agents, sessions) |
 | `PUT /me/session/device {device_id}` | label the current session with its device |
 | `GET /devices` | own non-revoked devices |
-| `POST /devices {device_id, name, enc_public}` | register a **pending** device; other connections get `user_event: device_pending`. `409` before the account has keys, or while 10 devices are pending |
+| `POST /devices {device_id, name, enc_public, kem_public?}` | register a **pending** device, with its KEM key if it has one (§4.1); other connections get `user_event: device_pending`. `409` before the account has keys, or while 10 devices are pending |
 | `GET /devices/{id}/envelope` | account secret encrypted to that device (only when active; `409` while pending) |
-| `POST /devices/{id}/activate {account_envelope, signature}` | approve; `signature` = account signature over the device approval statement. Used by an existing device, or by the new device itself after recovery. |
+| `POST /devices/{id}/activate {account_envelope, signature}` | approve; `signature` = account signature over the device approval statement (`device-approval-v2` for a device with a KEM key, whose `account_envelope` must then be a version 2 box sealed to it: `403`, `400` otherwise). Used by an existing device, or by the new device itself after recovery. |
+| `PUT /devices/{id}/kem {kem_public, approval_signature, account_envelope}` | the device's own upgrade (§4.1), from a session bound to it only (`404` otherwise): its KEM key, `device-approval-v2` covering it, and the account secret sealed to it (a version 2 box), stored together, replacing the box sealed with X25519 alone. The same key again is taken (a retry), another refused (`409`); a device no longer active `404` (`device_revoked`) |
 | `PATCH /devices/{id} {name}`, `DELETE /devices/{id}` | rename / remove (revokes the device's sessions) |
 
 Device approval UX: both devices display
 `device_verification_code(user_id, device_id, device_public, account_public)`
-(12 base32 characters, statement `device-code-v2`); the user approves only if
+(12 base32 characters, statement `device-code-v2`, or `device-code-v3` for a
+device with a KEM key, which it covers too); the user approves only if
 they match. The approving device uses its own account key; the new device uses
 the published account key (`GET /me`, self-signature checked) and pins it. An
 envelope that unwraps to a secret of any other account key is refused, so a
 server can't hand a new device a secret of its own: anyone can encrypt to a
 device's public key, but the code would differ.
+
+### 4.1 Post-quantum keys
+
+Keys handed to people and devices are sealed with X25519 (version 1 boxes,
+§2) or, since #77, with the hybrid KEM `MLKEM1024-P384` (version 2), which
+holds as long as ML-KEM-1024 or P-384 does. The X25519 keys stay: they're
+what the fingerprint and the membership log pin, and old boxes keep
+opening.
+
+* **An account's** KEM key and ML-DSA-87 key (#78) are derived from its
+  secret (§2), so every device that holds it has them. They're published
+  once, as `AccountPqKeys {user_id, kem_suite, kem_public, ml_dsa_public,
+  ml_dsa_by_ed25519, ml_dsa_by_ml_dsa, kem_by_ed25519, kem_by_ml_dsa}`: the
+  Ed25519 key introduces both, the ML-DSA key signs itself and the KEM key.
+  The server checks every signature against the stored account key. They're
+  served apart from `PublicAccountKey` (~13 KB a person): `GET
+  /users/{id}/pq-keys`, wherever `GET /users/{id}` answers (`404` otherwise,
+  and while the person has none), and a vault's members' in one answer
+  (`GET /vaults/{v}/pq-keys`, members only). Clients check them with
+  `AccountPqKeys::verify` against the person's pinned account key before
+  sealing anything to the KEM key.
+* **A device** makes its own KEM key from a random seed: from the start
+  (`kem_public` when it registers; approved with `device-approval-v2`, its
+  verification code `device-code-v3`), or later by upgrading itself
+  (`PUT /devices/{id}/kem`). Its account secret is then sealed to it.
+* **One's own boxes** of vault keys and of notes shared with one are sealed
+  again to one's KEM key with `PUT /vaults/{v}/keys/own` and
+  `PUT /vaults/{v}/objects/{o}/keys/own` (`OwnKeysRequest {envelopes: [{epoch,
+  envelope}]}`): version 2 boxes only, each replacing a box the caller has at
+  that epoch (`409` for one they don't: nothing is added), all or none;
+  nobody else's. A note's owners' grant signatures stay: they sign the key,
+  not the box.
+* **Sizes:** a box sealed to a person or device may be up to 4 KiB in
+  version 2 (~1.7 KB for a key, ~1.8 KB for an account secret), 1 KiB in
+  version 1. Requests carrying a vault key's rotation (`POST …/keys/rotate`,
+  `DELETE …/members/{u}`) may be up to 8 MiB, other requests 1 MiB.
+* **What's replaced is gone** from the live database: it overwrites what's
+  deleted (`secure_delete`), and the write-ahead log is checkpointed a
+  second after a box is replaced or a device removed, and every five
+  minutes, so a later copy of `notekpr.db` and its log doesn't hold the
+  boxes sealed with X25519 alone. Copies made before keep them: backups,
+  exports, and the copy the server makes before migrating a database
+  (docs/operations.md §6, §7). The checkpoint waits for no reader: one on an
+  older snapshot holds it back (it tries again), never the writes.
 
 ## 5. Vaults, members, keys
 
@@ -332,6 +379,8 @@ refuses roles it doesn't know (`400`).
 | `GET/PATCH/DELETE /vaults/{v}` | read: member; update (`encrypted_meta`, `archived`, `viewers_comment`): owner (never quick notes: `400`); delete: owner |
 | `GET /vaults/{v}/keys` | member: own envelopes for every epoch granted + full key chain; the notes' document keys (`objects`, `object_chain`), which notes are shared individually (`shared`; absent on servers from before notes had their own keys) and for those where sharing started (`share_from`: note → first shared epoch) |
 | `GET /vaults/{v}/members` | member: `MemberInfo {user (with account key), role, has_current_key}` |
+| `GET /vaults/{v}/pq-keys` | member (never someone a single note is shared with): the post-quantum keys (`AccountPqKeys`, §4.1) of the members who have them |
+| `PUT /vaults/{v}/keys/own` `OwnKeysRequest` | member: one's own boxes of the vault's keys sealed again to one's KEM key (§4.1) |
 | `POST /vaults/{v}/members {user_id, role, key_envelope?, log_entry?, invitation_id?}` | owner; never in quick notes (`400`, §5.3). A person joins only by an invitation they accepted (§5.6): `invitation_id` names it, for this vault, this person and this role (`400` without one, `409` if it isn't accepted or is for someone else), and it ends in the same transaction; one's own agents join without. Without an envelope the member is "pending keys" until an owner's client grants them. Role `owner` is refused (`400`: owners are made from members, below), and `admin` for an agent (`400`); an agent can be added only by its owner (`404` otherwise). Membership supersedes single-note shares: adding someone removes their shares of notes in that vault and those notes' keys |
 | `PATCH /vaults/{v}/members/{u} {role, log_entry?}` | owner; to `owner` with a `make_owner` entry (§5.2), so only in a vault with a log (`409` without an entry): people with account keys only (agents `400`, no keys yet `409`, an owner already `409`). An owner's role changes too, also one's own, while another owner stays (`400` otherwise); never `admin` for an agent (`400`) |
 | `DELETE /vaults/{v}/members/{u}` `RemoveMemberRequest {log_entry?, rotation?}` | an owner removes anyone, other owners too while one stays (`400` otherwise), with `rotation`: the vault's new key for everyone else (`RotateKeysRequest`, checked as `keys/rotate` once the person is gone), stored in the same transaction — without it `400`, and nothing changes if it is refused. The person removed gets `access_revoked`, never the new key's `key_rotated`. Anyone can remove themselves, an owner while another stays (no `rotation`, `400` otherwise; the body is optional); if they had the vault key it is to be renewed (§5.4). When the member whose vault it is (`owner_id`) stops being an owner, it becomes the other owner's who has been a member longest |
@@ -366,6 +415,7 @@ member list, vault key, or the note's history from before it was shared.
 |---|---|
 | `PUT /vaults/{v}/objects/{o}/key` `ObjectKeyUpdate {epoch, vault_envelope, chain_link?, envelopes, encrypted_meta, snapshot?, private?, without?, kind?}` | See the three kinds below. `vault_envelope` must be wrapped under the vault's *current* epoch (else `412 stale_key`). A `snapshot` must be under the new key and its `covers_seq` must cover every stored update of the note (else `412 stale_key`). When the key is the first thing stored of an object, `kind` says what it is (`note`, the default, or `drawing`, §5.5); it is ignored otherwise. |
 | `GET /vaults/{v}/objects/{o}/keys` | member or recipient: `ObjectKeysResponse {object_id, role, current_epoch, envelopes (own), chain, encrypted_meta, member_envelopes?, shared?, signer_proof?}`. Recipients: the chain only from `share_from` on; their envelopes carry the owner's grant `signature` (below), and `signer_proof` the membership log entries showing that whoever signed their newest one (`signed_by`) is an owner: from the log's first entry, the entries that made each one on the way an owner and pinned their key (§5.2). Members: the note's key at every epoch wrapped under the vault key (`member_envelopes`), every chain link, and whether it is `shared` — so after a note's `key_rotated` / `shared` event they reload that note's keys alone, not the vault's |
+| `PUT /vaults/{v}/objects/{o}/keys/own` `OwnKeysRequest` | someone the note is shared with (`404` for anyone else, members too): their own boxes of its keys sealed again to their KEM key (§4.1), the grant signatures kept |
 | `PUT /vaults/{v}/objects/{o}/keys/signatures {grants: [{user_id, epoch, signature}]}` | owner: grant signatures for keys given before grants were signed, or signed by someone no longer an owner |
 | `PUT /vaults/{v}/objects/{o}/meta {encrypted_meta}` | writer: the title recipients see, under the current document key (else `412 stale_key`) |
 | `GET /vaults/{v}/objects/{o}/shares` | member: `ObjectShareInfo {user, role, added_at, added_by, has_current_key, key_signed, signed_by?}` (`signed_by`: who signed their current key's grant; older servers leave it out) |
@@ -1024,11 +1074,11 @@ role can't be given: `400`): only admin clients administer it.
 
 | Endpoint | Notes |
 |---|---|
-| `GET /admin/users?email=&identity=` | `read`: accounts with kind, e-mail, owner (agents), admin and disabled flags, last sign-in, vault (member of; quick notes not counted) and device counts, `owned_vault_count`, `agent_count`, `quick_note_count`, `storage_bytes` (what the vaults they own take), `quick_notes_storage_bytes` (what their Personal storage takes), `vault_allowance`, `agent_allowance`, `quick_note_allowance`, `quick_notes_storage_allowance` (MiB, their Personal storage's), `rate_allowance` (requests per second), `write_allowance` (MiB per day), `suspended_until` (ms, while suspended), `refused {requests, writes}` (how many of their requests the person's rate and write limits refused in the last 24 hours, kept in memory: since the server started, if that's less; below) — no content. `email` (any case) or `identity` (`issuer\|subject`, or `dev:<name>` in development mode) finds one person; `limited=true` lists only people refused or suspended in the last 24 hours, the most refused first |
+| `GET /admin/users?email=&identity=` | `read`: accounts with kind, e-mail, owner (agents), admin and disabled flags, last sign-in, vault (member of; quick notes not counted) and device counts, `owned_vault_count`, `agent_count`, `quick_note_count`, `storage_bytes` (what the vaults they own take), `quick_notes_storage_bytes` (what their Personal storage takes), `vault_allowance`, `agent_allowance`, `quick_note_allowance`, `quick_notes_storage_allowance` (MiB, their Personal storage's), `rate_allowance` (requests per second), `write_allowance` (MiB per day), `suspended_until` (ms, while suspended), `pq_keys` (whether the account has its post-quantum keys, §4.1), `devices_not_upgraded` (its active devices without a KEM key yet), `boxes_not_upgraded` (keys handed to it still sealed with X25519 alone: of its vaults and of notes shared with it), `refused {requests, writes}` (how many of their requests the person's rate and write limits refused in the last 24 hours, kept in memory: since the server started, if that's less; below) — no content. `email` (any case) or `identity` (`issuer\|subject`, or `dev:<name>` in development mode) finds one person; `limited=true` lists only people refused or suspended in the last 24 hours, the most refused first |
 | `PATCH /admin/users/{id} {disabled?, is_admin?, vault_allowance?, agent_allowance?, quick_note_allowance?, quick_notes_storage_allowance?, rate_allowance?, write_allowance?, suspended_until?}` | `accounts` (`admins` for `is_admin`): disable (ends the person's sessions and their agents') or enable (counts against `max_users`), (un)make administrator, set a person's own limits: `"default"` (the instance's), `"unlimited"` or a number (`rate_allowance` at least 1). Agents have no allowance (`400`): theirs are their owner's. A new quick-note allowance is announced to the person's apps (`vaults_changed`); their quick notes' subscribers get `vault_full` if a new storage allowance fills them or makes room. `suspended_until`: suspend the person (and their agents) until then (ms; ends their connections), or lift a suspension (a time past, such as `0`); not for agents, nor oneself (`400`) |
 | `GET /admin/vaults?id=&owner=` | `read`: vaults by size, the largest first (at most 200): `AdminVault {id, owner_id, owner_name, storage_bytes, storage_allowance, drawing_count, drawing_allowance, created_at}` — never a name, member or anything in them; not quick notes (their limits are the person's, above). `id` finds the one with that id (its members read it in its settings), `owner` (an account id) those someone owns |
 | `PATCH /admin/vaults/{id} {storage_allowance?, drawing_allowance?}` | `accounts`: give a vault its own storage limit in MiB, or its own drawings limit: `"default"` (the instance's `storage_per_vault_mb`, `drawings_per_vault`), `"unlimited"` or a number (`404`: no such vault, or someone's quick notes). Its subscribers get `vault_full` if a storage limit fills it or makes room; a drawings limit is announced to its members' apps (`vaults_changed`) |
-| `GET /admin/stats` | `read`: the server's `version` (as in `GET /info`), counts of users, agents, vaults, objects, updates, snapshots, attachments and public links, and the instance's storage (`storage_bytes`: the database's pages in use plus the attachments in the file store) |
+| `GET /admin/stats` | `read`: the server's `version` (as in `GET /info`), counts of users, agents, vaults, objects, updates, snapshots, attachments and public links, `accounts_not_upgraded`, `devices_not_upgraded` and `boxes_not_upgraded` (accounts and active devices without their post-quantum keys yet, keys still sealed with X25519 alone, §4.1), and the instance's storage (`storage_bytes`: the database's pages in use plus the attachments in the file store) |
 | `GET /admin/public/{id}` | `read`: a public link (§5.7) someone reported, by the id in its address — the apps take it from the link and send only that, never the part after `#`: `AdminPublicLink {id, vault_id, object_id, owner_id, owner_name, created_by, created_at, updated_at?, size}` (`size`: its copy's and files'). Never its content: the server can't read it. `404` for none |
 | `DELETE /admin/public/{id}` | `accounts`: take it down — deleted as when its owner turns it off, recorded in the vault's activity log (`public_link_taken_down`, for its owners and admins) and announced to its members (`public_changed`). Their apps say an administrator took it down; making it public again makes a new link |
 | `GET /admin/settings` | `read`: `{settings, read_only?, storage_bytes, storage_full}`: the instance settings below, whether (and why) the server refuses changes now, the database's size, and whether it reached `max_storage_mb` |

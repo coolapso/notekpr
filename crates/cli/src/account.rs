@@ -589,6 +589,7 @@ pub async fn agent_setup(
                     &a.public(),
                     &a.sign_account_key(&agent_id, 1),
                 ),
+                pq_keys: None,
                 recovery_envelope: None,
                 device: None,
             };

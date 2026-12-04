@@ -15,8 +15,8 @@ use axum::http::StatusCode;
 use notekpr_core::keys::{FIRST_DOC_EPOCH, is_doc_epoch};
 use notekpr_core::protocol::{
     AddObjectShareRequest, INDEX_OBJECT_ID, ObjectEventKind, ObjectKeyUpdate, ObjectKeysResponse,
-    ObjectMetaUpdate, ObjectShareInfo, RemoveShareRequest, Role, SharedNote, SignGrantsRequest,
-    UpdateMemberRequest, UserEventKind,
+    ObjectMetaUpdate, ObjectShareInfo, OwnKeysRequest, RemoveShareRequest, Role, SharedNote,
+    SignGrantsRequest, UpdateMemberRequest, UserEventKind,
 };
 use sqlx::SqliteExecutor;
 
@@ -140,6 +140,49 @@ pub async fn object_keys(
         keys.signer_proof = notekpr_core::memberlog::owner_proof(&entries, &signer);
     }
     Ok(Json(keys))
+}
+
+/// Replace one's own boxes of a note's keys, as someone it's shared with,
+/// at epochs one already has (#77: sealed again to one's KEM key), all or
+/// none; the owners' grant signatures stay (they sign the key, not the
+/// box). Never adds one. `404` unless the note is shared with the caller.
+pub async fn put_own_keys(
+    State(state): State<AppState>,
+    who: Principal,
+    Path((v, o)): Path<(String, String)>,
+    Json(req): Json<OwnKeysRequest>,
+) -> AppResult<StatusCode> {
+    super::vaults::check_own_keys(&req.envelopes)?;
+    {
+        let _w = state.write_lock.lock().await?;
+        let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+        if access::share_role(&mut *tx, &v, &o, &who.user_id)
+            .await?
+            .is_none()
+        {
+            return Err(AppError::NotFound);
+        }
+        for e in &req.envelopes {
+            if !repo::keys::replace_own_document_key(
+                &mut *tx,
+                &v,
+                &o,
+                e.epoch as i64,
+                &who.user_id,
+                &e.envelope,
+            )
+            .await?
+            {
+                return Err(conflict(format!(
+                    "you have no key of this note at epoch {}",
+                    e.epoch
+                )));
+            }
+        }
+        tx.commit().await?;
+    }
+    state.checkpoint_soon();
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// What a key change does (see `ObjectKeyUpdate`).
@@ -280,9 +323,11 @@ pub(crate) async fn apply_key_change(
             "envelopes must cover exactly the people the note is shared with",
         ));
     }
-    if req.envelopes.iter().any(|e| {
-        e.epoch != req.epoch || e.envelope.is_empty() || e.envelope.len() > MAX_ENVELOPE_BYTES
-    }) {
+    if req
+        .envelopes
+        .iter()
+        .any(|e| e.epoch != req.epoch || !super::wrapped_key_fits(&e.envelope))
+    {
         return Err(bad("invalid envelope"));
     }
     let epoch = req.epoch as i64;
@@ -572,8 +617,7 @@ pub async fn add(
     let env = &req.envelope;
     if env.user_id != req.user_id
         || env.epoch as i64 != cur
-        || env.envelope.is_empty()
-        || env.envelope.len() > MAX_ENVELOPE_BYTES
+        || !super::wrapped_key_fits(&env.envelope)
     {
         return Err(AppError::StaleKey(
             "the key envelope must be for this person at the note's current key epoch".into(),

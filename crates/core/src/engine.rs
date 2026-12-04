@@ -102,12 +102,14 @@ pub fn bootstrap_account(user_id: &str, device_name: &str) -> Result<AccountBoot
             &account.public(),
             &account.sign_account_key(user_id, 1),
         ),
+        pq_keys: None,
         recovery_envelope: Some(recovery.wrap_account(&account, user_id)),
         device: Some(FirstDevice {
             registration: DeviceRegistration {
                 device_id: device_id.clone(),
                 name: device_name.to_string(),
                 enc_public: device.public.to_vec(),
+                kem_public: None,
             },
             account_envelope: wrap_account_for_device(
                 &account,
@@ -139,6 +141,7 @@ pub fn bootstrap_agent(agent_id: &str) -> (AccountSecret, AccountSetupRequest) {
             &account.public(),
             &account.sign_account_key(agent_id, 1),
         ),
+        pq_keys: None,
         recovery_envelope: None,
         device: None,
     };
@@ -152,6 +155,7 @@ pub fn new_device(device_name: &str) -> (DeviceKey, DeviceRegistration) {
         device_id: random_id(),
         name: device_name.to_string(),
         enc_public: device.public.to_vec(),
+        kem_public: None,
     };
     (device, reg)
 }

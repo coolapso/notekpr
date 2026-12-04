@@ -3,10 +3,12 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use notekpr_core::crypto;
 use notekpr_core::keys::AccountPublic;
 use notekpr_core::protocol::{
-    AccountSetupRequest, AuditEntry, BindDeviceRequest, MeResponse, ObjectEventKind, PrefsBlob,
-    PutPrefsRequest, RecoveryEnvelope, RecoveryUpdate, SessionInfo, UserEventKind, VaultEventKind,
+    AccountPqKeys, AccountSetupRequest, AuditEntry, BindDeviceRequest, MeResponse, ObjectEventKind,
+    PrefsBlob, PutPrefsRequest, RecoveryEnvelope, RecoveryUpdate, SessionInfo, UserEventKind,
+    VaultEventKind,
 };
 
 use crate::auth::{self, Principal};
@@ -174,14 +176,38 @@ pub async fn setup_account_key(
             return Err(bad("invalid device id"));
         }
         let dev_pub = key32(&dev.registration.enc_public, "device key")?;
-        public
-            .verify_device_approval(
-                &who.user_id,
-                &dev.registration.device_id,
-                &dev_pub,
-                &dev.approval_signature,
-            )
-            .map_err(|_| bad("invalid device approval signature"))?;
+        if !super::wrapped_key_fits(&dev.account_envelope) {
+            return Err(bad("invalid envelope"));
+        }
+        match &dev.registration.kem_public {
+            // A device with a KEM key is approved with it, and its box is
+            // sealed to it (#77).
+            Some(kem) => {
+                public
+                    .verify_device_approval_v2(
+                        &who.user_id,
+                        &dev.registration.device_id,
+                        &dev_pub,
+                        kem,
+                        &dev.approval_signature,
+                    )
+                    .map_err(|_| bad("invalid device approval signature"))?;
+                if crypto::hpke_version(&dev.account_envelope) != Ok(crypto::HPKE_VERSION_KEM) {
+                    return Err(bad("the envelope must be sealed to the device's KEM key"));
+                }
+            }
+            None => public
+                .verify_device_approval(
+                    &who.user_id,
+                    &dev.registration.device_id,
+                    &dev_pub,
+                    &dev.approval_signature,
+                )
+                .map_err(|_| bad("invalid device approval signature"))?,
+        }
+    }
+    if let Some(pq) = &req.pq_keys {
+        check_pq_keys(pq, &who.user_id, &public)?;
     }
     let _w = state.write_lock.lock().await?;
     let now = db::now();
@@ -191,14 +217,24 @@ pub async fn setup_account_key(
     }
     repo::users::insert_account_key(&mut *tx, &req.key, req.recovery_envelope.as_deref(), now)
         .await?;
+    if let Some(pq) = &req.pq_keys {
+        // A new account: nothing stored before.
+        repo::users::set_pq_keys(&mut tx, pq, now).await?;
+    }
     if let Some(dev) = &req.device
         && who.is_human()
     {
+        let kem_approval = dev
+            .registration
+            .kem_public
+            .as_ref()
+            .map(|_| dev.approval_signature.as_slice());
         insert_device(
             &mut tx,
             &who.user_id,
             &dev.registration,
             Some(&dev.account_envelope),
+            kem_approval,
             now,
         )
         .await?;
@@ -228,15 +264,21 @@ pub fn device_name(raw: &str) -> String {
         .collect()
 }
 
+/// Register a device, active with `envelope` (and, for a device with a
+/// KEM key, `kem_approval`: the approval covering it, already checked).
 pub async fn insert_device(
     tx: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
     user_id: &str,
     reg: &notekpr_core::protocol::DeviceRegistration,
     envelope: Option<&[u8]>,
+    kem_approval: Option<&[u8]>,
     now: i64,
 ) -> AppResult<()> {
     if reg.enc_public.len() != 32 {
         return Err(bad("device key must be 32 bytes"));
+    }
+    if let Some(kem) = &reg.kem_public {
+        crypto::check_kem_public(kem).map_err(|_| bad("invalid KEM key"))?;
     }
     let name = device_name(&reg.name);
     let name = if name.is_empty() {
@@ -250,7 +292,9 @@ pub async fn insert_device(
         user_id,
         &name,
         &reg.enc_public,
+        reg.kem_public.as_deref(),
         envelope,
+        kem_approval,
         now,
     )
     .await?
@@ -259,6 +303,57 @@ pub async fn insert_device(
     } else {
         Err(conflict("device id already registered"))
     }
+}
+
+/// Check an account's post-quantum keys against its stored Ed25519 key
+/// (every signature, the suite, the keys' form).
+fn check_pq_keys(pq: &AccountPqKeys, user_id: &str, account: &AccountPublic) -> AppResult<()> {
+    if pq.user_id != user_id {
+        return Err(bad("keys belong to a different user"));
+    }
+    pq.verify(account)
+        .map(|_| ())
+        .map_err(|_| bad("invalid post-quantum keys or signatures"))
+}
+
+/// An account's post-quantum keys (#77, #78), published once by the first
+/// of its apps that upgrades (people and agents). They're derived from the
+/// account secret, so its apps always publish the same ones: those again
+/// are taken, others refused (`409`).
+pub async fn put_pq_keys(
+    State(state): State<AppState>,
+    who: Principal,
+    Json(req): Json<AccountPqKeys>,
+) -> AppResult<StatusCode> {
+    let key = account_key(&state.db, &who.user_id)
+        .await?
+        .ok_or_else(|| conflict("set up account keys first"))?;
+    let public = key
+        .verify()
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("stored key invalid: {e}")))?;
+    check_pq_keys(&req, &who.user_id, &public)?;
+    {
+        let _w = state.write_lock.lock().await?;
+        let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+        match repo::users::set_pq_keys(&mut tx, &req, db::now()).await? {
+            repo::users::PqSet::Stored => tx.commit().await?,
+            repo::users::PqSet::Same => return Ok(StatusCode::NO_CONTENT),
+            repo::users::PqSet::Other => {
+                return Err(conflict("other post-quantum keys are in place"));
+            }
+        }
+    }
+    db::audit(
+        &state.db,
+        Some(&who.user_id),
+        Some(&who.user_id),
+        None,
+        "account.pq_keys",
+        None,
+        serde_json::json!({}),
+    )
+    .await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn get_recovery(

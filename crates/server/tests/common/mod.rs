@@ -234,12 +234,14 @@ pub async fn new_user(base: &str, name: &str) -> User {
             &account.public(),
             &account.sign_account_key(&uid, 1),
         ),
+        pq_keys: None,
         recovery_envelope: Some(recovery.wrap_account(&account, &uid)),
         device: Some(FirstDevice {
             registration: DeviceRegistration {
                 device_id: device_id.clone(),
                 name: "test browser".into(),
                 enc_public: device.public.to_vec(),
+                kem_public: None,
             },
             account_envelope: keys::wrap_account_for_device(
                 &account,

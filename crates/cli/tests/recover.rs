@@ -65,6 +65,72 @@ async fn an_encrypted_export_decrypts_into_plain_files() {
     }
 }
 
+/// An export holding keys sealed to the account's KEM key (format 2, #77)
+/// is read and recovered as any other.
+#[tokio::test]
+async fn an_export_with_keys_sealed_to_kem_keys_recovers() {
+    use notekpr_core::engine;
+    use notekpr_core::keys::{self, Recipient};
+    use notekpr_core::protocol::{
+        EXPORT_FORMAT_KEM, OwnKeyEnvelope, OwnKeysRequest, VaultKeysResponse,
+    };
+
+    let srv = start().await;
+    let alice = login(&srv, "alice").await;
+    let v = manage::create_vault(&alice, "Family").await.unwrap();
+    let vid = v.replica.id.clone();
+    let h = hub(&alice).await;
+    ops::put_document(&h, "Family", "Trip.md", "Pack sunscreen\n", None)
+        .await
+        .unwrap();
+    for id in h.vault_ids() {
+        h.push(&id).await.unwrap();
+    }
+    let r: VaultKeysResponse = alice.api.get(&format!("/vaults/{vid}/keys")).await.unwrap();
+    let ring = engine::keyring_from_response(alice.account(), &alice.user_id, &vid, &r).unwrap();
+    let kem = alice.account().pq_public().kem_public;
+    let boxes = OwnKeysRequest {
+        envelopes: ring
+            .epochs()
+            .map(|epoch| OwnKeyEnvelope {
+                epoch,
+                envelope: keys::wrap_vault_key(
+                    ring.get(epoch).unwrap(),
+                    &vid,
+                    epoch,
+                    &alice.user_id,
+                    Recipient::Kem(&kem),
+                )
+                .unwrap(),
+            })
+            .collect(),
+    };
+    let () = alice
+        .api
+        .put(&format!("/vaults/{vid}/keys/own"), &boxes)
+        .await
+        .unwrap();
+
+    let export = recover::download_export(&alice).await.unwrap();
+    assert_eq!(export.format, EXPORT_FORMAT_KEM);
+    let bundle = srv.path("alice-export.json");
+    std::fs::write(&bundle, serde_json::to_vec(&export).unwrap()).unwrap();
+    let export = recover::read_export(&bundle).unwrap();
+    let out = srv.path("recovered");
+    let report = recover::recover_with_device(&alice, &export, &out).unwrap();
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    assert_eq!(
+        std::fs::read_to_string(out.join("Family/Trip.md")).unwrap(),
+        "Pack sunscreen\n"
+    );
+    // A format this version doesn't know is refused, asking for an update.
+    let mut newer = export.clone();
+    newer.format = EXPORT_FORMAT_KEM + 1;
+    std::fs::write(&bundle, serde_json::to_vec(&newer).unwrap()).unwrap();
+    let e = recover::read_export(&bundle).unwrap_err().to_string();
+    assert!(e.contains("update notekpr"), "{e}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_cli_saves_an_export_and_recovers_it_with_the_recovery_key() {
     use clap::Parser;

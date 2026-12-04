@@ -8,10 +8,12 @@ use std::collections::HashSet;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use notekpr_core::crypto;
 use notekpr_core::protocol::{
-    AddMemberRequest, AuditEntry, CreateVaultRequest, GrantKeysRequest, MemberInfo,
-    ObjectEventKind, RemoveMemberRequest, Role, RotateKeysRequest, UpdateMemberRequest,
-    UpdateVaultRequest, UserEventKind, VaultEventKind, VaultInfo, VaultKeysResponse, VaultKind,
+    AccountPqKeys, AddMemberRequest, AuditEntry, CreateVaultRequest, GrantKeysRequest, MemberInfo,
+    ObjectEventKind, OwnKeyEnvelope, OwnKeysRequest, RemoveMemberRequest, Role, RotateKeysRequest,
+    UpdateMemberRequest, UpdateVaultRequest, UserEventKind, VaultEventKind, VaultInfo,
+    VaultKeysResponse, VaultKind,
 };
 use sqlx::SqliteExecutor;
 
@@ -102,11 +104,7 @@ pub async fn create(
         return Err(bad("invalid vault metadata"));
     }
     let env = &req.key_envelope;
-    if env.user_id != who.user_id
-        || env.epoch != 1
-        || env.envelope.is_empty()
-        || env.envelope.len() > MAX_ENVELOPE_BYTES
-    {
+    if env.user_id != who.user_id || env.epoch != 1 || !super::wrapped_key_fits(&env.envelope) {
         return Err(bad(
             "the initial key envelope must be for yourself at epoch 1",
         ));
@@ -312,6 +310,69 @@ pub async fn keys(
     ))
 }
 
+/// The post-quantum keys (#77, #78) of a vault's members who have them,
+/// in one answer: what a rotation seals to. Members only (`404`
+/// otherwise), never someone a single note is shared with.
+pub async fn members_pq_keys(
+    State(state): State<AppState>,
+    who: Principal,
+    Path(v): Path<String>,
+) -> AppResult<Json<Vec<AccountPqKeys>>> {
+    access::member_role(&state.db, &v, &who.user_id).await?;
+    Ok(Json(repo::users::members_pq_keys(&state.db, &v).await?))
+}
+
+/// The boxes of one's own keys sealed again to one's KEM key (#77): only
+/// version 2 boxes, each replacing one already there.
+pub(crate) fn check_own_keys(envelopes: &[OwnKeyEnvelope]) -> AppResult<()> {
+    if envelopes.is_empty()
+        || envelopes.iter().any(|e| {
+            crypto::hpke_version(&e.envelope) != Ok(crypto::HPKE_VERSION_KEM)
+                || !super::wrapped_key_fits(&e.envelope)
+        })
+    {
+        return Err(bad("envelopes must be sealed to your KEM key"));
+    }
+    Ok(())
+}
+
+/// Replace one's own boxes of the vault's keys, at epochs one already has
+/// (#77: sealed again to one's KEM key), all or none. Nobody else's: anyone
+/// can spoil only their own access. Never adds one.
+pub async fn put_own_keys(
+    State(state): State<AppState>,
+    who: Principal,
+    Path(v): Path<String>,
+    Json(req): Json<OwnKeysRequest>,
+) -> AppResult<StatusCode> {
+    access::member_role(&state.db, &v, &who.user_id).await?;
+    check_own_keys(&req.envelopes)?;
+    {
+        let _w = state.write_lock.lock().await?;
+        let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+        access::member_role(&mut *tx, &v, &who.user_id).await?;
+        for e in &req.envelopes {
+            if !repo::keys::replace_own_vault_key(
+                &mut *tx,
+                &v,
+                e.epoch as i64,
+                &who.user_id,
+                &e.envelope,
+            )
+            .await?
+            {
+                return Err(conflict(format!(
+                    "you have no key of this vault at epoch {}",
+                    e.epoch
+                )));
+            }
+        }
+        tx.commit().await?;
+    }
+    state.checkpoint_soon();
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn members(
     State(state): State<AppState>,
     who: Principal,
@@ -371,8 +432,7 @@ pub async fn add_member(
         Some(env)
             if env.user_id != req.user_id
                 || env.epoch != epoch
-                || env.envelope.is_empty()
-                || env.envelope.len() > MAX_ENVELOPE_BYTES =>
+                || !super::wrapped_key_fits(&env.envelope) =>
         {
             Err(bad(
                 "key envelope must be for the new member at the current epoch",
@@ -677,8 +737,7 @@ pub async fn grant_keys(
         for e in &req.envelopes {
             if e.epoch != epoch
                 || !members.contains(&e.user_id)
-                || e.envelope.is_empty()
-                || e.envelope.len() > MAX_ENVELOPE_BYTES
+                || !super::wrapped_key_fits(&e.envelope)
             {
                 return Err(bad(
                     "envelopes must be for current members at the current epoch",
@@ -781,9 +840,11 @@ async fn rotate_in(
             "envelopes must cover exactly the current members with keys (or leave them out on purpose)",
         ));
     }
-    if req.envelopes.iter().any(|e| {
-        e.epoch != req.new_epoch || e.envelope.is_empty() || e.envelope.len() > MAX_ENVELOPE_BYTES
-    }) {
+    if req
+        .envelopes
+        .iter()
+        .any(|e| e.epoch != req.new_epoch || !super::wrapped_key_fits(&e.envelope))
+    {
         return Err(bad("invalid envelope"));
     }
     // Every note's key moves on with the vault key: removed members knew

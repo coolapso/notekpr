@@ -20,5 +20,16 @@ pub async fn admin_stats(db: &Db) -> AppResult<AdminStats> {
         attachments: count("SELECT COUNT(*) FROM attachments").await?,
         public_links: count("SELECT COUNT(*) FROM public_links").await?,
         storage_bytes: super::settings::used_bytes(db).await? as i64,
+        accounts_not_upgraded: count("SELECT COUNT(*) FROM account_keys WHERE kem_public IS NULL")
+            .await?,
+        devices_not_upgraded: count(
+            "SELECT COUNT(*) FROM devices WHERE status = 'active' AND kem_public IS NULL",
+        )
+        .await?,
+        boxes_not_upgraded: count(
+            "SELECT (SELECT COUNT(*) FROM vault_keys WHERE substr(envelope, 1, 1) = x'01')
+                  + (SELECT COUNT(*) FROM object_keys WHERE user_id != '' AND substr(envelope, 1, 1) = x'01')",
+        )
+        .await?,
     })
 }

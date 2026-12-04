@@ -15,6 +15,7 @@ mod handover;
 mod oidc;
 mod page;
 mod person_limits;
+mod pq_keys;
 mod public;
 mod s3;
 

@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use notekpr_core::protocol::{PublicAccountKey, PublicUser, UserDirectory};
+use notekpr_core::protocol::{AccountPqKeys, PublicAccountKey, PublicUser, UserDirectory};
 use serde::Deserialize;
 
 use crate::auth::Principal;
@@ -77,12 +77,47 @@ pub async fn get_user(
     who: Principal,
     Path(id): Path<String>,
 ) -> AppResult<Json<PublicUser>> {
-    let target = repo::users::principal(&state.db, &id)
+    let seen = visible(&state, &who, &id).await?;
+    let mut user = public_user(&state.db, &id).await?;
+    // People connected only through an individually shared note get the
+    // name and key needed to work together, not the e-mail address.
+    if !seen.with_address {
+        user.email = None;
+    }
+    Ok(Json(user))
+}
+
+/// Someone's post-quantum keys (#77, #78), for whoever sees their account
+/// key ([`get_user`]); `404` otherwise, and while they have none.
+pub async fn pq_keys(
+    State(state): State<AppState>,
+    who: Principal,
+    Path(id): Path<String>,
+) -> AppResult<Json<AccountPqKeys>> {
+    visible(&state, &who, &id).await?;
+    Ok(Json(
+        repo::users::pq_keys(&state.db, &id)
+            .await?
+            .ok_or(AppError::NotFound)?,
+    ))
+}
+
+/// How the caller may see someone ([`visible`]).
+struct Seen {
+    /// Their e-mail address too.
+    with_address: bool,
+}
+
+/// Whether the caller may see someone's profile and keys: themselves,
+/// anyone sharing a vault or a note with them, their own agents, or (with
+/// the search directory) any active human. `404` otherwise.
+async fn visible(state: &AppState, who: &Principal, id: &str) -> AppResult<Seen> {
+    let target = repo::users::principal(&state.db, id)
         .await?
         .ok_or(AppError::NotFound)?;
-    let shares_vault = repo::users::share_a_vault(&state.db, &who.user_id, &id).await?;
+    let shares_vault = repo::users::share_a_vault(&state.db, &who.user_id, id).await?;
     // People connected through an individually shared note.
-    let shares_note = repo::users::share_a_note(&state.db, &who.user_id, &id).await?;
+    let shares_note = repo::users::share_a_note(&state.db, &who.user_id, id).await?;
     let own_agent = target.owner_id.as_deref() == Some(who.user_id.as_str());
     let searchable = target.kind == "human"
         && !target.disabled
@@ -92,11 +127,7 @@ pub async fn get_user(
     if !allowed {
         return Err(AppError::NotFound);
     }
-    let mut user = public_user(&state.db, &id).await?;
-    // People connected only through an individually shared note get the
-    // name and key needed to work together, not the e-mail address.
-    if !(id == who.user_id || shares_vault || own_agent || searchable) {
-        user.email = None;
-    }
-    Ok(Json(user))
+    Ok(Seen {
+        with_address: id == who.user_id || shares_vault || own_agent || searchable,
+    })
 }

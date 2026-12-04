@@ -45,6 +45,17 @@ pub(crate) fn csp_forms_to(origin: &str) -> String {
     format!("{CSP} {origin}")
 }
 
+/// Whether a key sealed to a person or device fits (#77): a version 2 box
+/// (hybrid KEM, `0x02 ‖ enc:1665 ‖ …`) up to 4 KiB, anything else (version
+/// 1 boxes, 81 bytes for a key) up to 1 KiB, as before.
+pub(crate) fn wrapped_key_fits(envelope: &[u8]) -> bool {
+    match envelope.first() {
+        None => false,
+        Some(&notekpr_core::crypto::HPKE_VERSION_KEM) => envelope.len() <= 4096,
+        Some(_) => envelope.len() <= 1024,
+    }
+}
+
 async fn api_not_found() -> AppError {
     AppError::NotFound
 }
@@ -60,6 +71,10 @@ enum Carries {
     Snapshot,
     /// An attachment's bytes (`max_attachment_mb`).
     Attachment,
+    /// A vault key's rotation: a box for every member and for every person
+    /// each shared note is shared with, sealed to KEM keys (#77) ~1.7 KB
+    /// each, with every shared note's metadata.
+    Rotation,
 }
 
 impl Carries {
@@ -70,19 +85,30 @@ impl Carries {
             Carries::Updates => b64(s.max_update_bytes()).max(16 * 1024 * 1024),
             Carries::Snapshot => b64(s.max_snapshot_bytes()),
             Carries::Attachment => s.max_attachment_bytes() as usize + 64 * 1024,
+            Carries::Rotation => ROTATION_BODY_BYTES,
         }
     }
 }
+
+/// [`Carries::Rotation`]'s limit: a vault of 50 members with 300 people its
+/// notes are shared with is ~350 boxes, ~0.8 MiB of JSON before the notes'
+/// metadata (at most 16 KiB each).
+const ROTATION_BODY_BYTES: usize = 8 * 1024 * 1024;
 
 /// The largest request body the server takes, by today's settings: what a
 /// change without a `Content-Length` counts against the write allowance
 /// (`person_limits.rs`).
 pub(crate) fn largest_body(s: &InstanceSettings) -> usize {
-    [Carries::Updates, Carries::Snapshot, Carries::Attachment]
-        .iter()
-        .map(|c| c.max_body(s))
-        .max()
-        .unwrap_or_default()
+    [
+        Carries::Updates,
+        Carries::Snapshot,
+        Carries::Attachment,
+        Carries::Rotation,
+    ]
+    .iter()
+    .map(|c| c.max_body(s))
+    .max()
+    .unwrap_or_default()
 }
 
 /// Bound the request body by today's settings (the handlers check the
@@ -199,6 +225,7 @@ pub(crate) fn routes(state: AppState, mount: Mount) -> Router {
         .route("/me/sessions/{id}", delete(auth::delete_session))
         .route("/me/audit", get(me::my_audit))
         .route("/me/export", get(me::export))
+        .route("/me/pq-keys", put(me::put_pq_keys))
         .route("/devices", get(devices::list).post(devices::register))
         .route(
             "/devices/{id}",
@@ -206,8 +233,10 @@ pub(crate) fn routes(state: AppState, mount: Mount) -> Router {
         )
         .route("/devices/{id}/envelope", get(devices::envelope))
         .route("/devices/{id}/activate", post(devices::activate))
+        .route("/devices/{id}/kem", put(devices::upgrade_kem))
         .route("/users/search", get(users::search))
         .route("/users/{id}", get(users::get_user))
+        .route("/users/{id}/pq-keys", get(users::pq_keys))
         .route("/vaults", get(vaults::list).post(vaults::create))
         .route(
             "/vaults/{v}",
@@ -221,14 +250,21 @@ pub(crate) fn routes(state: AppState, mount: Mount) -> Router {
             get(member_log::log).post(member_log::append),
         )
         .route("/vaults/{v}/keys/grant", post(vaults::grant_keys))
-        .route("/vaults/{v}/keys/rotate", post(vaults::rotate_keys))
+        .route("/vaults/{v}/keys/own", put(vaults::put_own_keys))
+        .route("/vaults/{v}/pq-keys", get(vaults::members_pq_keys))
+        .route(
+            "/vaults/{v}/keys/rotate",
+            post(vaults::rotate_keys).layer(limit(Carries::Rotation)),
+        )
         .route(
             "/vaults/{v}/members",
             get(vaults::members).post(vaults::add_member),
         )
         .route(
             "/vaults/{v}/members/{u}",
-            patch(vaults::update_member).delete(vaults::remove_member),
+            patch(vaults::update_member)
+                .delete(vaults::remove_member)
+                .layer(limit(Carries::Rotation)),
         )
         .route("/vaults/{v}/audit", get(vaults::audit))
         .route("/vaults/{v}/invitations", post(invitations::create))
@@ -259,6 +295,10 @@ pub(crate) fn routes(state: AppState, mount: Mount) -> Router {
         .route("/vaults/{v}/purged", get(sync::purged))
         .route("/vaults/{v}/objects/{o}/changes", get(sync::object_changes))
         .route("/vaults/{v}/objects/{o}/keys", get(shares::object_keys))
+        .route(
+            "/vaults/{v}/objects/{o}/keys/own",
+            put(shares::put_own_keys),
+        )
         .route(
             "/vaults/{v}/objects/{o}/keys/signatures",
             put(shares::sign_grants),

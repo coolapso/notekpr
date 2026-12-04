@@ -26,11 +26,12 @@ pub fn read_export(path: &Path) -> Result<EncryptedExport> {
     let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let export: EncryptedExport =
         serde_json::from_slice(&data).context("this is not a notekpr encrypted export")?;
-    if export.format != notekpr_core::protocol::EXPORT_FORMAT {
+    // Format 2 holds keys sealed to KEM keys (#77): read as format 1.
+    use notekpr_core::protocol::{EXPORT_FORMAT, EXPORT_FORMAT_KEM};
+    if export.format != EXPORT_FORMAT && export.format != EXPORT_FORMAT_KEM {
         bail!(
-            "export format {} is not supported by this version (expected {})",
+            "export format {} is not supported by this version (expected {EXPORT_FORMAT} or {EXPORT_FORMAT_KEM}): update notekpr",
             export.format,
-            notekpr_core::protocol::EXPORT_FORMAT
         );
     }
     Ok(export)

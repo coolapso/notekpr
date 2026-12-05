@@ -406,6 +406,7 @@ HOME = [
         - [ ] A public note: [[Lisbon 2026]] has a globe in the sidebar. Its share button → *Copy link*, then open the link in a private window: anyone can read it there, without an account — its picture and video too, never its comments or anything else of Home. Change the note and reload that window: the page follows within seconds. *Turn off* ends the link; making it public again gives it a new one (`notekpr publish`, `unpublish`, `public-notes` on the command line)
         - [ ] Sign in as **bob** in another tab and edit *Shopping list* in the *Family* vault together
         - [ ] Click a link to a note that doesn't exist yet: [[Greenhouse]]
+        - [ ] Right-click a note or folder in the sidebar for its menu (or press the Menu key, or `Shift+F10`, on it); right-click the empty space below them for a new note, drawing or folder at the top
         - [ ] Look in the trash: a shopping list is waiting to be restored, and under *Deleted for good* an old to-do list whose emptied trash can still be undone (*Undo* puts it back in the trash)
         - [ ] On your own computer: `notekpr setup`, with this page's address as the server and **alice** as the user name (the demo approves the new device), signs the command line in and keeps your vaults as a folder of Markdown files, synced both ways — a folder with notes in it already (an Obsidian vault) can come along
 

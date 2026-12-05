@@ -261,8 +261,8 @@ def test_collab(env):
         check(True, "shared note decrypts for the second user")
         offers_share = "return Array.from(document.querySelectorAll(arguments[0] + ' button')).map(e => e.textContent).join('|')"
         b.js("Array.from(document.querySelectorAll('.tree-row')).find(r => r.textContent.trim() === 'Groceries').querySelector('.tree-more').click()")
-        b.find(".tree-row .menu button", 5)
-        in_tree = b.js(offers_share, ".tree-row .menu")
+        b.find(".tree-menu button", 5)
+        in_tree = b.js(offers_share, ".tree-menu")
         b.chord(KEYS["escape"])
         b.click(".note-head button[title='More']")
         b.find(".note-head .menu button", 5)
@@ -568,6 +568,14 @@ def test_mobile(env):
         time.sleep(0.4)
         check(m.js("return document.querySelector('.app').classList.contains('drawer')"), "sidebar opens as a drawer")
         m.shot("mobile-drawer")
+        # An entry's menu shows whole, over the drawer.
+        m.click(".tree-row .tree-more")
+        m.find(".tree-menu", 5)
+        hit = m.js("const m = document.querySelector('.tree-menu'), r = m.getBoundingClientRect(), b = [...m.querySelectorAll('button')].pop();"
+                   "const l = b.getBoundingClientRect(), e = document.elementFromPoint(l.left + l.width / 2, l.top + l.height / 2);"
+                   "return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && !!e && b.contains(e);")
+        check(hit, "the file tree's menus show whole on a phone")
+        m.chord(KEYS["escape"])
     finally:
         m.close()
 
@@ -825,7 +833,7 @@ def test_attachments_beside_notes(env):
     """
     def note_in(folder, title):
         b.js(row + ".querySelector('.tree-more').click()", folder)
-        b.click_el(b.find_text(".tree-row .menu button", "New note here", 5))
+        b.click_el(b.find_text(".tree-menu button", "New note here", 5))
         b.wait("return document.activeElement === document.querySelector('.note-title')", 10, "a new note")
         b.keys(title + KEYS["enter"])
         b.wait("return document.querySelector('.note-title').value === arguments[0]", 10, "its title", title)
@@ -1117,7 +1125,7 @@ def test_move_to_vault(env):
         # Any note, from its menu in the tree: not only quick notes.
         row = "Array.from(document.querySelectorAll('.tree-row')).find(r => r.textContent.trim() === arguments[0])"
         b.js(row + ".querySelector('.tree-more').click()", "Trip photos")
-        b.click_el(b.find_text(".tree-row .menu button", "Move to vault", 5))
+        b.click_el(b.find_text(".tree-menu button", "Move to vault", 5))
         b.find(".modal .mtv-name", 5)
         time.sleep(0.3)
         check(b.js("return document.querySelector('.mtv-name').value") == "Trip photos"
@@ -1147,8 +1155,8 @@ def test_move_to_vault(env):
               "the picture it links to comes along and opens")
         # Attachments stay in their vault: only notes are offered the move.
         b.js(row + ".querySelector('.tree-more').click()", "dot.png")
-        b.find(".tree-row .menu button", 5)
-        check("Move to vault" not in b.js("return document.querySelector('.tree-row .menu').textContent"), "an attachment isn't offered to move to a vault")
+        b.find(".tree-menu button", 5)
+        check("Move to vault" not in b.js("return document.querySelector('.tree-menu').textContent"), "an attachment isn't offered to move to a vault")
         b.chord(KEYS["escape"])
         # A folder, with everything in it, from the note open in it.
         b.click(".vault-btn")
@@ -1159,7 +1167,7 @@ def test_move_to_vault(env):
         b.click(".modal button[type=submit]")
         b.wait("return !!" + row, 10, "the folder", "Recipes")
         b.js(row + ".querySelector('.tree-more').click()", "Recipes")
-        b.click_el(b.find_text(".tree-row .menu button", "New note here", 5))
+        b.click_el(b.find_text(".tree-menu button", "New note here", 5))
         b.find(".note-title", 10)
         time.sleep(0.4)
         b.keys("Soup" + KEYS["enter"])
@@ -1167,7 +1175,7 @@ def test_move_to_vault(env):
         b.keys("leeks and potatoes")
         time.sleep(0.6)
         b.js(row + ".querySelector('.tree-more').click()", "Recipes")
-        b.click_el(b.find_text(".tree-row .menu button", "Move to vault", 5))
+        b.click_el(b.find_text(".tree-menu button", "Move to vault", 5))
         b.find(".modal .mtv-name", 5)
         time.sleep(0.3)
         check(b.js("return document.querySelector('.mtv-name').value") == "Recipes" and "Everything in it moves" in b.text(".modal"),
@@ -1336,7 +1344,7 @@ def test_note_sharing(env):
         a.chord(KEYS["escape"])
         row = "Array.from(document.querySelectorAll('.tree-row')).find(r => r.textContent.trim() === 'Trip')"
         a.js(row + ".querySelector('.tree-more').click()")
-        a.click_el(a.find_text(".tree-row .menu button", "Share", 5))
+        a.click_el(a.find_text(".tree-menu button", "Share", 5))
         a.find_text(".modal h2", "Trip", 10)
         check(True, "the header, the note's More menu and its menu in the tree all open sharing")
         a.type(".share-add input", address(bn))
@@ -2556,7 +2564,7 @@ def test_entry_icons(env):
         return br.js("const i = " + row + "[0].querySelector('img.entry-pic'); return !!i && i.complete && i.naturalWidth > 0", name)
     def set_icon(br, name, emoji):
         br.js(row + "[0].querySelector('.tree-more').click()", name)
-        br.click_el(br.find_text(".tree-row .menu button", "Set icon", 5))
+        br.click_el(br.find_text(".tree-menu button", "Set icon", 5))
         br.find(".modal .icon-pick", 5)
         br.js("document.querySelector('.modal .emoji-btn[aria-label=\"' + arguments[0] + '\"]').click()", emoji)
         br.wait("return !document.querySelector('.modal')", 5, "the dialog closes")
@@ -2589,7 +2597,7 @@ def test_entry_icons(env):
         a.click(".modal button[type=submit]")
         a.wait("return " + row + ".length === 1", 10, "the folder", "Travel")
         a.js(row + "[0].querySelector('.tree-more').click()", "Travel")
-        a.click_el(a.find_text(".tree-row .menu button", "Set icon", 5))
+        a.click_el(a.find_text(".tree-menu button", "Set icon", 5))
         a.find(".modal .icon-pick", 5)
         # WebDriver can't type characters outside the BMP: set the box's
         # value, as pasting it does.
@@ -2611,7 +2619,7 @@ def test_entry_icons(env):
         # Every emoji, by group, the recent ones first; found by name or
         # keyword, Enter takes the first found.
         a.js(row + "[0].querySelector('.tree-more').click()", "Ideas")
-        a.click_el(a.find_text(".tree-row .menu button", "Set icon", 5))
+        a.click_el(a.find_text(".tree-menu button", "Set icon", 5))
         a.find(".modal .emoji-search", 5)
         a.wait("return document.activeElement === document.querySelector('.modal .emoji-search')", 5, "the focus")
         n = a.js("return document.querySelectorAll('.modal .emoji-scroll .emoji-btn').length")
@@ -2650,7 +2658,7 @@ def test_entry_icons(env):
         check(True, "members see the picture too")
         # The folder: the picture given lately is offered again.
         a.js(row + "[0].querySelector('.tree-more').click()", "Travel")
-        a.click_el(a.find_text(".tree-row .menu button", "Set icon", 5))
+        a.click_el(a.find_text(".tree-menu button", "Set icon", 5))
         a.find(".modal .pic-btn", 5)
         a.click(".modal .pic-btn")
         a.wait("return !document.querySelector('.modal')", 5, "the dialog closes")
@@ -2764,6 +2772,112 @@ def test_tree_order(env):
         check(not severe_logs(a, b), "no browser errors")
     finally:
         a.close()
+        b.close()
+
+
+def test_tree_menu(env):
+    b = Browser(1300, 900)
+    row = "Array.from(document.querySelectorAll('.tree-row')).find(r => r.textContent.trim() === arguments[0])"
+    menu_box = """const m = document.querySelector('.tree-menu'); if (!m) return null; const r = m.getBoundingClientRect();
+        const last = [...m.querySelectorAll('button')].pop(), l = last.getBoundingClientRect();
+        const hit = document.elementFromPoint(l.left + l.width / 2, l.top + l.height / 2);
+        return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, w: innerWidth, h: innerHeight,
+                last: last.textContent.trim(), shows: !!hit && last.contains(hit), inSidebar: !!m.closest('.sidebar')};"""
+    def whole(box):
+        return box and box["top"] >= 0 and box["left"] >= 0 and box["bottom"] <= box["h"] and box["right"] <= box["w"] and box["shows"]
+    def closed():
+        return b.js("return !document.querySelector('.tree-menu')")
+    try:
+        signup(b, uniq("tilda"))
+        b.wait("return !!" + row, 10, "the welcome note in the tree", "Welcome")
+
+        # Right-click below the notes: the vault's top level.
+        b.wait("const t = document.querySelector('.sb-notes .tree').getBoundingClientRect(), s = document.querySelector('.sb-scroll').getBoundingClientRect();"
+               "return s.bottom - t.bottom < 20", 5, "the tree reaches the sidebar's bottom")
+        # Below the rows, and above the sidebar's bottom edge.
+        x, y = b.js("const t = document.querySelector('.sb-notes .tree').getBoundingClientRect(), s = document.querySelector('.sb-scroll').getBoundingClientRect();"
+                    "return [Math.round(t.left + t.width / 2), Math.round(Math.min(t.bottom, s.bottom - 10) - 6)]")
+        check(b.js("const e = document.elementFromPoint(arguments[0], arguments[1]); return !!e.closest('.tree') && !e.closest('.tree-row')", x, y),
+              "there is empty space in the tree")
+        b.context_click(None, x, y)
+        b.find(".tree-menu", 5)
+        items = b.js("return [...document.querySelectorAll('.tree-menu button')].map(x => x.textContent.trim())")
+        check(items == ["New note", "New drawing", "New folder"], f"a right-click on empty space offers the top level's new things ({items})")
+        b.click_el(b.find_text(".tree-menu button", "New folder", 5))
+        b.type(".modal input", "Archive")
+        b.click(".modal button[type=submit]")
+        b.wait("return " + row + "?.getAttribute('aria-level') === '1'", 10, "the folder at the top level", "Archive")
+        check(True, "and makes the folder at the top level")
+
+        # Enough notes for the sidebar to scroll, in a short window.
+        b.resize(1300, 560)
+        time.sleep(0.3)
+        for i in range(1, 9):
+            if b.js("const s = document.querySelector('.sb-scroll'); return s.scrollHeight > s.clientHeight + 80"):
+                break
+            new_note(b, f"Note {i}", "text")
+        check(b.js("const s = document.querySelector('.sb-scroll'); return s.scrollHeight > s.clientHeight"), "the sidebar scrolls")
+        b.js("document.querySelector('.sb-scroll').scrollTop = 1e6")
+        time.sleep(0.3)
+        scrolled = b.js("return document.querySelector('.sb-scroll').scrollTop")
+
+        # Right-click the last entry: its whole menu, at the pointer, outside the sidebar.
+        last = b.js("return [...document.querySelectorAll('.tree-row')].pop().textContent.trim()")
+        item = b.js("return " + row + ".querySelector('.tree-item')", last)
+        b.context_click(item)
+        b.find(".tree-menu", 5)
+        box = b.js(menu_box)
+        check(whole(box) and box["last"] == "Move to trash", f"the last entry's menu shows whole, down to Move to trash ({box})")
+        check(not box["inSidebar"], "drawn outside the sidebar")
+        check(b.js("return document.querySelector('.sb-scroll').scrollTop") == scrolled, "the sidebar didn't scroll")
+        check(b.js("return " + row + ".classList.contains('menu-open')", last), "the entry shows whose menu it is")
+        pointer = b.js("const r = arguments[0].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]", item)
+        # Upward from the pointer, or moved up as far as it must.
+        check(abs(box["left"] - pointer[0]) < 2 and box["top"] < pointer[1] <= box["bottom"] + 1,
+              f"near the window's bottom it opens at the pointer, upward ({box}, {pointer})")
+        b.chord(KEYS["escape"])
+        b.wait("return !document.querySelector('.tree-menu')", 5, "the menu closes")
+        check(True, "Escape closes it")
+
+        # Scrolling the sidebar closes it: its entry moves away.
+        b.context_click(item)
+        b.find(".tree-menu", 5)
+        b.js("document.querySelector('.sb-scroll').scrollTop -= 40")
+        b.wait("return !document.querySelector('.tree-menu')", 5, "the menu closes")
+        check(True, "scrolling the sidebar closes it")
+        b.context_click(item)
+        b.find(".tree-menu", 5)
+        b.resize(1300, 600)
+        b.wait("return !document.querySelector('.tree-menu')", 5, "the menu closes")
+        check(True, "so does the window changing size")
+
+        # A note's menu from its "…" button, by keyboard: its first item takes the focus.
+        b.js(row + ".querySelector('.tree-more').focus()", "Welcome")
+        time.sleep(0.3)  # the sidebar's scroll to it, which would close the menu
+        b.chord(KEYS["enter"])
+        b.find(".tree-menu", 5)
+        more = b.js("const r = " + row + ".querySelector('.tree-more').getBoundingClientRect(); return [r.right, r.bottom]", "Welcome")
+        box = b.js(menu_box)
+        check(whole(box) and abs(box["right"] - more[0]) < 2 and (abs(box["top"] - more[1]) < 4 or box["bottom"] < more[1]),
+              f"the … button's menu opens at the button, whole ({box}, {more})")
+        check(b.js("return document.activeElement === document.querySelector('.tree-menu button')"), "its first item has the focus")
+        b.chord(KEYS["down"])
+        check(b.js("return document.activeElement === document.querySelectorAll('.tree-menu button')[1]"), "the arrow keys go through the items")
+        b.chord(KEYS["escape"])
+        b.wait("return !document.querySelector('.tree-menu')", 5, "the menu closes")
+        check(b.js("return document.activeElement === " + row + ".querySelector('.tree-more')", "Welcome"), "Escape gives the focus back")
+
+        # Shift+F10 (or the Menu key) on an entry.
+        b.js(row + ".querySelector('.tree-item').focus()", "Archive")
+        time.sleep(0.3)
+        b.chord(KEYS["shift"], KEYS["f10"])
+        b.find(".tree-menu", 5)
+        check(b.js("return document.querySelector('.tree-menu').textContent.includes('New note here')"), "Shift+F10 opens the focused entry's menu")
+        b.click_el(b.find_text(".tree-menu button", "New note here", 5))
+        b.wait("return !document.querySelector('.tree-menu') && " + row + ".getAttribute('aria-expanded') === 'true'", 10, "the new note", "Archive")
+        check(True, "and its items work")
+        check(not severe_logs(b), "no browser errors")
+    finally:
         b.close()
 
 
@@ -4703,7 +4817,7 @@ def test_post_quantum_upgrade(env):
         d.close()
 
 
-TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_post_quantum_upgrade, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
+TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_post_quantum_upgrade, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_tree_menu, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
 
 
 def main():

@@ -169,7 +169,7 @@ pub fn Sidebar() -> impl IntoView {
                     Some(v) => {
                         let v2 = v.clone();
                         view! {
-                            <div class="sb-section">
+                            <div class="sb-section sb-notes">
                                 <div class="sb-label">
                                     <span class="grow">"Notes"</span>
                                     {

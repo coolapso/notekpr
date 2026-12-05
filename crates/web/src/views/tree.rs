@@ -3,6 +3,7 @@
 use super::focus_on_mount;
 use std::collections::{BTreeMap, BTreeSet};
 
+use leptos::portal::Portal;
 use leptos::prelude::*;
 use notekpr_core::doc::EntryKind;
 use notekpr_core::moving::What;
@@ -11,6 +12,7 @@ use wasm_bindgen::JsCast;
 
 use crate::actions::{self, Spot};
 use crate::state::{self, Modal, Route, ui};
+use crate::util;
 use crate::views::icons::Icon;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,11 +161,120 @@ fn aria_level(el: web_sys::Element, level: usize) {
     let _ = el.set_attribute("aria-level", &level.to_string());
 }
 
+/// Where the tree's menu opens, in the window's coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum At {
+    /// At the pointer, after a right-click.
+    Pointer(f64, f64),
+    /// Below a button (its edges), after a click on it or from the keyboard.
+    Below {
+        left: f64,
+        top: f64,
+        right: f64,
+        bottom: f64,
+    },
+}
+
+impl At {
+    fn below(r: &web_sys::DomRect) -> At {
+        At::Below {
+            left: r.left(),
+            top: r.top(),
+            right: r.right(),
+            bottom: r.bottom(),
+        }
+    }
+}
+
+/// How far the menu keeps from the window's edges.
+const EDGE: f64 = 4.0;
+
+/// Where a `w`×`h` menu goes in a `win_w`×`win_h` window, as `(left, top)`:
+/// down and to the right of the pointer, or below the button with its right
+/// edge at the button's. Where it would leave the window it opens upward
+/// (above the button) or the other way, if it fits there; otherwise it moves
+/// in as far as it must, and a menu bigger than the window starts at its top
+/// or left edge.
+fn place(at: At, w: f64, h: f64, win_w: f64, win_h: f64) -> (f64, f64) {
+    // `ahead` unless it runs past `end` and `back` doesn't run past the start.
+    let pick = |ahead: f64, back: f64, size: f64, end: f64| {
+        if ahead + size > end - EDGE && back >= EDGE {
+            back
+        } else {
+            ahead
+        }
+    };
+    let (left, top) = match at {
+        At::Pointer(x, y) => (pick(x, x - w, w, win_w), pick(y, y - h, h, win_h)),
+        At::Below {
+            left,
+            top,
+            right,
+            bottom,
+        } => (
+            if right - w < EDGE { left } else { right - w },
+            pick(bottom + 2.0, top - 2.0 - h, h, win_h),
+        ),
+    };
+    (
+        left.min(win_w - EDGE - w).max(EDGE),
+        top.min(win_h - EDGE - h).max(EDGE),
+    )
+}
+
+/// The tree's open menu.
+#[derive(Clone, Debug, PartialEq)]
+struct OpenMenu {
+    /// Whose: an entry's, or `None` for the vault's top level.
+    row: Option<Row>,
+    at: At,
+    /// Opened from the keyboard: its first item takes the focus, and the
+    /// entry's button it was opened from gets it back.
+    back: Option<Back>,
+}
+
+/// An entry's button, by what it is: rows are drawn anew by their place,
+/// so an element kept from before may be another entry's by then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Back {
+    /// Its name.
+    Item,
+    /// Its "…".
+    More,
+}
+
+impl Back {
+    /// The entry's button that `el` is (or is in).
+    fn of(el: Option<&web_sys::Element>) -> Back {
+        match el.and_then(|e| e.closest(".tree-more").ok().flatten()) {
+            Some(_) => Back::More,
+            None => Back::Item,
+        }
+    }
+}
+
+/// Whether an entry's menu has anything in it: those who can't change the
+/// vault only star notes and download files.
+fn has_menu(kind: EntryKind, writable: bool) -> bool {
+    writable || matches!(kind, EntryKind::Note | EntryKind::Attachment)
+}
+
+/// Whether `ev` asks for a menu from the keyboard: the Menu key or
+/// Shift+F10.
+fn is_menu_key(ev: &web_sys::KeyboardEvent) -> bool {
+    let key = ev.key();
+    key == "ContextMenu" || (key == "F10" && ev.shift_key() && !ev.ctrl_key() && !ev.alt_key())
+}
+
 #[component]
 pub fn Tree(vault: String) -> impl IntoView {
     let ui = ui();
     let expanded = RwSignal::new(BTreeSet::<String>::new());
-    let menu = RwSignal::new(None::<String>);
+    let menu = RwSignal::new(None::<OpenMenu>);
+    let open_menu = move |row: Option<Row>, at: At, back: Option<Back>| {
+        menu.set(Some(OpenMenu { row, at, back }));
+    };
+    let tree_el = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {
         ui.close_menus.track();
         menu.set(None);
@@ -199,6 +310,35 @@ pub fn Tree(vault: String) -> impl IntoView {
         ui.content_rev.track();
         build_rows(&v_rows, &expanded.get())
     });
+    // An entry gone or changed (renamed elsewhere, say) while its menu is
+    // open takes the menu along: it shows what was.
+    Effect::new(move |_| {
+        let stale = rows.with(|rows| {
+            menu.with_untracked(|m| {
+                m.as_ref()
+                    .and_then(|m| m.row.as_ref())
+                    .is_some_and(|r| !rows.contains(r))
+            })
+        });
+        if stale {
+            menu.set(None);
+        }
+    });
+    // And so does being allowed to change the vault, or no longer.
+    let writable_now = Memo::new({
+        let v = vault.clone();
+        move |_| {
+            ui.vaults.track();
+            state::step(|c| c.can_write(&v))
+        }
+    });
+    Effect::new(move |was: Option<bool>| {
+        let now = writable_now.get();
+        if was.is_some_and(|was| was != now) {
+            menu.set(None);
+        }
+        now
+    });
     let can_write = {
         let v = vault.clone();
         move || {
@@ -208,10 +348,20 @@ pub fn Tree(vault: String) -> impl IntoView {
     };
     let can_write2 = can_write.clone();
     let vroot = vault.clone();
+    let vmenu = vault.clone();
+    let vtop = vault.clone();
 
     view! {
-        <div class="tree" role="tree"
+        <div class="tree" role="tree" node_ref=tree_el
             class:drop=move || drop_target.with(|t| matches!(t, Some(Spot::Into(f)) if f.is_empty()))
+            // Empty space (rows handle their own): the vault's top level.
+            on:contextmenu=move |ev: web_sys::MouseEvent| {
+                if target_within(&ev, "input, textarea").is_some() || !state::step(|c| c.can_write(&vtop)) {
+                    return;
+                }
+                ev.prevent_default();
+                open_menu(None, At::Pointer(f64::from(ev.client_x()), f64::from(ev.client_y())), None);
+            }
             // Rows say where a drop over them lands; elsewhere it's the top level.
             on:dragover=move |ev: web_sys::DragEvent| {
                 if dragging.with_untracked(Option::is_some) {
@@ -245,16 +395,54 @@ pub fn Tree(vault: String) -> impl IntoView {
             // place when rows move and others appear or go in one update.
             {move || {
                 // Only those who can change the vault move things.
-                let draggable = if can_write2() { "true" } else { "false" };
+                let writable = can_write2();
+                let draggable = if writable { "true" } else { "false" };
                 rows.get().into_iter().map(|row| {
                     let vault = v0.clone();
                     let row2 = row.clone();
                     let is_folder = row.kind == EntryKind::Folder;
+                    let with_menu = has_menu(row.kind, writable);
                     let id = row.id.clone();
                     let path = row.path.clone();
                     let key = row.key.clone();
                     let key2 = key.clone();
                     let key3 = key.clone();
+                    let menu_open = move || menu.with(|m| m.as_ref().and_then(|m| m.row.as_ref()).is_some_and(|r| r.key == key2));
+                    // Right-click, or the Menu key or Shift+F10 on the row.
+                    let on_contextmenu = {
+                        let row = row.clone();
+                        move |ev: web_sys::MouseEvent| {
+                            if !with_menu || target_within(&ev, "input, textarea").is_some() {
+                                return;
+                            }
+                            ev.prevent_default();
+                            ev.stop_propagation();
+                            let Some(el) = target_within(&ev, ".tree-row") else { return };
+                            let (x, y) = (f64::from(ev.client_x()), f64::from(ev.client_y()));
+                            let r = el.get_bounding_client_rect();
+                            if (r.left()..=r.right()).contains(&x) && (r.top()..=r.bottom()).contains(&y) {
+                                open_menu(Some(row.clone()), At::Pointer(x, y), None);
+                            } else if let Ok(Some(more)) = el.query_selector(".tree-more") {
+                                // From the keyboard (the browser's own Menu key): where
+                                // the "…" button's menu opens.
+                                let focused = util::document().active_element();
+                                open_menu(Some(row.clone()), At::below(&more.get_bounding_client_rect()), Some(Back::of(focused.as_ref())));
+                            }
+                        }
+                    };
+                    let on_keydown = {
+                        let row = row.clone();
+                        move |ev: web_sys::KeyboardEvent| {
+                            if !with_menu || !is_menu_key(&ev) || target_within(&ev, "input, textarea").is_some() {
+                                return;
+                            }
+                            let Some(more) = target_within(&ev, ".tree-row").and_then(|el| el.query_selector(".tree-more").ok().flatten()) else { return };
+                            ev.prevent_default();
+                            ev.stop_propagation();
+                            let back = Back::of(target_within(&ev, ".tree-more").as_ref());
+                            open_menu(Some(row.clone()), At::below(&more.get_bounding_client_rect()), Some(back));
+                        }
+                    };
                     let active = {
                         let id = id.clone();
                         move || matches!(ui.route.get(), Route::Note(_, n) if Some(&n) == id.as_ref())
@@ -295,9 +483,11 @@ pub fn Tree(vault: String) -> impl IntoView {
                     let open = row.expanded && row.has_children;
                     let (p1, p2, p3, p4, p5) = (path.clone(), path.clone(), path.clone(), path.clone(), path.clone());
                     view! {
-                        <div class="tree-row" role="treeitem" use:aria_level={row.depth + 1}
+                        <div class="tree-row" role="treeitem" use:aria_level={row.depth + 1} data-key=row.key.clone()
                             aria-expanded=is_folder.then(|| row.expanded.to_string())
                             class:active=active class:holds-open=holds_open class:folder=is_folder
+                            class:menu-open=menu_open
+                            on:contextmenu=on_contextmenu on:keydown=on_keydown
                             class:drop=move || drop_target.with(|t| matches!(t, Some(Spot::Into(f)) if *f == p1))
                             class:drop-before=move || drop_target.with(|t| matches!(t, Some(Spot::Before(p)) if *p == p2))
                             class:drop-after=move || drop_target.with(|t| matches!(t, Some(Spot::After(p)) if *p == p3))
@@ -356,21 +546,24 @@ pub fn Tree(vault: String) -> impl IntoView {
                                     </button>
                                 }.into_any()
                         }}
-                        <button class="tree-more" title="More" aria-label="More" on:click={
-                            let key = key.clone();
-                            move |ev: web_sys::MouseEvent| { ev.stop_propagation(); menu.update(|m| *m = if m.as_deref() == Some(key.as_str()) { None } else { Some(key.clone()) }); }
-                        }><Icon name="more"/></button>
-                        {
+                        // For touch screens and keyboards (and anyone else).
+                        {with_menu.then(|| {
                             let row = row.clone();
-                            let can_write = can_write2.clone();
-                            let vault = v0.clone();
-                            move || (menu.get().as_deref() == Some(key2.as_str())).then(|| {
-                                let row = row.clone();
-                                let writable = can_write();
-                                view! { <RowMenu vault=vault.clone() row_id=row.id.clone() kind=row.kind path=row.path.clone() name=row.name.clone()
-                                    writable=writable menu=menu renaming=renaming rename_text=rename_text expanded=expanded row_key=row.key.clone()/> }
-                            })
-                        }
+                            let key = key.clone();
+                            view! {
+                                <button class="tree-more" title="More" aria-label="More" aria-haspopup="menu" on:click=move |ev: web_sys::MouseEvent| {
+                                    ev.stop_propagation();
+                                    if menu.with_untracked(|m| m.as_ref().and_then(|m| m.row.as_ref()).is_some_and(|r| r.key == key)) {
+                                        menu.set(None);
+                                        return;
+                                    }
+                                    let Some(more) = target_within(&ev, ".tree-more") else { return };
+                                    // No clicks counted: Enter or Space.
+                                    let back = (ev.detail() == 0).then_some(Back::More);
+                                    open_menu(Some(row.clone()), At::below(&more.get_bounding_client_rect()), back);
+                                }><Icon name="more"/></button>
+                            }
+                        })}
                     </div>
                 }
                 }).collect_view()
@@ -390,25 +583,185 @@ pub fn Tree(vault: String) -> impl IntoView {
                 })
             }
         </div>
+        // In the page's body, so the sidebar's scrolling can't cut it off.
+        <Portal>
+            {
+                let vault = vmenu.clone();
+                move || menu.get().map(|open| view! {
+                    <TreeMenu vault=vault.clone() open=open menu=menu tree=tree_el
+                        renaming=renaming rename_text=rename_text expanded=expanded/>
+                })
+            }
+        </Portal>
     }
 }
 
+/// The tree's menu, fixed to the window: placed once it is drawn (its size
+/// known), its first item focused when opened from the keyboard. It closes
+/// when the sidebar scrolls, since its entry moves away, and when the
+/// window changes size.
 #[component]
-fn RowMenu(
+fn TreeMenu(
     vault: String,
-    row_id: Option<String>,
-    kind: EntryKind,
-    path: String,
-    name: String,
-    writable: bool,
-    menu: RwSignal<Option<String>>,
+    open: OpenMenu,
+    menu: RwSignal<Option<OpenMenu>>,
+    tree: NodeRef<leptos::html::Div>,
     renaming: RwSignal<Option<String>>,
     rename_text: RwSignal<String>,
     expanded: RwSignal<BTreeSet<String>>,
-    row_key: String,
+) -> impl IntoView {
+    let el = NodeRef::<leptos::html::Div>::new();
+    let listeners = StoredValue::new_local(Vec::<util::Listener>::new());
+    let OpenMenu { row, at, back } = open;
+    let key = row.as_ref().map(|r| r.key.clone());
+    Effect::new(move |placed: Option<bool>| {
+        let Some(m) = el.get() else { return false };
+        if placed == Some(true) {
+            return true;
+        }
+        let r = m.get_bounding_client_rect();
+        let (win_w, win_h) = util::document()
+            .document_element()
+            .map_or((r.right(), r.bottom()), |d| {
+                (f64::from(d.client_width()), f64::from(d.client_height()))
+            });
+        let (left, top) = place(at, r.width(), r.height(), win_w, win_h);
+        let style = web_sys::HtmlElement::style(&m);
+        let _ = style.set_property("left", &format!("{left:.0}px"));
+        let _ = style.set_property("top", &format!("{top:.0}px"));
+        let _ = style.remove_property("visibility");
+        if back.is_some() {
+            focus_item(&m, |_, _| 0);
+        }
+        let close = move |_| menu.set(None);
+        let mut on = vec![util::Listener::new(&util::window(), "resize", close)];
+        if let Some(scroller) = tree
+            .get_untracked()
+            .and_then(|t| t.closest(".sb-scroll").ok().flatten())
+        {
+            on.push(util::Listener::new(&scroller, "scroll", close));
+        }
+        listeners.set_value(on);
+        true
+    });
+    // Opened from the keyboard and closed: the focus goes back to the
+    // entry's button, unless something else has taken it.
+    on_cleanup(move || {
+        let (Some(back), Some(key)) = (back, key) else {
+            return;
+        };
+        let active = util::document().active_element();
+        let lost = active.as_ref().is_none_or(|a| {
+            a.tag_name() == "BODY" || a.closest(".tree-menu").ok().flatten().is_some()
+        });
+        let button = match back {
+            Back::Item => ".tree-item",
+            Back::More => ".tree-more",
+        };
+        let found = tree
+            .try_get_untracked()
+            .flatten()
+            .and_then(|t| t.query_selector_all(".tree-row").ok())
+            .and_then(|rows| {
+                (0..rows.length())
+                    .filter_map(|i| rows.item(i)?.dyn_into::<web_sys::Element>().ok())
+                    .find(|r| r.get_attribute("data-key").as_deref() == Some(key.as_str()))
+            })
+            .and_then(|r| r.query_selector(button).ok().flatten())
+            .and_then(|b| b.dyn_into::<web_sys::HtmlElement>().ok());
+        if lost && let Some(b) = found {
+            let _ = b.focus();
+        }
+    });
+    let writable = state::step(|c| c.can_write(&vault));
+    let items = match row {
+        Some(row) => view! {
+            <RowMenu vault=vault row=row writable=writable menu=menu renaming=renaming rename_text=rename_text expanded=expanded/>
+        }
+        .into_any(),
+        None => view! { <TopMenu vault=vault menu=menu/> }.into_any(),
+    };
+    view! {
+        // Drawn at the window's corner first, so nothing squeezes it
+        // before it is measured.
+        <div class="menu tree-menu" node_ref=el style="left:0;top:0;visibility:hidden"
+            on:contextmenu=|ev: web_sys::MouseEvent| ev.prevent_default()
+            on:keydown=move |ev: web_sys::KeyboardEvent| {
+                let Some(m) = el.get_untracked() else { return };
+                match ev.key().as_str() {
+                    "ArrowDown" => focus_item(&m, |at, n| at.map_or(0, |i| (i + 1) % n)),
+                    "ArrowUp" => focus_item(&m, |at, n| at.map_or(n - 1, |i| (i + n - 1) % n)),
+                    "Home" => focus_item(&m, |_, _| 0),
+                    "End" => focus_item(&m, |_, n| n - 1),
+                    _ => return,
+                }
+                ev.prevent_default();
+            }>
+            {items}
+        </div>
+    }
+}
+
+/// Focus the item of `menu` that `pick` picks, given the focused one's
+/// place (if any) among its `n` items.
+fn focus_item(menu: &web_sys::Element, pick: impl Fn(Option<usize>, usize) -> usize) {
+    let Ok(list) = menu.query_selector_all("button") else {
+        return;
+    };
+    let items: Vec<web_sys::HtmlElement> = (0..list.length())
+        .filter_map(|i| list.item(i)?.dyn_into().ok())
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    let active = util::document().active_element();
+    let at = items.iter().position(|b| {
+        active
+            .as_ref()
+            .is_some_and(|a| a == b.unchecked_ref::<web_sys::Element>())
+    });
+    if let Some(b) = items.get(pick(at, items.len())) {
+        let _ = b.focus();
+    }
+}
+
+/// The vault's top level, from a right-click on empty space in the tree.
+#[component]
+fn TopMenu(vault: String, menu: RwSignal<Option<OpenMenu>>) -> impl IntoView {
+    let ui = ui();
+    let close = move || menu.set(None);
+    let (v1, v2, v3) = (vault.clone(), vault.clone(), vault);
+    view! {
+        <button on:click=move |_| { close(); actions::new_note(&v1, ""); }>
+            <Icon name="file-plus"/>" New note"</button>
+        <button on:click=move |_| { close(); actions::new_drawing(&v2, ""); }>
+            <Icon name="drawing"/>" New drawing"</button>
+        <button on:click=move |_| { close(); ui.modal.set(Some(Modal::NewFolder { vault: v3.clone(), parent: String::new() })); }>
+            <Icon name="folder-plus"/>" New folder"</button>
+    }
+}
+
+/// An entry's items.
+#[component]
+fn RowMenu(
+    vault: String,
+    row: Row,
+    writable: bool,
+    menu: RwSignal<Option<OpenMenu>>,
+    renaming: RwSignal<Option<String>>,
+    rename_text: RwSignal<String>,
+    expanded: RwSignal<BTreeSet<String>>,
 ) -> impl IntoView {
     let ui = ui();
     let close = move || menu.set(None);
+    let Row {
+        key: row_key,
+        id: row_id,
+        kind,
+        path,
+        name,
+        ..
+    } = row;
     let is_folder = kind == EntryKind::Folder;
     let v1 = vault.clone();
     let vd = vault.clone();
@@ -425,7 +778,6 @@ fn RowMenu(
     let id3 = row_id.clone();
     let id4 = row_id.clone();
     view! {
-        <div class="menu" on:click=|ev| ev.stop_propagation()>
             {(is_folder && writable).then(|| view! {
                 <button on:click=move |_| { close(); actions::new_note(&v1, &p1); expanded.update(|s| { s.insert(p1.clone()); }); }>
                     <Icon name="file-plus"/>" New note here"</button>
@@ -515,6 +867,90 @@ fn RowMenu(
                     }><Icon name="trash"/>" Move to trash"</button>
                 }
             })}
-        </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{At, EDGE, place};
+
+    const W: f64 = 1000.0;
+    const H: f64 = 800.0;
+
+    fn button(left: f64, top: f64) -> At {
+        At::Below {
+            left,
+            top,
+            right: left + 20.0,
+            bottom: top + 20.0,
+        }
+    }
+
+    #[test]
+    fn opens_down_and_right_of_the_pointer() {
+        assert_eq!(
+            place(At::Pointer(100.0, 200.0), 210.0, 300.0, W, H),
+            (100.0, 200.0)
+        );
+    }
+
+    #[test]
+    fn near_the_bottom_or_right_it_opens_up_or_left_of_the_pointer() {
+        assert_eq!(
+            place(At::Pointer(100.0, 700.0), 210.0, 300.0, W, H),
+            (100.0, 400.0)
+        );
+        assert_eq!(
+            place(At::Pointer(900.0, 200.0), 210.0, 300.0, W, H),
+            (690.0, 200.0)
+        );
+        assert_eq!(
+            place(At::Pointer(900.0, 700.0), 210.0, 300.0, W, H),
+            (690.0, 400.0)
+        );
+    }
+
+    #[test]
+    fn below_a_button_its_right_edge_at_the_buttons() {
+        assert_eq!(
+            place(button(240.0, 100.0), 210.0, 300.0, W, H),
+            (50.0, 122.0)
+        );
+    }
+
+    #[test]
+    fn near_the_bottom_it_opens_above_the_button() {
+        // The last entry of a long tree: the whole menu shows, above it.
+        assert_eq!(
+            place(button(240.0, 760.0), 210.0, 300.0, W, H),
+            (50.0, 458.0)
+        );
+    }
+
+    #[test]
+    fn near_the_left_edge_it_opens_rightward_from_the_button() {
+        assert_eq!(
+            place(button(10.0, 100.0), 210.0, 300.0, W, H),
+            (10.0, 122.0)
+        );
+    }
+
+    #[test]
+    fn a_menu_with_no_room_either_way_stays_inside_the_window() {
+        // Taller than the room above and below the pointer: moved up to fit.
+        assert_eq!(
+            place(At::Pointer(100.0, 300.0), 210.0, 600.0, W, H),
+            (100.0, 196.0)
+        );
+        // Taller than the window: from its top edge (the menu scrolls).
+        assert_eq!(
+            place(button(240.0, 400.0), 210.0, 900.0, W, H),
+            (50.0, EDGE)
+        );
+        // Wider than a phone: from its left edge.
+        assert_eq!(
+            place(At::Pointer(100.0, 100.0), 400.0, 300.0, 360.0, H),
+            (EDGE, 100.0)
+        );
     }
 }

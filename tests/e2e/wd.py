@@ -6,7 +6,8 @@ import os
 def _wd():
     return os.environ.get("NOTEKPR_WEBDRIVER", "http://127.0.0.1:19515")
 KEYS = {"enter": "", "backspace": "", "tab": "", "escape": "", "ctrl": "", "alt": "",
-        "shift": "", "left": "", "right": "", "up": "", "down": "", "home": "", "end": ""}
+        "shift": "", "left": "", "right": "", "up": "", "down": "", "home": "", "end": "",
+        "f10": ""}
 
 
 # Seconds to wait for an answer; measurements of a busy page raise it.
@@ -112,6 +113,19 @@ class Browser:
         req("POST", self.p("/actions"), {"actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"},
             "actions": [{"type": "pointerMove", "origin": el, "x": x, "y": y},
                         {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}]})
+
+    def resize(self, width, height):
+        req("POST", self.p("/window/rect"), {"width": width, "height": height})
+
+    def context_click(self, target, x=0, y=0):
+        """A real right-click (pointer events, then `contextmenu`) at (`x`,
+        `y`) from the centre of what shows of `target` (a selector, or an
+        element `js` returned), or of the window with `None`."""
+        el = ("viewport" if target is None else target if isinstance(target, dict)
+              else {"element-6066-11e4-a52e-4f735466cecf": self.find(target)})
+        req("POST", self.p("/actions"), {"actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"},
+            "actions": [{"type": "pointerMove", "origin": el, "x": x, "y": y},
+                        {"type": "pointerDown", "button": 2}, {"type": "pointerUp", "button": 2}]}]})
 
     def text(self, css):
         return req("GET", self.p(f"/element/{self.find(css)}/text"))

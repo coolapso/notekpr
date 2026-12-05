@@ -95,9 +95,14 @@ their edits merge.
   folder to move it there, or between two others to put it in that place;
   everyone in the vault sees the same order (*Sort A–Z* puts it back in
   alphabetical order).
+* **A note's or folder's menu** in the sidebar: right-click it, or click
+  the ⋯ beside it (on a phone, tap the ⋯). It renames, moves, gives an
+  icon and moves to the trash; a folder's makes notes, drawings and folders
+  inside it. Right-click the empty space below them for a new note, drawing
+  or folder at the top.
 * **Icons**: any emoji, or a picture of your own, for a note, folder or
-  vault: *Set icon…* in its ⋯ menu, or the icon beside a note's title.
-* **Moving to another vault**: *Move to vault…* in the ⋯ menu takes a note
+  vault: *Set icon…* in its menu, or the icon beside a note's title.
+* **Moving to another vault**: *Move to vault…* in its menu takes a note
   or a whole folder there, with its pictures and files.
 * **The trash**: deleted notes, drawings and files wait there until you
   empty it, and you can restore them. Even emptying it can be undone for a while (30 days,

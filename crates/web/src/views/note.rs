@@ -766,8 +766,10 @@ pub fn NoteView(vault: String, note: String) -> impl IntoView {
                                             let (v3, n3) = (v3.clone(), n3.clone());
                                             let (v4, n4) = (v4.clone(), n4.clone());
                                             let (v5, n5) = (v3.clone(), n3.clone());
+                                            let (v6, n6) = (v3.clone(), n3.clone());
                                             view! {
                                                 <button on:click=move |_| open_icon.with_value(|f| f())><Icon name="smile"/>" Set icon…"</button>
+                                                <button class="duplicate" on:click=move |_| actions::duplicate(&v6, &n6)><Icon name="copy"/>" Duplicate"</button>
                                                 {(!quick).then(|| view! {
                                                     <button on:click=move |_| ui.modal.set(Some(Modal::Move { vault: v3.clone(), id: n3.clone() }))><Icon name="move"/>" Move to…"</button>
                                                 })}

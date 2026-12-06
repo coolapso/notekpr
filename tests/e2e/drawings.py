@@ -787,6 +787,24 @@ def main():
                " && c.querySelector('.drawing-folder').textContent === \"Obsidian's file · Sketches\")",
                10, "Obsidian's renamed drawing among the drawings")
         check(a.text(".drawings-page .drawings-count") == "3 drawings", "still uncounted")
+
+        # Duplicated from the tree's menu: the same shapes, showing the same
+        # picture of the vault.
+        before = a.js("return location.pathname")
+        a.js(row + ".querySelector('.tree-more').click()", "Plan")
+        a.click_el(a.find_text(".tree-menu button", "Duplicate", 5))
+        a.wait("return !!" + row + " && location.pathname !== arguments[1]", 10, "the copy in the tree, opened", "Plan 2", before)
+        a.find(".drawing-tools", 10)
+        for _ in range(30):
+            time.sleep(0.5)
+            r = cli("cat", "Art", "Sketches/Plan 2.drawing")
+            if r.returncode == 0 and json.loads(r.stdout).get("elements"):
+                break
+        o = cli("cat", "Art", "Sketches/Plan.drawing")
+        check(o.returncode == 0, "the original stays")
+        copy, orig = (json.loads(x.stdout) if x.returncode == 0 else {} for x in (r, o))
+        check(copy.get("elements") and copy.get("elements") == orig.get("elements") and copy.get("files") == orig.get("files"),
+              "Duplicate makes a copy of a drawing, with its pictures")
         check(not severe_logs(a), "no browser errors")
         print("ALL PASSED")
     finally:

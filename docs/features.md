@@ -185,10 +185,13 @@ notes](writing.md) and [Drawings](drawings.md).
   in the vault sees the same order. A note or drawing moved — or a folder
   moved or renamed — takes along the attachments only it uses, to
   `attachments/` where it lands (files other notes use too stay put), and
-  links keep finding what they found. An entry's menu (rename, move, icon,
-  trash…) opens with a right-click, its ⋯ button, the Menu key or
+  links keep finding what they found. An entry's menu (rename, duplicate,
+  move, icon, trash…) opens with a right-click, its ⋯ button, the Menu key or
   `Shift+F10`, and always shows whole; a right-click below the entries makes
-  a new note, drawing or folder at the top. A new note with `Ctrl+Alt+N`. *All
+  a new note, drawing or folder at the top. *Duplicate* copies a note or
+  drawing beside it ("Plan 2", with its icon) and opens the copy; its
+  history, comments and shares stay with the original. A new note with
+  `Ctrl+Alt+N`. *All
   vaults* shows each vault as a card, its settings a click away (⚙ in the
   corner). Each vault opens on a home page with its recently edited
   notes and tags; its owner can archive it while it isn't needed, or delete

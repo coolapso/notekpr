@@ -846,9 +846,15 @@ fn RowMenu(
                     EntryKind::Attachment => None,
                 };
                 let vault3 = v5.clone();
+                let vault4 = v5.clone();
+                let to_copy = id3.clone().filter(|_| matches!(kind, EntryKind::Note | EntryKind::Drawing));
                 view! {
                     <button on:click=move |_| { close(); rename_text.set(name.clone()); renaming.set(Some(key.clone())); }>
                         <Icon name="edit"/>" Rename"</button>
+                    {to_copy.map(|id| view! {
+                        <button class="duplicate" on:click=move |_| { close(); actions::duplicate(&vault4, &id); }>
+                            <Icon name="copy"/>" Duplicate"</button>
+                    })}
                     {id_move.map(|id| view! {
                         <button on:click=move |_| { close(); ui.modal.set(Some(Modal::Move { vault: vault.clone(), id: id.clone() })); }>
                             <Icon name="move"/>" Move to…"</button>

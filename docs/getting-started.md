@@ -45,7 +45,8 @@ it):
    you star a note; below it, **Shared with me**: single notes others
    shared with you.
 6. **Notes**: the vault's folders and notes. Click one to open it; each
-   row's ⋯ menu renames it, gives it an icon, moves it or deletes it.
+   row's ⋯ menu renames it, duplicates it, gives it an icon, moves it or
+   deletes it.
 7. At the bottom: the **Trash**, **Share vault**, and your name, which
    opens *Settings*, *Keyboard shortcuts*, the theme (light, dark or your
    system's) and *Sign out* — and, if your server has one, a link to where
@@ -74,7 +75,7 @@ The note, on the right:
 8. **Side panel** (`Ctrl+\`): links to and from the note, its outline and
    tags.
 9. **⋯** for the rest: download it as Markdown, copy a link to it, set an
-   icon, move it, move it to the trash.
+   icon, duplicate it, move it, move it to the trash.
 
 ## There is no save button
 
@@ -97,7 +98,8 @@ their edits merge.
   alphabetical order).
 * **A note's or folder's menu** in the sidebar: right-click it, or click
   the ⋯ beside it (on a phone, tap the ⋯). It renames, moves, gives an
-  icon and moves to the trash; a folder's makes notes, drawings and folders
+  icon and moves to the trash; a note's or drawing's makes a copy of it
+  beside it (*Duplicate*), and a folder's makes notes, drawings and folders
   inside it. Right-click the empty space below them for a new note, drawing
   or folder at the top.
 * **Icons**: any emoji, or a picture of your own, for a note, folder or

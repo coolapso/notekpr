@@ -2696,6 +2696,24 @@ def test_entry_icons(env):
         b.close()
 
 
+# WebDriver can't drive HTML5 drag and drop: fire the events a real drag
+# fires, from the tree's entry named `src` to `frac` of the way down the
+# one named `dst`.
+def tree_drag_over(br, src, dst, frac):
+    br.js("""const find = n => Array.from(document.querySelectorAll('.tree-row')).find(r => r.textContent.trim() === n);
+        const src = find(arguments[0]), dst = find(arguments[1]), r = dst.getBoundingClientRect();
+        window.__drag = {src, dst, dt: new DataTransfer()};
+        window.__drag.at = {bubbles: true, cancelable: true, dataTransfer: window.__drag.dt, clientX: r.left + r.width / 2, clientY: r.top + r.height * arguments[2]};
+        src.dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer: window.__drag.dt}));
+        dst.querySelector('.tree-item').dispatchEvent(new DragEvent('dragover', window.__drag.at));""", src, dst, frac)
+
+
+def tree_drop(br):
+    br.js("""const d = window.__drag;
+        d.dst.querySelector('.tree-item').dispatchEvent(new DragEvent('drop', d.at));
+        d.src.dispatchEvent(new DragEvent('dragend', {bubbles: true, dataTransfer: d.dt}));""")
+
+
 def test_tree_order(env):
     a, b = Browser(), Browser()
     names = "Array.from(document.querySelectorAll('.tree-row')).map(r => r.textContent.trim()).filter(n => ['Garden', 'Kitchen', 'Alpha', 'Bravo', 'Charlie'].includes(n))"
@@ -2706,19 +2724,7 @@ def test_tree_order(env):
         except RuntimeError:
             raise RuntimeError(f"{what}: {br.js('return ' + names)}, not {want}")
         check(True, what)
-    # WebDriver can't drive HTML5 drag and drop: fire the events a real drag
-    # fires, `frac` of the way down the target row.
-    def drag_over(br, src, dst, frac):
-        br.js("""const find = n => Array.from(document.querySelectorAll('.tree-row')).find(r => r.textContent.trim() === n);
-            const src = find(arguments[0]), dst = find(arguments[1]), r = dst.getBoundingClientRect();
-            window.__drag = {src, dst, dt: new DataTransfer()};
-            window.__drag.at = {bubbles: true, cancelable: true, dataTransfer: window.__drag.dt, clientX: r.left + r.width / 2, clientY: r.top + r.height * arguments[2]};
-            src.dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer: window.__drag.dt}));
-            dst.querySelector('.tree-item').dispatchEvent(new DragEvent('dragover', window.__drag.at));""", src, dst, frac)
-    def drop(br):
-        br.js("""const d = window.__drag;
-            d.dst.querySelector('.tree-item').dispatchEvent(new DragEvent('drop', d.at));
-            d.src.dispatchEvent(new DragEvent('dragend', {bubbles: true, dataTransfer: d.dt}));""")
+    drag_over, drop = tree_drag_over, tree_drop
     def drag(br, src, dst, frac, mark):
         drag_over(br, src, dst, frac)
         br.wait("return " + row + ".classList.contains(arguments[1])", 5, "the drop mark", dst, mark)
@@ -2847,7 +2853,8 @@ def test_tree_menu(env):
         check(True, "scrolling the sidebar closes it")
         b.context_click(item)
         b.find(".tree-menu", 5)
-        b.resize(1300, 600)
+        # (Taller again: room for the menus below.)
+        b.resize(1300, 900)
         b.wait("return !document.querySelector('.tree-menu')", 5, "the menu closes")
         check(True, "so does the window changing size")
 
@@ -2876,6 +2883,97 @@ def test_tree_menu(env):
         b.click_el(b.find_text(".tree-menu button", "New note here", 5))
         b.wait("return !document.querySelector('.tree-menu') && " + row + ".getAttribute('aria-expanded') === 'true'", 10, "the new note", "Archive")
         check(True, "and its items work")
+        check(not severe_logs(b), "no browser errors")
+    finally:
+        b.close()
+
+
+def test_duplicate(env):
+    b = Browser()
+    row = "Array.from(document.querySelectorAll('.tree-row')).find(r => r.querySelector('.name')?.textContent === arguments[0])"
+    names = "Array.from(document.querySelectorAll('.tree-row .name')).map(n => n.textContent).filter(n => /^(Alpha|Bravo|Aardvark)/.test(n))"
+    def duplicate(name):
+        b.context_click(b.js("return " + row + ".querySelector('.tree-item')", name))
+        b.click_el(b.find_text(".tree-menu button", "Duplicate", 5))
+    def wait_text(text, what):
+        end = time.time() + 10
+        while editor_text(b) != text:
+            if time.time() > end:
+                raise RuntimeError(f"{what}: {editor_text(b)!r}, not {text!r}")
+            time.sleep(0.2)
+    def opened(name, text):
+        b.wait("return !!" + row, 10, "the copy in the tree", name)
+        b.wait("return document.querySelector('.note-title')?.value === arguments[0]", 10, "the copy opened", name)
+        wait_text(text, "the copy's text")
+        return b.js("return location.pathname")
+    try:
+        signup(b, uniq("dora"))
+        new_note(b, "Plan", "Pack the tent")
+        first = b.js("return location.pathname")
+        b.click(".note-title-row .note-icon.add")
+        b.find(".modal .icon-pick", 5)
+        b.js("document.querySelector('.modal .emoji-btn[aria-label=\"🌱\"]').click()")
+        b.wait("return !document.querySelector('.modal')", 5, "the dialog closes")
+
+        # From the tree's menu: a copy beside it, with its text and icon, opened.
+        duplicate("Plan")
+        copy = opened("Plan 2", "Pack the tent")
+        check(copy != first, "Duplicate in the tree's menu makes a copy, named after it, and opens it")
+        check(b.js("return " + row + ".querySelector('.entry-icon')?.textContent", "Plan 2") == "🌱", "with its icon")
+        check(b.js("return !!" + row, "Plan"), "the original stays")
+        # Each a note of its own.
+        b.click(".ed .ln")
+        b.keys(KEYS["end"] + " and the stove")
+        time.sleep(0.6)
+        b.js(row + ".querySelector('.tree-item').click()", "Plan")
+        b.wait("return location.pathname === arguments[0]", 10, "the original open", first)
+        wait_text("Pack the tent", "the original's text")
+        check(True, "changing the copy leaves the original as it was")
+
+        # From the note's own menu.
+        b.click("button.icon-btn[title='More']")
+        b.click_el(b.find_text(".menu button", "Duplicate", 5))
+        third = opened("Plan 3", "Pack the tent")
+        check(third not in (first, copy), "and from the note's More menu")
+
+        # Folders have no Duplicate.
+        b.click(".sb-actions button[title='New folder']")
+        b.type(".modal input", "Trips")
+        b.click(".modal button[type=submit]")
+        b.wait("return !!" + row, 10, "the folder", "Trips")
+        b.context_click(b.js("return " + row + ".querySelector('.tree-item')", "Trips"))
+        b.find(".tree-menu", 5)
+        check(not b.js("return [...document.querySelectorAll('.tree-menu button')].some(x => x.textContent.includes('Duplicate'))"),
+              "a folder's menu has no Duplicate")
+
+        # Put in order by hand, the copy comes right after it, and stays there.
+        def note_in(folder, title):
+            b.context_click(b.js("return " + row + ".querySelector('.tree-item')", folder))
+            b.click_el(b.find_text(".tree-menu button", "New note here", 5))
+            b.wait("return document.querySelector('.note-title')?.value === 'Untitled' && document.activeElement?.classList.contains('note-title')", 10, "the new note")
+            b.keys(title + KEYS["enter"])
+            b.wait("return !!" + row, 10, "the note in the tree", title)
+        b.chord(KEYS["escape"])
+        for t in ["Bravo", "Alpha"]:
+            note_in("Trips", t)
+        def order(want, what):
+            b.wait("return JSON.stringify(" + names + ") === arguments[0]", 10, what, json.dumps(want, separators=(",", ":")))
+        order(["Alpha", "Bravo"], "A–Z at first")
+        tree_drag_over(b, "Alpha", "Bravo", 0.8)
+        b.wait("return " + row + ".classList.contains('drop-after')", 5, "the drop mark", "Bravo")
+        tree_drop(b)
+        order(["Bravo", "Alpha"], "Alpha below Bravo")
+        duplicate("Bravo")
+        opened("Bravo 2", "")
+        order(["Bravo", "Bravo 2", "Alpha"], "the copy after Bravo")
+        check(True, "among entries put in order by hand, the copy comes right after its original")
+        # Alpha, last, gets its copy right after it anyway: it stays there
+        # once another note comes.
+        duplicate("Alpha")
+        opened("Alpha 2", "")
+        note_in("Trips", "Aardvark")
+        order(["Bravo", "Bravo 2", "Alpha", "Alpha 2", "Aardvark"], "the copy still after Alpha")
+        check(True, "and stays there when other notes come")
         check(not severe_logs(b), "no browser errors")
     finally:
         b.close()
@@ -4817,7 +4915,7 @@ def test_post_quantum_upgrade(env):
         d.close()
 
 
-TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_post_quantum_upgrade, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_tree_menu, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
+TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_post_quantum_upgrade, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_tree_menu, test_duplicate, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
 
 
 def main():

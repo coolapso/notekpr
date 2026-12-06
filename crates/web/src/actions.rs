@@ -1685,6 +1685,75 @@ pub fn new_note(vault: &str, folder: &str) {
     });
 }
 
+/// A copy of note or drawing `id` beside it, named after it with a number
+/// ("Plan 2"), with its icon and, among siblings put in order by hand, its
+/// place right after it; then opened. History, comments and shares stay
+/// with the original.
+pub fn duplicate(vault: &str, id: &str) {
+    if !step(|c| c.can_write(vault)) {
+        error("You can only read this vault.");
+        return;
+    }
+    let Some(e) = step(|c| c.live_entries(vault).into_iter().find(|e| e.id == id)) else {
+        return;
+    };
+    match e.kind {
+        EntryKind::Note => {
+            if step(|c| c.is_quick_notes(vault)) && !crate::quick::has_room() {
+                error(notekpr_core::quick::full_message(crate::quick::limit()));
+                return;
+            }
+        }
+        EntryKind::Drawing => {
+            if !crate::drawings::has_room_in(vault) {
+                return;
+            }
+        }
+        _ => return,
+    }
+    let copy = step(|c| {
+        // All of it, or the copy would lack what hasn't arrived yet: no
+        // catch-up still under way (offline, it copies what is here).
+        if c.awaiting.contains(&(vault.to_string(), None)) {
+            return None;
+        }
+        let r = c.replicas.get(vault)?;
+        let doc = r.notes.get(id).filter(|_| r.is_complete(id))?;
+        let scene = (e.kind == EntryKind::Drawing).then(|| doc.drawing().scene());
+        let text = if scene.is_none() {
+            doc.text()
+        } else {
+            String::new()
+        };
+        let new = match &scene {
+            Some(scene) => new_drawing_at(c, vault, &e.path, scene),
+            None => new_note_at(c, vault, &e.path, &text),
+        };
+        if let Some(icon) = &e.icon {
+            change_index(c, vault, |ix| ix.set_icon(&new, Some(icon)));
+        }
+        if let Some(p) = &e.picture {
+            change_index(c, vault, |ix| ix.set_picture(&new, p));
+        }
+        let path = c
+            .live_entries(vault)
+            .into_iter()
+            .find(|x| x.id == new)
+            .map(|x| x.path);
+        Some((new, path))
+    });
+    let Some((new, path)) = copy else {
+        error("It hasn't all arrived from the server yet: try again in a moment.");
+        return;
+    };
+    state::ui().tree_rev.update(|v| *v += 1);
+    if let (Some(_), Some(path)) = (&e.order, path) {
+        // Best effort: elsewhere, the copy is still there.
+        let _ = place_entry(vault, &path, &Spot::After(e.path.clone()));
+    }
+    navigate(Route::Note(vault.to_string(), new));
+}
+
 /// Set a note's or folder's icon ("" removes it). A folder that only
 /// exists as the parent of others (`id` `None`) gets an entry for it first.
 /// `false` if nothing changed.
@@ -2023,7 +2092,13 @@ pub fn place_entry(vault: &str, path: &str, spot: &Spot) -> Result<(), String> {
         Some((p, after)) => others.iter().position(|c| c.path == p).ok_or("not found")? + after,
         None => others.len(),
     };
-    if kind.iter().position(|c| c.path == path) == Some(at) {
+    // Already there, and staying there. An entry without a key just after
+    // one with a key (a copy just made) is there only until another comes
+    // between, so it takes a key all the same.
+    let after_keyed = matches!(spot, Spot::After(p) if others.iter().any(|c| &c.path == p && c.order().is_some()));
+    if kind.iter().position(|c| c.path == path) == Some(at)
+        && (me.order().is_some() || !after_keyed)
+    {
         return Ok(());
     }
     let moved = step(|c| -> Result<Option<Moved>, String> {

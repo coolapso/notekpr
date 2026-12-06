@@ -174,18 +174,23 @@ pub struct AccountBootstrap {
 }
 
 /// With `pq` (the server takes post-quantum keys, #77): the account's
-/// post-quantum keys from the start, and a first device with a KEM key.
+/// post-quantum keys from the start, a first device with a KEM key, and its
+/// approval signed with both halves (#79; a server that doesn't check them
+/// ignores the second).
 pub fn bootstrap_account(user_id: &str, device_name: &str, pq: bool) -> Result<AccountBootstrap> {
     let account = AccountSecret::generate();
     let (device, registration) = new_device(device_name, pq);
     let device_id = registration.device_id.clone();
     let recovery = RecoveryKey::generate();
+    // Its post-quantum keys go with this request: the first device's
+    // approval is signed with both halves then (#79).
     let approval = approve_device(
         &account,
         user_id,
         &device_id,
         &device.public,
         device.kem_public(),
+        pq,
     )?;
     let request = AccountSetupRequest {
         key: PublicAccountKey::new(
@@ -200,6 +205,7 @@ pub fn bootstrap_account(user_id: &str, device_name: &str, pq: bool) -> Result<A
             registration,
             account_envelope: approval.account_envelope,
             approval_signature: approval.signature,
+            pq_signature: approval.pq_signature,
         }),
     };
     Ok(AccountBootstrap {
@@ -255,60 +261,83 @@ pub fn new_device(device_name: &str, pq: bool) -> (DeviceKey, DeviceRegistration
 /// Approve a pending device (run on a device that holds the account secret,
 /// or on the new device itself after unlocking with the recovery key). A
 /// device with a KEM key (`device_kem_public`, as registered) is approved
-/// with it and gets a version 2 box.
+/// with it and gets a version 2 box. With `hybrid` (the server has the
+/// account's post-quantum keys, #79), signed with both halves.
 pub fn approve_device(
     account: &AccountSecret,
     user_id: &str,
     device_id: &str,
     device_public: &[u8],
     device_kem_public: Option<&[u8]>,
+    hybrid: bool,
 ) -> Result<ActivateDeviceRequest> {
     let pk: [u8; 32] = device_public
         .try_into()
         .map_err(|_| EngineError::Invalid("device key must be 32 bytes".into()))?;
-    Ok(match device_kem_public {
+    let (recipient, statement) = match device_kem_public {
         Some(kem) => {
             crate::crypto::check_kem_public(kem)?;
-            ActivateDeviceRequest {
-                account_envelope: wrap_account_for_device(
-                    account,
-                    Recipient::Kem(kem),
+            (
+                Recipient::Kem(kem),
+                keys::device_approval_statement_v2(
                     user_id,
                     device_id,
-                )?,
-                signature: account
-                    .sign_device_approval_v2(user_id, device_id, &pk, kem)
-                    .to_vec(),
-            }
+                    &pk,
+                    crate::crypto::KEM_SUITE,
+                    kem,
+                ),
+            )
         }
-        None => ActivateDeviceRequest {
-            account_envelope: wrap_account_for_device(
-                account,
-                Recipient::X25519(&pk),
-                user_id,
-                device_id,
-            )?,
-            signature: account
-                .sign_device_approval(user_id, device_id, &pk)
-                .to_vec(),
-        },
+        None => (
+            Recipient::X25519(&pk),
+            keys::device_approval_statement(user_id, device_id, &pk),
+        ),
+    };
+    let (signature, pq_signature) = sign_account(account, &statement, hybrid);
+    Ok(ActivateDeviceRequest {
+        account_envelope: wrap_account_for_device(account, recipient, user_id, device_id)?,
+        signature,
+        pq_signature,
     })
+}
+
+/// The account's signature over `statement`: Ed25519, and with `hybrid`
+/// its ML-DSA half too (#79).
+fn sign_account(
+    account: &AccountSecret,
+    statement: &[u8],
+    hybrid: bool,
+) -> (Vec<u8>, Option<Vec<u8>>) {
+    if hybrid {
+        let s = account.sign_hybrid(statement);
+        (s.signature, Some(s.pq_signature))
+    } else {
+        (account.sign(statement).to_vec(), None)
+    }
 }
 
 /// A device's own upgrade (#77, `PUT /devices/{id}/kem`): its KEM key (the
 /// device must have one, generated and saved first), the account's approval
-/// covering it, and the account secret sealed to it — opened again here
-/// before it's sent.
+/// covering it (with `hybrid`, both halves: [`approve_device`]), and the
+/// account secret sealed to it — opened again here before it's sent.
 pub fn upgrade_device(
     account: &AccountSecret,
     user_id: &str,
     device_id: &str,
     device: &DeviceKey,
+    hybrid: bool,
 ) -> Result<DeviceKemRequest> {
     let kem = device
         .kem_public()
         .ok_or_else(|| EngineError::Invalid("this device has no KEM key yet".into()))?;
-    let req = approve_device(account, user_id, device_id, &device.public, Some(kem))?;
+    let req = approve_device(
+        account,
+        user_id,
+        device_id,
+        &device.public,
+        Some(kem),
+        hybrid,
+    )?;
     check_approved_account(
         &device.unwrap_account(&req.account_envelope, user_id, device_id)?,
         &account.public(),
@@ -317,6 +346,7 @@ pub fn upgrade_device(
         kem_public: kem.to_vec(),
         approval_signature: req.signature,
         account_envelope: req.account_envelope,
+        pq_signature: req.pq_signature,
     })
 }
 
@@ -366,23 +396,28 @@ pub fn check_approved_account(secret: &AccountSecret, expected: &AccountPublic) 
 }
 
 /// New recovery key replacing the old one; `version` (the time in ms) must
-/// be higher than that of the update it replaces.
+/// be higher than that of the update it replaces. With `hybrid` (the server
+/// has the account's post-quantum keys, #79), signed with both halves.
 pub fn rotate_recovery(
     account: &AccountSecret,
     user_id: &str,
     version: u64,
+    hybrid: bool,
 ) -> (RecoveryKey, RecoveryUpdate) {
     let rk = RecoveryKey::generate();
     let env = rk.wrap_account(account, user_id);
-    let signature = account
-        .sign_recovery_update_v2(user_id, version, &env)
-        .to_vec();
+    let (signature, pq_signature) = sign_account(
+        account,
+        &keys::recovery_update_statement_v2(user_id, version, &env),
+        hybrid,
+    );
     (
         rk,
         RecoveryUpdate {
             recovery_envelope: env,
             signature,
             version: Some(version),
+            pq_signature,
         },
     )
 }
@@ -3126,11 +3161,20 @@ mod tests {
         let (dev, reg) = new_device("laptop", true);
         let kem = reg.kem_public.clone().unwrap();
         assert_eq!(dev.kem_public(), Some(kem.as_slice()));
-        let req = approve_device(&alice, "u1", &reg.device_id, &dev.public, Some(&kem)).unwrap();
+        let req =
+            approve_device(&alice, "u1", &reg.device_id, &dev.public, Some(&kem), false).unwrap();
         assert_eq!(version(&req.account_envelope), 2);
         alice
             .public()
-            .verify_device_approval_v2("u1", &reg.device_id, &dev.public, &kem, &req.signature)
+            .verify_device_approval_v2(
+                "u1",
+                &reg.device_id,
+                &dev.public,
+                &kem,
+                None,
+                &req.signature,
+                None,
+            )
             .unwrap();
         check_approved_account(
             &dev.unwrap_account(&req.account_envelope, "u1", &reg.device_id)
@@ -3145,14 +3189,22 @@ mod tests {
         };
         assert_ne!(code(Some(&kem)), code(None));
         assert!(
-            approve_device(&alice, "u1", &reg.device_id, &dev.public, Some(&kem[1..])).is_err()
+            approve_device(
+                &alice,
+                "u1",
+                &reg.device_id,
+                &dev.public,
+                Some(&kem[1..]),
+                false
+            )
+            .is_err()
         );
 
         // An existing device's upgrade: once it has a KEM key.
-        assert!(upgrade_device(&alice, "u1", "d0", &old).is_err());
+        assert!(upgrade_device(&alice, "u1", "d0", &old, false).is_err());
         let mut upgraded = old.clone();
         upgraded.kem = Some(keys::DeviceKem::generate());
-        let up = upgrade_device(&alice, "u1", "d0", &upgraded).unwrap();
+        let up = upgrade_device(&alice, "u1", "d0", &upgraded, false).unwrap();
         assert_eq!(up.kem_public, upgraded.kem_public().unwrap());
         alice
             .public()
@@ -3161,7 +3213,9 @@ mod tests {
                 "d0",
                 &old.public,
                 &up.kem_public,
+                None,
                 &up.approval_signature,
+                None,
             )
             .unwrap();
         assert!(
@@ -3194,7 +3248,9 @@ mod tests {
                 &b.device_id,
                 &b.device.public,
                 kem,
+                None,
                 &first.approval_signature,
+                None,
             )
             .unwrap();
         // Not otherwise: as before.
@@ -3204,6 +3260,110 @@ mod tests {
         let (agent, req) = bootstrap_agent("a1", true);
         req.pq_keys.unwrap().verify(&agent.public()).unwrap();
         assert!(bootstrap_agent("a1", false).1.pq_keys.is_none());
+    }
+
+    #[test]
+    fn device_approvals_and_recovery_updates_carry_both_halves() {
+        let alice = AccountSecret::generate();
+        let public = alice.public();
+        let ml_dsa = alice.pq_public().ml_dsa_public;
+        let (dev, reg) = new_device("laptop", true);
+        let kem = reg.kem_public.clone().unwrap();
+        let check = |req: &ActivateDeviceRequest, ml_dsa: Option<&[u8]>| {
+            public.verify_device_approval_v2(
+                "u1",
+                &reg.device_id,
+                &dev.public,
+                &kem,
+                ml_dsa,
+                &req.signature,
+                req.pq_signature.as_deref(),
+            )
+        };
+        let hybrid =
+            approve_device(&alice, "u1", &reg.device_id, &dev.public, Some(&kem), true).unwrap();
+        check(&hybrid, Some(&ml_dsa)).unwrap();
+        check(&hybrid, None).unwrap();
+        let plain =
+            approve_device(&alice, "u1", &reg.device_id, &dev.public, Some(&kem), false).unwrap();
+        assert!(plain.pq_signature.is_none());
+        check(&plain, None).unwrap();
+        // With the account's ML-DSA key, the second half is needed, and
+        // must be over the same approval.
+        assert!(check(&plain, Some(&ml_dsa)).is_err());
+        let other = approve_device(&alice, "u1", "d9", &dev.public, Some(&kem), true).unwrap();
+        let mixed = ActivateDeviceRequest {
+            pq_signature: other.pq_signature,
+            ..hybrid.clone()
+        };
+        assert!(check(&mixed, Some(&ml_dsa)).is_err());
+        // Someone else's ML-DSA key doesn't check it.
+        let mallory = AccountSecret::generate().pq_public().ml_dsa_public;
+        assert!(check(&hybrid, Some(&mallory)).is_err());
+
+        // A device without a KEM key, and a device's own upgrade.
+        let (old, oreg) = new_device("old", false);
+        let req = approve_device(&alice, "u1", &oreg.device_id, &old.public, None, true).unwrap();
+        public
+            .verify_device_approval(
+                "u1",
+                &oreg.device_id,
+                &old.public,
+                Some(&ml_dsa),
+                &req.signature,
+                req.pq_signature.as_deref(),
+            )
+            .unwrap();
+        let mut upgraded = old.clone();
+        upgraded.kem = Some(keys::DeviceKem::generate());
+        let up = upgrade_device(&alice, "u1", "d0", &upgraded, true).unwrap();
+        public
+            .verify_device_approval_v2(
+                "u1",
+                "d0",
+                &old.public,
+                &up.kem_public,
+                Some(&ml_dsa),
+                &up.approval_signature,
+                up.pq_signature.as_deref(),
+            )
+            .unwrap();
+
+        // The first device: signed with both halves along with the keys.
+        let b = bootstrap_account("u1", "browser", true).unwrap();
+        let first = b.request.device.as_ref().unwrap();
+        b.account
+            .public()
+            .verify_device_approval_v2(
+                "u1",
+                &b.device_id,
+                &b.device.public,
+                first.registration.kem_public.as_ref().unwrap(),
+                Some(&b.request.pq_keys.as_ref().unwrap().ml_dsa_public),
+                &first.approval_signature,
+                first.pq_signature.as_deref(),
+            )
+            .unwrap();
+        let b = bootstrap_account("u1", "browser", false).unwrap();
+        assert!(b.request.device.unwrap().pq_signature.is_none());
+
+        // A recovery update.
+        let (_, update) = rotate_recovery(&alice, "u1", 7, true);
+        let check = |u: &RecoveryUpdate, ml_dsa: Option<&[u8]>| {
+            public.verify_recovery_update_v2(
+                "u1",
+                7,
+                &u.recovery_envelope,
+                ml_dsa,
+                &u.signature,
+                u.pq_signature.as_deref(),
+            )
+        };
+        check(&update, Some(&ml_dsa)).unwrap();
+        let (_, plain) = rotate_recovery(&alice, "u1", 7, false);
+        assert!(plain.pq_signature.is_none());
+        check(&plain, None).unwrap();
+        assert!(check(&plain, Some(&ml_dsa)).is_err());
     }
 
     #[test]

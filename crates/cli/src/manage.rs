@@ -766,6 +766,7 @@ pub async fn approve_device(session: &Session, device: &DeviceInfo) -> Result<()
         &device.id,
         &device.enc_public,
         device.kem_public.as_deref(),
+        session.pq_published().await?,
     )?;
     session
         .api
@@ -785,6 +786,7 @@ pub async fn rotate_recovery(session: &Session) -> Result<String> {
         session.account(),
         &session.user_id,
         notekpr_core::now_ms().max(0) as u64,
+        session.pq_published().await?,
     );
     session.api.put::<_, ()>("/me/recovery", &req).await?;
     Ok(rk.to_display())

@@ -200,7 +200,9 @@ primitives. Formats:
   their acceptances — it is hybrid once the
   verifier knows the signer's ML-DSA key: ML-DSA-87 over the same statement
   beside the Ed25519 signature, and it counts only if both verify
-  (protocol.md §4.1).
+  (protocol.md §4.1). Device approvals and recovery-key rotations, which
+  only the server checks, carry the second half too once the server has
+  the account's post-quantum keys; it checks any that comes.
 * **Recovery key**: 256 random bits plus a 16-bit checksum (typo detection),
   base32. No password-derived keys exist anywhere, so there is nothing to
   brute-force offline.
@@ -872,7 +874,11 @@ browser. What it adds to the above:
    shown for the first time (a new member trusts whoever made the vault, as
    in 1); a grant from an owner whose keys the proof doesn't show, in a
    vault from before (such a proof can leave them out, protocol.md §5.1);
-   device approvals and recovery updates, still signed with Ed25519 alone;
+   device approvals and recovery updates without their second half, which
+   the server still takes (until #84): with a stolen session, even
+   without the server, a device row it believes (no account secret in it)
+   or a replaced recovery envelope (the person's recovery key stops
+   working);
    an invitation as the person invited sees it, when their apps never
    pinned the inviter's post-quantum keys; for 90 days after an owner's
    apps first see their server take hybrid signatures, an invitation made

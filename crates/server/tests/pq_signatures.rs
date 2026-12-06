@@ -588,3 +588,110 @@ async fn invitations_carry_their_second_halves() {
         Some(acc2.pq_signature)
     );
 }
+
+#[tokio::test]
+async fn device_approvals_and_recovery_updates_carry_their_second_half() {
+    use notekpr_core::keys::DeviceKey;
+    use notekpr_core::random_id;
+    let srv = start().await;
+    let alice = new_user(&srv.base, "alice").await;
+    let recovery =
+        |version, hybrid| engine::rotate_recovery(&alice.account, &alice.id, version, hybrid).1;
+    let put = |u: RecoveryUpdate| {
+        let api = alice.api.clone();
+        async move { api.status(Method::PUT, "/me/recovery", Some(&u)).await }
+    };
+    // A second half from an account without published keys: refused.
+    assert_eq!(put(recovery(1, true)).await, 400);
+    publish(&alice).await;
+
+    // A recovery update: Ed25519 alone is still taken (#84); a second half
+    // must be over the same update.
+    assert_eq!(put(recovery(2, false)).await, 204);
+    let mut forged = recovery(3, true);
+    forged.pq_signature = recovery(3, true).pq_signature;
+    assert_eq!(put(forged).await, 403);
+    assert_eq!(put(recovery(4, true)).await, 204);
+
+    // A new device's approval.
+    let (api2, _) = dev_login(&srv.base, "alice").await;
+    let dev2 = DeviceKey::generate();
+    let dev2_id = random_id();
+    let kem2 = dev2.kem_public().unwrap().to_vec();
+    let _: () = api2
+        .post(
+            "/devices",
+            &DeviceRegistration {
+                device_id: dev2_id.clone(),
+                name: "laptop".into(),
+                enc_public: dev2.public.to_vec(),
+                kem_public: Some(kem2.clone()),
+            },
+        )
+        .await;
+    let approve = |device_id: &str| {
+        engine::approve_device(
+            &alice.account,
+            &alice.id,
+            device_id,
+            &dev2.public,
+            Some(&kem2),
+            true,
+        )
+        .unwrap()
+    };
+    let path = format!("/devices/{dev2_id}/activate");
+    let mut forged = approve(&dev2_id);
+    forged.pq_signature = approve("another").pq_signature;
+    assert_eq!(
+        alice.api.status(Method::POST, &path, Some(&forged)).await,
+        403
+    );
+    let _: () = alice.api.post(&path, &approve(&dev2_id)).await;
+
+    // A device's own upgrade.
+    let path = format!("/devices/{}/kem", alice.device_id);
+    let upgrade = || {
+        engine::upgrade_device(
+            &alice.account,
+            &alice.id,
+            &alice.device_id,
+            &alice.device,
+            true,
+        )
+        .unwrap()
+    };
+    let mut forged = upgrade();
+    forged.pq_signature = Some(vec![0; notekpr_core::crypto::ML_DSA_SIGNATURE_LEN]);
+    assert_eq!(
+        alice.api.status(Method::PUT, &path, Some(&forged)).await,
+        403
+    );
+    let _: () = alice.api.put(&path, &upgrade()).await;
+
+    // The first device: checked with the keys that come with it.
+    let (api, s) = dev_login(&srv.base, "erin").await;
+    let b = engine::bootstrap_account(&s.user.id, "browser", true).unwrap();
+    assert!(b.request.device.as_ref().unwrap().pq_signature.is_some());
+    let mut without_keys = b.request.clone();
+    without_keys.pq_keys = None;
+    let mut forged = b.request.clone();
+    forged.device.as_mut().unwrap().pq_signature =
+        engine::bootstrap_account(&s.user.id, "browser", true)
+            .unwrap()
+            .request
+            .device
+            .unwrap()
+            .pq_signature;
+    for bad in [without_keys, forged] {
+        assert_eq!(
+            api.status(Method::PUT, "/me/account-key", Some(&bad)).await,
+            400
+        );
+    }
+    assert_eq!(
+        api.status(Method::PUT, "/me/account-key", Some(&b.request))
+            .await,
+        204
+    );
+}

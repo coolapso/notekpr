@@ -794,6 +794,7 @@ async fn device_enrollment_and_recovery() {
         signature: bogus
             .sign_device_approval(&alice.id, &dev2_id, &dev2.public)
             .to_vec(),
+        pq_signature: None,
     };
     assert_eq!(
         api2.status(
@@ -818,6 +819,7 @@ async fn device_enrollment_and_recovery() {
             .account
             .sign_device_approval(&alice.id, &dev2_id, &dev2.public)
             .to_vec(),
+        pq_signature: None,
     };
     let _: () = alice
         .api
@@ -862,6 +864,7 @@ async fn device_enrollment_and_recovery() {
         signature: recovered
             .sign_device_approval(&alice.id, &dev3_id, &dev3.public)
             .to_vec(),
+        pq_signature: None,
     };
     let _: () = api3
         .post(&format!("/devices/{dev3_id}/activate"), &req)
@@ -895,6 +898,7 @@ async fn device_enrollment_and_recovery() {
         recovery_envelope: env.clone(),
         signature: vec![0; 64],
         version: None,
+        pq_signature: None,
     };
     assert_eq!(
         alice
@@ -907,6 +911,7 @@ async fn device_enrollment_and_recovery() {
         signature: alice.account.sign_recovery_update(&alice.id, &env).to_vec(),
         recovery_envelope: env.clone(),
         version: None,
+        pq_signature: None,
     };
     let put = |u: &RecoveryUpdate| {
         let (api, u) = (&alice.api, u.clone());
@@ -915,16 +920,16 @@ async fn device_enrollment_and_recovery() {
     assert_eq!(put(&good).await, 204);
     // Versioned updates only go forward [S-L8]: once one is stored, neither
     // an older nor an unversioned (replayed) update replaces it.
-    let (_, v10) = notekpr_core::engine::rotate_recovery(&alice.account, &alice.id, 10);
+    let (_, v10) = notekpr_core::engine::rotate_recovery(&alice.account, &alice.id, 10, false);
     let mut forged = v10.clone();
     forged.version = Some(11);
     assert_eq!(put(&forged).await, 403, "the version is signed");
     assert_eq!(put(&v10).await, 204);
     assert_eq!(put(&v10).await, 409, "replayed");
-    let (_, v5) = notekpr_core::engine::rotate_recovery(&alice.account, &alice.id, 5);
+    let (_, v5) = notekpr_core::engine::rotate_recovery(&alice.account, &alice.id, 5, false);
     assert_eq!(put(&v5).await, 409, "older");
     assert_eq!(put(&good).await, 409, "unversioned, after a versioned one");
-    let (_, v11) = notekpr_core::engine::rotate_recovery(&alice.account, &alice.id, 11);
+    let (_, v11) = notekpr_core::engine::rotate_recovery(&alice.account, &alice.id, 11, false);
     assert_eq!(put(&v11).await, 204);
 }
 

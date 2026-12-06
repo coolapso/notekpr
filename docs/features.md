@@ -294,8 +294,10 @@ notes](writing.md) and [Drawings](drawings.md).
   cryptography (ML-KEM-1024 with P-384, a hybrid that holds as long as
   either half does) once their apps are up to date. Apps move to it by
   themselves; the devices list marks any device that hasn't opened
-  notekpr since. Who belongs to a vault is signed with post-quantum
-  signatures too (ML-DSA-87 beside Ed25519): owners' apps write everyone's
+  notekpr since. Whoever gets a key is signed for with post-quantum
+  signatures too (ML-DSA-87 beside Ed25519): who belongs to a vault, the
+  key of a note shared on its own, invitations and their acceptances,
+  device approvals and new recovery keys. Owners' apps write everyone's
   keys into the vault's history when they open it.
 * Key fingerprints to check who you share with, and a loud warning when
   someone's key changes.

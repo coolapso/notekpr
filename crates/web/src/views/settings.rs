@@ -573,7 +573,11 @@ fn Security() -> impl IntoView {
                         if !asked.await {
                             return;
                         }
-                        let req = step(|c| c.account.as_ref().map(|a| notekpr_core::engine::rotate_recovery(a, &c.user_id, util::now_ms().max(0) as u64)));
+                        let hybrid = match state::pq::published().await {
+                            Ok(h) => h,
+                            Err(e) => { state::error(e); return; }
+                        };
+                        let req = step(|c| c.account.as_ref().map(|a| notekpr_core::engine::rotate_recovery(a, &c.user_id, util::now_ms().max(0) as u64, hybrid)));
                         if let Some((rk, req)) = req {
                             match api::put::<_, ()>("/me/recovery", &req).await {
                                 Ok(()) => new_key.set(Some(rk.to_display())),
@@ -587,7 +591,8 @@ fn Security() -> impl IntoView {
         <h3>"How your notes are protected"</h3>
         <ul class="bullets small">
             <li>"Notes, file names, folders, attachments and history are encrypted on your devices (XChaCha20-Poly1305) before upload."</li>
-            <li>"Every note has its own key, and each vault a key that wraps them, shared with members via public-key encryption (HPKE, X25519). The server only stores encrypted copies."</li>
+            <li>"Every note has its own key, and each vault a key that wraps them, shared with members via public-key encryption (HPKE: post-quantum ML-KEM-1024 with P-384, or X25519 for apps not yet up to date). The server only stores encrypted copies."</li>
+            <li>"Who belongs to a vault, and who gets a note's key, is signed by its owners (Ed25519, and post-quantum ML-DSA-87 once their apps are up to date), so the server can't add anyone on its own."</li>
             <li>"Signing in (OIDC) proves who you are, but never gives anyone your keys."</li>
             <li>"Removing a member gives the vault new keys, so they can't read anything written afterwards. Removing a device signs it out; if it was lost or stolen, also rotate the keys of your vaults (“Rotate encryption key” in each vault’s settings)."</li>
         </ul>

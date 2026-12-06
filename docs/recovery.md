@@ -126,7 +126,9 @@ encryption is described in [protocol.md §2](protocol.md#2-encryption-formats):
    is 2, the hybrid KEM `MLKEM1024-P384` with your account's KEM key,
    derived from the account secret: protocol.md §2) for each epoch. An
    export holding such boxes says `format: 2` (one an older server wrote
-   from a database 1.2.0 has used may still say 1). Older epochs
+   from a database 1.2.0 has used may still say 1), and `format: 3` once a
+   membership history in it has post-quantum keys or signatures (which
+   changes nothing here, only how it's checked: protocol.md §5.2). Older epochs
    follow from `keys.chain`. Shared notes' own keys come from `keys.objects`
    (wrapped under the vault key) or, for notes shared with you, from your
    envelopes in `shared_notes[].keys`.

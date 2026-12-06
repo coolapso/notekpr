@@ -161,6 +161,9 @@ pub async fn setup_account_key(
         .key
         .verify()
         .map_err(|_| bad("invalid account key signature"))?;
+    if let Some(pq) = &req.pq_keys {
+        check_pq_keys(pq, &who.user_id, &public)?;
+    }
     if who.is_human() {
         if req
             .recovery_envelope
@@ -179,6 +182,13 @@ pub async fn setup_account_key(
         if !super::wrapped_key_fits(&dev.account_envelope) {
             return Err(bad("invalid envelope"));
         }
+        // A second half (#79) is checked with the post-quantum keys that
+        // come with it.
+        let ml_dsa = match (&dev.pq_signature, &req.pq_keys) {
+            (None, _) => None,
+            (Some(_), Some(pq)) => Some(pq.ml_dsa_public.as_slice()),
+            (Some(_), None) => return Err(bad("publish your post-quantum keys first")),
+        };
         match &dev.registration.kem_public {
             // A device with a KEM key is approved with it, and its box is
             // sealed to it (#77).
@@ -189,7 +199,9 @@ pub async fn setup_account_key(
                         &dev.registration.device_id,
                         &dev_pub,
                         kem,
+                        ml_dsa,
                         &dev.approval_signature,
+                        dev.pq_signature.as_deref(),
                     )
                     .map_err(|_| bad("invalid device approval signature"))?;
                 if crypto::hpke_version(&dev.account_envelope) != Ok(crypto::HPKE_VERSION_KEM) {
@@ -201,13 +213,12 @@ pub async fn setup_account_key(
                     &who.user_id,
                     &dev.registration.device_id,
                     &dev_pub,
+                    ml_dsa,
                     &dev.approval_signature,
+                    dev.pq_signature.as_deref(),
                 )
                 .map_err(|_| bad("invalid device approval signature"))?,
         }
-    }
-    if let Some(pq) = &req.pq_keys {
-        check_pq_keys(pq, &who.user_id, &public)?;
     }
     let _w = state.write_lock.lock().await?;
     let now = db::now();
@@ -248,7 +259,11 @@ pub async fn setup_account_key(
         None,
         "account.keys_created",
         None,
-        serde_json::json!({}),
+        // Whether the approval had its second half (#79): until it's
+        // required (#84), what tells whether apps send it.
+        serde_json::json!({
+            "hybrid": req.device.as_ref().is_some_and(|d| d.pq_signature.is_some())
+        }),
     )
     .await;
     Ok(StatusCode::NO_CONTENT)
@@ -384,14 +399,24 @@ pub async fn put_recovery(
     let public: AccountPublic = key
         .verify()
         .map_err(|e| AppError::Internal(anyhow::anyhow!("stored key invalid: {e}")))?;
+    let ml_dsa = super::ml_dsa_if_signed(&state, &who.user_id, req.pq_signature.as_deref()).await?;
+    let (ml_dsa, pq) = (ml_dsa.as_deref(), req.pq_signature.as_deref());
     match req.version {
         Some(v) => public.verify_recovery_update_v2(
             &who.user_id,
             v,
             &req.recovery_envelope,
+            ml_dsa,
             &req.signature,
+            pq,
         ),
-        None => public.verify_recovery_update(&who.user_id, &req.recovery_envelope, &req.signature),
+        None => public.verify_recovery_update(
+            &who.user_id,
+            &req.recovery_envelope,
+            ml_dsa,
+            &req.signature,
+            pq,
+        ),
     }
     .map_err(|_| forbidden("invalid signature"))?;
     // Versions only go up: an older signed update can't be replayed.
@@ -416,7 +441,7 @@ pub async fn put_recovery(
         None,
         "account.recovery_rotated",
         None,
-        serde_json::json!({}),
+        serde_json::json!({ "hybrid": req.pq_signature.is_some() }),
     )
     .await;
     Ok(StatusCode::NO_CONTENT)

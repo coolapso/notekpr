@@ -110,6 +110,7 @@ pub async fn activate(
     let public = key
         .verify()
         .map_err(|e| AppError::Internal(anyhow::anyhow!("stored key invalid: {e}")))?;
+    let ml_dsa = super::ml_dsa_if_signed(&state, &who.user_id, req.pq_signature.as_deref()).await?;
     let _w = state.write_lock.lock().await?;
     // Checked and activated in one transaction, so a removal in between
     // can't be undone by the activation.
@@ -129,14 +130,29 @@ pub async fn activate(
     match &kem_public {
         Some(kem) => {
             public
-                .verify_device_approval_v2(&who.user_id, &id, &dev_pub, kem, &req.signature)
+                .verify_device_approval_v2(
+                    &who.user_id,
+                    &id,
+                    &dev_pub,
+                    kem,
+                    ml_dsa.as_deref(),
+                    &req.signature,
+                    req.pq_signature.as_deref(),
+                )
                 .map_err(|_| forbidden("invalid device approval signature"))?;
             if crypto::hpke_version(&req.account_envelope) != Ok(crypto::HPKE_VERSION_KEM) {
                 return Err(bad("the envelope must be sealed to the device's KEM key"));
             }
         }
         None => public
-            .verify_device_approval(&who.user_id, &id, &dev_pub, &req.signature)
+            .verify_device_approval(
+                &who.user_id,
+                &id,
+                &dev_pub,
+                ml_dsa.as_deref(),
+                &req.signature,
+                req.pq_signature.as_deref(),
+            )
             .map_err(|_| forbidden("invalid device approval signature"))?,
     }
     let kem_approval = kem_public.as_ref().map(|_| req.signature.as_slice());
@@ -157,7 +173,7 @@ pub async fn activate(
         None,
         "device.activate",
         Some(&id),
-        serde_json::json!({ "by_device": who.device_id }),
+        serde_json::json!({ "by_device": who.device_id, "hybrid": req.pq_signature.is_some() }),
     )
     .await;
     notify_user(&state, &who.user_id, UserEventKind::DevicesChanged);
@@ -191,6 +207,7 @@ pub async fn upgrade_kem(
     let public = key
         .verify()
         .map_err(|e| AppError::Internal(anyhow::anyhow!("stored key invalid: {e}")))?;
+    let ml_dsa = super::ml_dsa_if_signed(&state, &who.user_id, req.pq_signature.as_deref()).await?;
     {
         let _w = state.write_lock.lock().await?;
         let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
@@ -207,7 +224,9 @@ pub async fn upgrade_kem(
                 &id,
                 &dev_pub,
                 &req.kem_public,
+                ml_dsa.as_deref(),
                 &req.approval_signature,
+                req.pq_signature.as_deref(),
             )
             .map_err(|_| forbidden("invalid device approval signature"))?;
         match repo::devices::set_kem(
@@ -238,7 +257,7 @@ pub async fn upgrade_kem(
         None,
         "device.upgrade",
         Some(&id),
-        serde_json::json!({}),
+        serde_json::json!({ "hybrid": req.pq_signature.is_some() }),
     )
     .await;
     notify_user(&state, &who.user_id, UserEventKind::DevicesChanged);

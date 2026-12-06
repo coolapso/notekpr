@@ -305,6 +305,33 @@ pub(crate) async fn shown_keys(user_id: &str) -> Result<Option<AccountPqKeys>, S
     }
 }
 
+/// Whether the server has this account's post-quantum keys (#79): device
+/// approvals and recovery updates are then signed with both halves, which
+/// the server checks with them. Keys shown that aren't ours count as none
+/// ([`publish`] refuses them).
+pub(crate) async fn published() -> Result<bool, String> {
+    let Some((uid, public, ours)) = step(|c| {
+        let a = c.account.as_ref()?;
+        Some((c.user_id.clone(), a.public(), a.pq_public()))
+    }) else {
+        return Ok(false);
+    };
+    published_for(&uid, &public, &ours).await
+}
+
+/// [`published`] for an account secret not in the state yet (recovery).
+pub(crate) async fn published_for(
+    uid: &str,
+    public: &AccountPublic,
+    ours: &notekpr_core::keys::AccountPq,
+) -> Result<bool, String> {
+    Ok(shown_keys(uid)
+        .await?
+        .and_then(|k| k.verify(public).ok())
+        .as_ref()
+        == Some(ours))
+}
+
 /// Bring the account and this browser's device up to post-quantum keys
 /// (#77, #78), once the server takes them; every step can be repeated:
 ///
@@ -517,9 +544,11 @@ async fn upgrade_device() -> Result<(), String> {
                     .into(),
             ),
             None => {
+                // Our post-quantum keys were published just before
+                // (`upgrade_once`): the approval has both halves (#79).
                 let req = step(|c| {
                     let a = c.account.as_ref().ok_or("no account keys")?;
-                    engine::upgrade_device(a, &c.user_id, &rec.device_id, &device)
+                    engine::upgrade_device(a, &c.user_id, &rec.device_id, &device, true)
                         .map_err(|e| e.to_string())
                 })?;
                 api::put::<_, ()>(&format!("/devices/{}/kem", rec.device_id), &req)

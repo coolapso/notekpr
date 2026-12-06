@@ -376,3 +376,101 @@ async fn only_invitations_from_before_get_their_second_half() {
     assert!(invitations::add_pq_halves(&alice, &list).await.unwrap());
     assert!(half().await.is_some());
 }
+
+/// Once the server has the account's post-quantum keys, its device
+/// approvals and recovery updates carry both halves, which the server
+/// checks (#79): a new recovery key, a device unlocked with it, and one
+/// approved from another. An account without published keys signs with
+/// Ed25519 alone, as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn devices_and_recovery_keys_are_signed_with_both_halves() {
+    use notekpr_cli::account::{self, LoginOptions};
+    use notekpr_cli::api::{Api, Credentials};
+    use notekpr_core::engine;
+    let srv = start().await;
+    let alice = login(&srv, "alice").await;
+    assert!(alice.pq_published().await.unwrap());
+    let recovery_key = manage::rotate_recovery(&alice).await.unwrap();
+    let opts = LoginOptions {
+        server: srv.url.clone(),
+        dev_user: Some("alice".into()),
+        device_name: Some("laptop".into()),
+        recovery_key: Some(recovery_key),
+        approval_timeout: Some(std::time::Duration::from_secs(1)),
+        ..Default::default()
+    };
+    account::login(&srv.dirs("alice-laptop"), "alice", opts)
+        .await
+        .unwrap();
+    let s = Api::new(&srv.url, Credentials::None)
+        .unwrap()
+        .dev_login("alice")
+        .await
+        .unwrap();
+    let phone = Api::new(&srv.url, Credentials::Session(s.token)).unwrap();
+    let (_, reg) = engine::new_device("phone", true);
+    phone.post::<_, ()>("/devices", &reg).await.unwrap();
+    let devices: Vec<DeviceInfo> = alice.api.get("/devices").await.unwrap();
+    let pending = devices.iter().find(|d| d.id == reg.device_id).unwrap();
+    manage::approve_device(&alice, pending).await.unwrap();
+    let devices: Vec<DeviceInfo> = alice.api.get("/devices").await.unwrap();
+    assert_eq!(devices.len(), 3);
+    assert!(devices.iter().all(|d| d.status == DeviceStatus::Active));
+    // Each with its second half, as the server noted.
+    assert_eq!(
+        hybrid(&alice.api).await,
+        [
+            ("account.keys_created".to_string(), true),
+            ("account.recovery_rotated".to_string(), true),
+            ("device.activate".to_string(), true),
+            ("device.activate".to_string(), true),
+        ]
+    );
+
+    // An account from before, without published keys.
+    let s = Api::new(&srv.url, Credentials::None)
+        .unwrap()
+        .dev_login("bob")
+        .await
+        .unwrap();
+    let api = Api::new(&srv.url, Credentials::Session(s.token)).unwrap();
+    let b = engine::bootstrap_account(&s.user.id, "old browser", false).unwrap();
+    api.put::<_, ()>("/me/account-key", &b.request)
+        .await
+        .unwrap();
+    assert!(
+        !account::server_has_pq_keys(&api, &b.account, &s.user.id)
+            .await
+            .unwrap()
+    );
+    let (_, update) = engine::rotate_recovery(&b.account, &s.user.id, 1, false);
+    api.put::<_, ()>("/me/recovery", &update).await.unwrap();
+    assert_eq!(
+        hybrid(&api).await,
+        [
+            ("account.keys_created".to_string(), false),
+            ("account.recovery_rotated".to_string(), false),
+        ]
+    );
+}
+
+/// What the server noted for `api`'s account: each device approval, account
+/// setup and recovery update, and whether it came with its second half.
+async fn hybrid(api: &notekpr_cli::api::Api) -> Vec<(String, bool)> {
+    let audit: Vec<AuditEntry> = api.get("/me/audit").await.unwrap();
+    let mut seen: Vec<(String, bool)> = audit
+        .into_iter()
+        .filter(|e| {
+            [
+                "account.keys_created",
+                "account.recovery_rotated",
+                "device.activate",
+                "device.upgrade",
+            ]
+            .contains(&e.action.as_str())
+        })
+        .map(|e| (e.action, e.details["hybrid"] == true))
+        .collect();
+    seen.sort();
+    seen
+}

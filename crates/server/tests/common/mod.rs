@@ -253,6 +253,7 @@ pub async fn new_user(base: &str, name: &str) -> User {
             approval_signature: account
                 .sign_device_approval(&uid, &device_id, &device.public)
                 .to_vec(),
+            pq_signature: None,
         }),
     };
     let _: () = api.put("/me/account-key", &req).await;

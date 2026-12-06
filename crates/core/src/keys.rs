@@ -239,16 +239,23 @@ impl AccountPublic {
         )
     }
 
+    /// The checks below take a second half (#79): with `ml_dsa`, the
+    /// account's ML-DSA key, the signature counts only with both
+    /// ([`verify_hybrid`]); without, Ed25519 alone.
     pub fn verify_recovery_update(
         &self,
         user_id: &str,
         envelope: &[u8],
+        ml_dsa: Option<&[u8]>,
         signature: &[u8],
+        pq_signature: Option<&[u8]>,
     ) -> Result<()> {
-        crypto::ed25519_verify(
-            &self.sign_public,
+        verify_hybrid(
+            self,
+            ml_dsa,
             &recovery_update_statement(user_id, envelope),
             signature,
+            pq_signature,
         )
     }
 
@@ -257,12 +264,16 @@ impl AccountPublic {
         user_id: &str,
         version: u64,
         envelope: &[u8],
+        ml_dsa: Option<&[u8]>,
         signature: &[u8],
+        pq_signature: Option<&[u8]>,
     ) -> Result<()> {
-        crypto::ed25519_verify(
-            &self.sign_public,
+        verify_hybrid(
+            self,
+            ml_dsa,
             &recovery_update_statement_v2(user_id, version, envelope),
             signature,
+            pq_signature,
         )
     }
 
@@ -271,25 +282,33 @@ impl AccountPublic {
         user_id: &str,
         device_id: &str,
         device_public: &Key32,
+        ml_dsa: Option<&[u8]>,
         signature: &[u8],
+        pq_signature: Option<&[u8]>,
     ) -> Result<()> {
-        crypto::ed25519_verify(
-            &self.sign_public,
+        verify_hybrid(
+            self,
+            ml_dsa,
             &device_approval_statement(user_id, device_id, device_public),
             signature,
+            pq_signature,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn verify_device_approval_v2(
         &self,
         user_id: &str,
         device_id: &str,
         device_public: &Key32,
         device_kem_public: &[u8],
+        ml_dsa: Option<&[u8]>,
         signature: &[u8],
+        pq_signature: Option<&[u8]>,
     ) -> Result<()> {
-        crypto::ed25519_verify(
-            &self.sign_public,
+        verify_hybrid(
+            self,
+            ml_dsa,
             &device_approval_statement_v2(
                 user_id,
                 device_id,
@@ -298,6 +317,7 @@ impl AccountPublic {
                 device_kem_public,
             ),
             signature,
+            pq_signature,
         )
     }
 }
@@ -1054,11 +1074,21 @@ mod tests {
         let a = AccountSecret::generate();
         let p = a.public();
         let sig = a.sign_recovery_update_v2("u1", 7, b"env");
-        assert!(p.verify_recovery_update_v2("u1", 7, b"env", &sig).is_ok());
-        assert!(p.verify_recovery_update_v2("u1", 8, b"env", &sig).is_err());
-        assert!(p.verify_recovery_update_v2("u2", 7, b"env", &sig).is_err());
         assert!(
-            p.verify_recovery_update("u1", b"env", &sig).is_err(),
+            p.verify_recovery_update_v2("u1", 7, b"env", None, &sig, None)
+                .is_ok()
+        );
+        assert!(
+            p.verify_recovery_update_v2("u1", 8, b"env", None, &sig, None)
+                .is_err()
+        );
+        assert!(
+            p.verify_recovery_update_v2("u2", 7, b"env", None, &sig, None)
+                .is_err()
+        );
+        assert!(
+            p.verify_recovery_update("u1", b"env", None, &sig, None)
+                .is_err(),
             "not the old format"
         );
     }
@@ -1096,11 +1126,11 @@ mod tests {
         );
         let sig = a.sign_device_approval("u1", "d1", &d.public);
         a.public()
-            .verify_device_approval("u1", "d1", &d.public, &sig)
+            .verify_device_approval("u1", "d1", &d.public, None, &sig, None)
             .unwrap();
         assert!(
             a.public()
-                .verify_device_approval("u1", "d2", &d.public, &sig)
+                .verify_device_approval("u1", "d2", &d.public, None, &sig, None)
                 .is_err()
         );
     }
@@ -1257,18 +1287,18 @@ mod tests {
         // The approval covers it too.
         let sig = a.sign_device_approval_v2("u1", "d1", &d.public, &kem);
         let p = a.public();
-        p.verify_device_approval_v2("u1", "d1", &d.public, &kem, &sig)
+        p.verify_device_approval_v2("u1", "d1", &d.public, &kem, None, &sig, None)
             .unwrap();
         assert!(
-            p.verify_device_approval_v2("u1", "d1", &d.public, &swapped.public, &sig)
+            p.verify_device_approval_v2("u1", "d1", &d.public, &swapped.public, None, &sig, None)
                 .is_err()
         );
         assert!(
-            p.verify_device_approval_v2("u1", "d2", &d.public, &kem, &sig)
+            p.verify_device_approval_v2("u1", "d2", &d.public, &kem, None, &sig, None)
                 .is_err()
         );
         assert!(
-            p.verify_device_approval("u1", "d1", &d.public, &sig)
+            p.verify_device_approval("u1", "d1", &d.public, None, &sig, None)
                 .is_err(),
             "not the old statement"
         );

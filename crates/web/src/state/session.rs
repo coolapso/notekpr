@@ -747,12 +747,18 @@ pub async fn recover(input: String) {
     let Some(dev) = rec.device_key() else {
         return fail("Corrupt device record".into());
     };
+    let hybrid = match super::pq::published_for(&uid, &account.public(), &account.pq_public()).await
+    {
+        Ok(h) => h,
+        Err(e) => return fail(e),
+    };
     let req = match engine::approve_device(
         &account,
         &uid,
         &rec.device_id,
         &dev.public,
         dev.kem_public(),
+        hybrid,
     ) {
         Ok(r) => r,
         Err(e) => return fail(e.to_string()),

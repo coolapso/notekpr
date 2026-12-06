@@ -1929,6 +1929,13 @@ impl Session {
         })
     }
 
+    /// Whether the server has this account's post-quantum keys: device
+    /// approvals and recovery updates are then signed with both halves
+    /// (#79, [`crate::account::server_has_pq_keys`]).
+    pub async fn pq_published(&self) -> Result<bool> {
+        crate::account::server_has_pq_keys(&self.api, &self.account, &self.user_id).await
+    }
+
     /// Bring this account and this device up to post-quantum keys (#77,
     /// #78) once the server takes them; every step can be repeated, and is
     /// checked again at most once a day:
@@ -2048,8 +2055,15 @@ impl Session {
                  Nothing was changed; tell your administrator"
             ),
             None => {
-                let req =
-                    engine::upgrade_device(&self.account, &self.user_id, &device_id, &device)?;
+                // Our post-quantum keys were published just before
+                // (`upgrade_pq`): the approval has both halves (#79).
+                let req = engine::upgrade_device(
+                    &self.account,
+                    &self.user_id,
+                    &device_id,
+                    &device,
+                    true,
+                )?;
                 self.api
                     .put::<_, ()>(&format!("/devices/{device_id}/kem"), &req)
                     .await

@@ -100,8 +100,10 @@ def severe_logs(*browsers):
     for b in browsers:
         for l in b.logs() or []:
             m = l.get("message", "")
-            # Requests cut off on purpose (set_offline, a stopped server) aren't errors.
-            expected = ("WebSocket connection", "ERR_CONNECTION_REFUSED", "ERR_INTERNET_DISCONNECTED")
+            # Requests cut off on purpose (set_offline, a stopped server, or
+            # one killed while answering) aren't errors.
+            expected = ("WebSocket connection", "ERR_CONNECTION_REFUSED", "ERR_INTERNET_DISCONNECTED",
+                        "ERR_EMPTY_RESPONSE")
             # Settings saved meanwhile by another of the person's apps (the
             # CLI keeps its post-quantum pins there too): the app merges
             # them and saves again (protocol.md §4, `expected_version`).
@@ -5031,6 +5033,16 @@ def test_post_quantum_upgrade(env):
         check(listed and listed[0].get("kem_public"), "the server lists its KEM key")
         env_box = api_get(b3, f"/devices/{recovered['device_id']}/envelope")["account_envelope"]
         check(base64.b64decode(env_box)[0] == 2, "its account secret sealed to its KEM key")
+        # Once the account's post-quantum keys were published, each signed
+        # with both halves, as the server noted (#79): the device's own
+        # upgrade, the approval, the new recovery key and the recovered
+        # device's own approval. The account was set up before, without.
+        noted = sorted((e["action"], e["details"].get("hybrid") is True) for e in api_get(a, "/me/audit")
+                       if e["action"] in ("account.keys_created", "account.recovery_rotated",
+                                          "device.activate", "device.upgrade"))
+        check(noted == sorted([("account.keys_created", False), ("device.upgrade", True),
+                               ("device.activate", True), ("account.recovery_rotated", True),
+                               ("device.activate", True)]), f"each with both halves: {noted}")
         check(not severe_logs(a, b2), "no browser errors")
     finally:
         a.close()

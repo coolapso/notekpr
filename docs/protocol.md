@@ -289,19 +289,19 @@ unless noted), not the `{error, message}` shape above; an unknown
 |---|---|
 | `GET /me` | `MeResponse {user, account_key?, has_recovery, session}` |
 | `DELETE /me` | people (agents `403`): delete one's account for good, at once — refused (`409`) while one is the last owner of a vault other people are in (one's own agents aside): someone else is made an owner of it first, or it is deleted. The vaults only one owns go, with everything in them (members — one's agents — get `deleted`); one leaves those one owns with others, which stay theirs; then one's quick notes, agents, devices, sessions, keys, sign-in identities and preferences; one leaves the other vaults (`members_changed`) and notes shared with one (`shares_changed`), whose owners' apps renew the keys one held (§5.4). Signing in again makes a new account. `204` |
-| `PUT /me/account-key` | one-time `AccountSetupRequest`. Humans must include `recovery_envelope` and `device` (first device with its account envelope and an approval signature). Agents send only `key`. Optional `pq_keys`: the account's post-quantum keys from the start (§4.1); a first device with a `kem_public` is approved with it (§4.1) |
+| `PUT /me/account-key` | one-time `AccountSetupRequest`. Humans must include `recovery_envelope` and `device` (first device with its account envelope and an approval signature). Agents send only `key`. Optional `pq_keys`: the account's post-quantum keys from the start (§4.1); a first device with a `kem_public` is approved with it (§4.1), and with `pq_keys` its approval may carry a second half (`device.pq_signature`, §4.1), checked with them (`400` without `pq_keys` or if it doesn't verify) |
 | `PUT /me/pq-keys` `AccountPqKeys` | people and agents: publish the account's post-quantum keys (§4.1), once; the same keys again are taken (`204`), others refused (`409`); signatures that don't verify with the stored account key `400` |
 | `GET /me/recovery` | the recovery envelope (encrypted under the recovery key) |
-| `PUT /me/recovery {recovery_envelope, signature, version?}` | rotate the recovery key; signature by the account key. With a `version` (clients use the time in ms) the signature covers it and the server accepts only a higher one than the last (`409` otherwise); once one is stored, unversioned updates are refused too, so older updates can't be replayed |
+| `PUT /me/recovery {recovery_envelope, signature, version?, pq_signature?}` | rotate the recovery key; signature by the account key. With a `version` (clients use the time in ms) the signature covers it and the server accepts only a higher one than the last (`409` otherwise); once one is stored, unversioned updates are refused too, so older updates can't be replayed. `pq_signature`: its second half (§4.1), which apps send once the server has the account's post-quantum keys; checked with them (`400` without published keys, `403` if it doesn't verify) |
 | `GET/PUT /me/prefs` | encrypted per-user data with `expected_version` optimistic concurrency. Inside the encryption the web client keeps a `counter` that goes up with every save, and its own sealed copy: an older copy from the server is not used. Whatever copy is used, clients keep the `pins`, `share_roots` and `log_heads` they have (none is dropped or changed by another copy; heads never go back), and save it again if it lacked some; the CLI keeps what it has seen of them, and the counter, in its profile, so it never saves a copy without them or counted lower |
 | `GET /me/export` | `EncryptedExport`: everything the caller can read, as stored — vaults (keys, the whole log, attachments, `owner_id`, `member_log`: the vault's membership log) and individually shared notes (with their vault's `owner_id`, and their keys' `signer_proof` as `GET …/keys` gives it), plus the recovery envelope, `prefs` (the caller's encrypted preferences: whom their apps trust, for a recovery to check the logs against; absent from older servers, like `member_log`) and `users` (`{id, display_name}` of the members of the caller's vaults and of the authors of what it holds; for notes shared with the caller only their owner and authors, never their vault's other members), so a recovery can name comments' authors. For offline decryption with `notekpr recover`; nothing else in it is readable without the caller's keys. `notekpr-server export-user` writes the same from a database or backup file. `format` is 1, 2 once it holds a key sealed to a KEM key (a version 2 box, §2), or 3 once a membership log in it (or an owner proof) has post-quantum keys or signatures (§5.2): an older `notekpr recover` then says it's too old (servers before 1.2.0 say 1 whatever it holds, before 1.3.0 at most 2). |
-| `GET /me/audit` | the newest 200 audit entries about the caller (devices, keys, agents, sessions) |
+| `GET /me/audit` | the newest 200 audit entries about the caller (devices, keys, agents, sessions); those of an account's setup, a device's approval or upgrade and a recovery update say whether its signature had a second half (`details.hybrid`, §4.1) |
 | `PUT /me/session/device {device_id}` | label the current session with its device |
 | `GET /devices` | own non-revoked devices |
 | `POST /devices {device_id, name, enc_public, kem_public?}` | register a **pending** device, with its KEM key if it has one (§4.1); other connections get `user_event: device_pending`. `409` before the account has keys, or while 10 devices are pending |
 | `GET /devices/{id}/envelope` | account secret encrypted to that device (only when active; `409` while pending) |
-| `POST /devices/{id}/activate {account_envelope, signature}` | approve; `signature` = account signature over the device approval statement (`device-approval-v2` for a device with a KEM key, whose `account_envelope` must then be a version 2 box sealed to it: `403`, `400` otherwise). Used by an existing device, or by the new device itself after recovery. |
-| `PUT /devices/{id}/kem {kem_public, approval_signature, account_envelope}` | the device's own upgrade (§4.1), from a session bound to it only (`404` otherwise): its KEM key, `device-approval-v2` covering it, and the account secret sealed to it (a version 2 box), stored together, replacing the box sealed with X25519 alone. The same key again is taken (a retry), another refused (`409`); a device no longer active `404` (`device_revoked`) |
+| `POST /devices/{id}/activate {account_envelope, signature, pq_signature?}` | approve; `signature` = account signature over the device approval statement (`device-approval-v2` for a device with a KEM key, whose `account_envelope` must then be a version 2 box sealed to it: `403`, `400` otherwise), `pq_signature` its second half as for `PUT /me/recovery`. Used by an existing device, or by the new device itself after recovery. |
+| `PUT /devices/{id}/kem {kem_public, approval_signature, account_envelope, pq_signature?}` | the device's own upgrade (§4.1), from a session bound to it only (`404` otherwise): its KEM key, `device-approval-v2` covering it (`pq_signature`: its second half, as for `PUT /me/recovery`), and the account secret sealed to it (a version 2 box), stored together, replacing the box sealed with X25519 alone. The same key again is taken (a retry), another refused (`409`); a device no longer active `404` (`device_revoked`) |
 | `PATCH /devices/{id} {name}`, `DELETE /devices/{id}` | rename / remove (revokes the device's sessions) |
 
 Device approval UX: both devices display
@@ -380,12 +380,16 @@ opening.
   key, a second field may carry an ML-DSA-87 signature by the account's
   ML-DSA key over the same statement (`pq_signature`, 4,627 bytes; hedged,
   empty context): the membership log (§5.2), note-key grants (§5.1),
-  invitations and their acceptances (§5.6). One rule: if the verifier
+  invitations and their acceptances (§5.6), device approvals and recovery
+  updates (§4). One rule: if the verifier
   knows the signer's ML-DSA key, the signature counts only with both
   halves; if it doesn't, Ed25519 alone, as before. What changes from place
   to place is how the verifier knows the key: the vault's membership log
   for its members (§5.2), an owner proof for people a single note is
-  shared with. Ed25519 signatures stay 64 bytes everywhere. `GET /info`
+  shared with, the account's stored keys at the server (device approvals
+  and recovery updates, which only the server checks: there a missing
+  second half is still taken, until #84). Ed25519 signatures stay 64
+  bytes everywhere. `GET /info`
   lists `hybrid_signatures: ["ML-DSA-87"]`; apps sign with both halves,
   and put post-quantum keys into a log, only once their server lists it,
   and remember having seen it (`hybrid_seen` in the synced settings, never

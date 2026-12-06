@@ -351,6 +351,7 @@ async fn a_device_upgrades_itself_once() {
             &alice.device_id,
         )
         .unwrap(),
+        pq_signature: None,
     };
     let path = format!("/devices/{}/kem", alice.device_id);
 
@@ -449,6 +450,7 @@ async fn administrators_see_who_has_upgraded() {
                     &bob.device_id,
                 )
                 .unwrap(),
+                pq_signature: None,
             },
         )
         .await;
@@ -503,6 +505,7 @@ async fn a_new_device_with_a_kem_key_is_approved_with_it() {
     let activate = |sig: Vec<u8>, envelope: Vec<u8>| ActivateDeviceRequest {
         account_envelope: envelope,
         signature: sig,
+        pq_signature: None,
     };
     let v2_box =
         keys::wrap_account_for_device(&alice.account, dev2.recipient(), &alice.id, &dev2_id)
@@ -583,6 +586,7 @@ async fn a_new_account_starts_with_its_keys() {
             approval_signature: account
                 .sign_device_approval_v2(&uid, &device_id, &device.public, &kem)
                 .to_vec(),
+            pq_signature: None,
         }),
         pq_keys: Some(AccountPqKeys::new(&uid, account.sign_pq_keys(&uid))),
     };

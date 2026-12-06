@@ -125,6 +125,11 @@ async fn an_account_from_before_upgrades_once() {
             .public(),
         old.account.public()
     );
+    // Its approval with both halves (#79), the account's keys published by
+    // then: as the server noted.
+    let audit: Vec<AuditEntry> = s.api.get("/me/audit").await.unwrap();
+    let upgrade = audit.iter().find(|e| e.action == "device.upgrade").unwrap();
+    assert_eq!(upgrade.details["hybrid"], true);
     // Its own boxes of the vault, sealed again.
     let after: VaultKeysResponse = s.api.vault_keys(&old.vault).await.unwrap();
     assert_eq!(versions(&after, &uid), vec![HPKE_VERSION_KEM]);

@@ -1794,7 +1794,11 @@ fn ApproveDevice(device: DeviceInfo) -> impl IntoView {
                     busy.set(true);
                     let d = d1.clone();
                     leptos::task::spawn_local(async move {
-                        let req = step(|c| c.account.as_ref().map(|a| notekpr_core::engine::approve_device(a, &c.user_id, &d.id, &d.enc_public, d.kem_public.as_deref())));
+                        let hybrid = match state::pq::published().await {
+                            Ok(h) => h,
+                            Err(e) => { state::error(e); busy.set(false); return; }
+                        };
+                        let req = step(|c| c.account.as_ref().map(|a| notekpr_core::engine::approve_device(a, &c.user_id, &d.id, &d.enc_public, d.kem_public.as_deref(), hybrid)));
                         match req {
                             Some(Ok(r)) => match api::post::<_, ()>(&format!("/devices/{}/activate", d.id), &r).await {
                                 Ok(()) => { state::success("Device approved."); ui.modal.set(None); }

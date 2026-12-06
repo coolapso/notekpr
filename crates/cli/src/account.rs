@@ -485,11 +485,25 @@ pub async fn recover_with_key(
         device_id,
         &device.public,
         device.kem_public(),
+        server_has_pq_keys(api, &account, user_id).await?,
     )?;
     api.post::<_, ()>(&format!("/devices/{device_id}/activate"), &req)
         .await
         .context("activating this device")?;
     Ok(account)
+}
+
+/// Whether the server has this account's post-quantum keys (#79): its
+/// device approvals and recovery updates are then signed with both halves,
+/// which the server checks with them. Keys shown that aren't the account's
+/// own count as none (they're refused where they matter: `publish_pq_keys`).
+pub async fn server_has_pq_keys(api: &Api, account: &AccountSecret, user_id: &str) -> Result<bool> {
+    let shown: Option<AccountPqKeys> = match api.get(&format!("/users/{user_id}/pq-keys")).await {
+        Ok(k) => k,
+        Err(e) if e.is_not_found() => None,
+        Err(e) => return Err(anyhow!(e).context("fetching your post-quantum keys")),
+    };
+    Ok(shown.and_then(|k| k.verify(&account.public()).ok()) == Some(account.pq_public()))
 }
 
 /// Whether the person's synced settings say one of their apps saw the

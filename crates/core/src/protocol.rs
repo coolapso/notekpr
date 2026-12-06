@@ -491,6 +491,11 @@ pub struct DeviceKemRequest {
     pub approval_signature: Vec<u8>,
     #[serde(with = "b64")]
     pub account_envelope: Vec<u8>,
+    /// The signature's ML-DSA-87 half (#79), by the account's ML-DSA key:
+    /// sent once the server has the account's post-quantum keys, and then
+    /// checked with them.
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<Vec<u8>>,
 }
 
 /// One's own wrapped keys sealed again (#77, `PUT /vaults/{v}/keys/own`,
@@ -557,6 +562,10 @@ pub struct FirstDevice {
     pub account_envelope: Vec<u8>,
     #[serde(with = "b64")]
     pub approval_signature: Vec<u8>,
+    /// The approval's ML-DSA-87 half (#79): sent with the account's
+    /// post-quantum keys (`AccountSetupRequest::pq_keys`), checked with them.
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<Vec<u8>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -578,6 +587,11 @@ pub struct RecoveryUpdate {
     /// use the time in ms. Absent: the older signature without a version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<u64>,
+    /// The signature's ML-DSA-87 half (#79), by the account's ML-DSA key:
+    /// sent once the server has the account's post-quantum keys, and then
+    /// checked with them.
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<Vec<u8>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -659,6 +673,11 @@ pub struct ActivateDeviceRequest {
     pub account_envelope: Vec<u8>,
     #[serde(with = "b64")]
     pub signature: Vec<u8>,
+    /// The signature's ML-DSA-87 half (#79), by the account's ML-DSA key:
+    /// sent once the server has the account's post-quantum keys, and then
+    /// checked with them.
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<Vec<u8>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

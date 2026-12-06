@@ -56,6 +56,34 @@ pub(crate) fn wrapped_key_fits(envelope: &[u8]) -> bool {
     }
 }
 
+/// The caller's ML-DSA key as stored, to check the second half of their
+/// signature with (#79): one they send without having published their
+/// post-quantum keys is refused.
+pub(crate) async fn stored_ml_dsa(
+    state: &AppState,
+    user_id: &str,
+) -> crate::error::AppResult<Vec<u8>> {
+    Ok(crate::repo::users::pq_keys(&state.db, user_id)
+        .await?
+        .ok_or_else(|| crate::error::bad("publish your post-quantum keys first"))?
+        .ml_dsa_public)
+}
+
+/// The key to check a signature's second half with, when one came
+/// ([`stored_ml_dsa`]). Without one, Ed25519 alone, even for an account
+/// with post-quantum keys: where only the server knows them, a missing half
+/// is refused only from the next release on (#84).
+pub(crate) async fn ml_dsa_if_signed(
+    state: &AppState,
+    user_id: &str,
+    pq_signature: Option<&[u8]>,
+) -> crate::error::AppResult<Option<Vec<u8>>> {
+    match pq_signature {
+        Some(_) => Ok(Some(stored_ml_dsa(state, user_id).await?)),
+        None => Ok(None),
+    }
+}
+
 async fn api_not_found() -> AppError {
     AppError::NotFound
 }

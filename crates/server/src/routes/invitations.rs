@@ -34,16 +34,6 @@ use crate::state::AppState;
 
 const MAX_SIGNATURE_BYTES: usize = 64;
 
-/// The caller's ML-DSA key as stored, to check the second half of their
-/// signature with (#79): one they send without having published their
-/// post-quantum keys is refused.
-async fn stored_ml_dsa(state: &AppState, user_id: &str) -> AppResult<Vec<u8>> {
-    Ok(repo::users::pq_keys(&state.db, user_id)
-        .await?
-        .ok_or_else(|| bad("publish your post-quantum keys first"))?
-        .ml_dsa_public)
-}
-
 fn terms(i: &Invitation) -> Option<Terms<'_>> {
     Some(Terms {
         id: &i.id,
@@ -255,10 +245,7 @@ pub async fn create(
         .ok_or_else(|| conflict("set up encryption first"))?
         .verify()
         .map_err(|_| conflict("your account key doesn't verify"))?;
-    let ml_dsa = match &req.pq_signature {
-        Some(_) => Some(stored_ml_dsa(&state, &who.user_id).await?),
-        None => None,
-    };
+    let ml_dsa = super::ml_dsa_if_signed(&state, &who.user_id, req.pq_signature.as_deref()).await?;
     if req.signature.len() != MAX_SIGNATURE_BYTES
         || !invitation::verify(
             &key,
@@ -447,10 +434,7 @@ pub async fn accept(
         .verify()
         .map_err(|_| conflict("your account key doesn't verify"))?;
     let t = terms(&i).ok_or_else(|| bad("malformed invitation"))?;
-    let ml_dsa = match &req.pq_signature {
-        Some(_) => Some(stored_ml_dsa(&state, &who.user_id).await?),
-        None => None,
-    };
+    let ml_dsa = super::ml_dsa_if_signed(&state, &who.user_id, req.pq_signature.as_deref()).await?;
     if req.signature.len() != MAX_SIGNATURE_BYTES
         || !invitation::verify_acceptance(
             &key,
@@ -529,7 +513,7 @@ pub async fn set_pq_signature(
         .ok_or_else(|| conflict("set up encryption first"))?
         .verify()
         .map_err(|_| conflict("your account key doesn't verify"))?;
-    let ml_dsa = stored_ml_dsa(&state, &who.user_id).await?;
+    let ml_dsa = super::stored_ml_dsa(&state, &who.user_id).await?;
     let t = terms(&i).ok_or_else(|| bad("malformed invitation"))?;
     let ok = if inviter {
         invitation::verify(

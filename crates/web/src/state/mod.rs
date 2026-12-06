@@ -883,6 +883,14 @@ impl Core {
         self.role(vault).is_some_and(|r| r.can_administer())
     }
 
+    /// Whether the server is still sending what changed in the vault while
+    /// this app didn't have it (its subscription hasn't said `synced`): a
+    /// note may lack edits that are on their way, and so would a copy of it
+    /// made now. Offline, it isn't: a copy has what is here.
+    pub fn catching_up(&self, vault: &str) -> bool {
+        self.awaiting.contains(&(vault.to_string(), None))
+    }
+
     pub fn ensure_note_loaded(&mut self, vault: &str, note: &str) {
         if let Some(r) = self.replicas.get_mut(vault) {
             r.notes.entry(note.to_string()).or_insert_with(NoteDoc::new);

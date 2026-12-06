@@ -1284,6 +1284,39 @@ BLOCKABLE_SOCKETS = """
 """
 
 
+# Holds the server's `synced` messages (a vault's catch-up is over) from the
+# start; everything else arrives. window.__holdOnly(id) hands over those of
+# other vaults than `id` (and lets theirs through from then on),
+# window.__release() all of them.
+HOLD_SYNCED = """
+(() => {
+  const W = window.WebSocket;
+  window.__holding = true;
+  window.__held = [];
+  const holds = m => m.type === 'synced' && (window.__holding === true || window.__holding === m.vault_id);
+  window.WebSocket = class extends W {
+    set onmessage(f) {
+      super.onmessage = f && (e => {
+        if (window.__holding && typeof e.data === 'string' && holds(JSON.parse(e.data))) {
+          window.__held.push([f, e]);
+          return;
+        }
+        f(e);
+      });
+    }
+    get onmessage() { return super.onmessage; }
+  };
+  const hand_over = () => {
+    const held = window.__held;
+    window.__held = [];
+    held.forEach(([f, e]) => holds(JSON.parse(e.data)) ? window.__held.push([f, e]) : f(e));
+  };
+  window.__holdOnly = id => { window.__holding = id; hand_over(); };
+  window.__release = () => { window.__holding = false; hand_over(); };
+})();
+"""
+
+
 def set_offline(b, offline):
     """Cut this browser off the network (ChromeDriver's network conditions), or reconnect it."""
     if offline:
@@ -2974,6 +3007,61 @@ def test_duplicate(env):
         note_in("Trips", "Aardvark")
         order(["Bravo", "Bravo 2", "Alpha", "Alpha 2", "Aardvark"], "the copy still after Alpha")
         check(True, "and stays there when other notes come")
+        check(not severe_logs(b), "no browser errors")
+    finally:
+        b.close()
+
+
+def test_copies_wait_for_catch_up(env):
+    b = Browser()
+    row = "Array.from(document.querySelectorAll('.tree-row')).find(r => r.querySelector('.name')?.textContent === arguments[0])"
+    def menu(item):
+        b.context_click(b.js("return " + row + ".querySelector('.tree-item')", "Trip"))
+        b.click_el(b.find_text(".tree-menu button", item, 5))
+    def toast(text):
+        b.wait("return Array.from(document.querySelectorAll('.toast')).some(t => t.textContent.includes(arguments[0]))", 10, "the toast", text)
+    try:
+        signup(b, uniq("cato"))
+        new_note(b, "Trip", "Pack the tent")
+        b.click(".vault-btn")
+        b.click_el(b.find_text(".vault-menu button", "New vault"))
+        b.type(".modal input", "Archive")
+        b.click(".modal button[type=submit]")
+        b.find_text(".page-head h1", "Archive", 15)
+        b.click(".vault-btn")
+        b.click_el(b.find_text(".vault-menu button", "My notes", 10))
+        b.find_text(".page-head h1", "My notes", 15)
+        b.wait("return !!" + row, 10, "Trip in the tree", "Trip")
+        # Opened again: the server hasn't said yet that it sent everything.
+        cdp(b, "Page.addScriptToEvaluateOnNewDocument", {"source": HOLD_SYNCED})
+        b.go(b.js("return location.href"))
+        here = b.js("return location.pathname.split('/')[2]")
+        b.wait("return !!" + row + " && window.__held?.some(([f, e]) => JSON.parse(e.data).vault_id === arguments[1])", 20,
+               "Trip in the tree, its vault catching up", "Trip", here)
+        # The other vaults have caught up.
+        b.js("window.__holdOnly(arguments[0])", here)
+        menu("Duplicate")
+        toast("hasn't all arrived")
+        check(not b.js("return !!" + row, "Trip 2"), "no copy is made while its vault is catching up")
+        for _ in range(20):
+            menu("Move to vault")
+            b.find(".modal .mtv-name", 5)
+            if b.js("return Array.from(document.querySelectorAll('.mtv-vault option')).map(o => o.textContent)") == ["Archive"]:
+                break
+            b.chord(KEYS["escape"])
+            b.wait("return !document.querySelector('.modal')", 5, "the dialog closes")
+            time.sleep(0.5)
+        b.wait("return !document.querySelector('.modal button[type=submit]').disabled", 5, "Archive offered")
+        b.click(".modal button[type=submit]")
+        toast("hasn't arrived")
+        check(b.js("return !!document.querySelector('.modal') && !!" + row, "Trip"), "nor moved to another vault")
+        b.chord(KEYS["escape"])
+        b.wait("return !document.querySelector('.modal')", 5, "the dialog closes")
+        # Caught up, it can.
+        b.js("window.__release()")
+        menu("Duplicate")
+        b.wait("return !!" + row, 10, "the copy", "Trip 2")
+        check(True, "once it has caught up, it can")
         check(not severe_logs(b), "no browser errors")
     finally:
         b.close()
@@ -4951,7 +5039,7 @@ def test_post_quantum_upgrade(env):
         d.close()
 
 
-TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_post_quantum_upgrade, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_new_page_at_top, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_tree_menu, test_duplicate, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
+TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_post_quantum_upgrade, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_new_page_at_top, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_tree_menu, test_duplicate, test_copies_wait_for_catch_up, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
 
 
 def main():

@@ -1712,9 +1712,8 @@ pub fn duplicate(vault: &str, id: &str) {
         _ => return,
     }
     let copy = step(|c| {
-        // All of it, or the copy would lack what hasn't arrived yet: no
-        // catch-up still under way (offline, it copies what is here).
-        if c.awaiting.contains(&(vault.to_string(), None)) {
+        // All of it, or the copy would lack what hasn't arrived yet.
+        if c.catching_up(vault) {
             return None;
         }
         let r = c.replicas.get(vault)?;
@@ -2385,11 +2384,14 @@ pub async fn move_to_vault(
     if from == to {
         return Err("Pick another vault.".into());
     }
-    let (writable, into_quick, online) = step(|c| {
+    let (writable, into_quick, online, catching_up) = step(|c| {
         (
             c.can_write(from) && c.can_write(to),
             c.is_quick_notes(to),
             c.socket.as_ref().is_some_and(|s| s.is_ready()),
+            // The copy would lack edits on their way; and its name is
+            // picked among what the other vault has.
+            c.catching_up(from) || c.catching_up(to),
         )
     });
     if !writable || into_quick {
@@ -2397,6 +2399,11 @@ pub async fn move_to_vault(
     }
     if !online {
         return Err("Moving to another vault needs the server: try again once online.".into());
+    }
+    if catching_up {
+        return Err(
+            "Some of it hasn't arrived from the server yet: try again in a moment.".to_string(),
+        );
     }
     let plan = step(|c| match c.replicas.get(from) {
         Some(r) => moving::plan(r, what),

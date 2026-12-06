@@ -217,6 +217,16 @@ pub fn server_takes_hybrid(seen: &mut bool, listed: bool) -> Result<bool, Hybrid
     }
 }
 
+/// `bodies` ([`pq_keys_entries`]) split into those giving an owner of the
+/// vault their keys, and the rest: an owner's keys go into the log only once
+/// every grant of the vault's shared notes has both halves (people a note
+/// is shared with need them from then on), the others' whenever.
+pub fn owners_keys_apart(log: &LogState, bodies: Vec<LogBody>) -> (Vec<LogBody>, Vec<LogBody>) {
+    bodies
+        .into_iter()
+        .partition(|b| b.subject().is_some_and(|u| log.is_owner(u)))
+}
+
 /// What an owner's app writes into a vault's membership log (#79): a
 /// `PqKeys` entry for each person `log` lists without post-quantum keys
 /// ([`LogState::lacking_pq`]), its own (`me`, with `account`'s keys) first,

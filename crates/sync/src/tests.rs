@@ -987,12 +987,14 @@ mod invitations {
         let (epoch, key) = note.current().unwrap();
         assert!(notekpr_core::memberlog::verify_note_grant(
             &alice.public(),
+            None,
             &inv.vault_id,
             "n1",
             "bob",
             epoch,
             key,
-            req.envelope.signature.as_deref().unwrap()
+            req.envelope.signature.as_deref().unwrap(),
+            None,
         ));
         let mut entries = log.entries.clone();
         entries.push(req.log_entry.unwrap());
@@ -1347,5 +1349,65 @@ mod pq_keys {
         assert!(then.pq_signature.is_some());
         log.accept(own).unwrap();
         log.accept(then).unwrap();
+    }
+
+    /// Grants signed again go in batches that fit a request's 1 MiB, both
+    /// halves each, with ids as long as the server's.
+    #[test]
+    fn a_batch_of_grants_fits_a_request() {
+        use crate::members::GRANTS_PER_REQUEST;
+        use notekpr_core::protocol::{GrantSignature, SignGrantsRequest};
+        let id = "x".repeat(36);
+        let grants = (0..GRANTS_PER_REQUEST)
+            .map(|_| GrantSignature {
+                user_id: id.clone(),
+                epoch: u32::MAX,
+                signature: vec![0xff; 64],
+                pq_signature: Some(vec![0xff; notekpr_core::crypto::ML_DSA_SIGNATURE_LEN]),
+            })
+            .collect();
+        let body = serde_json::to_vec(&SignGrantsRequest { grants }).unwrap();
+        assert!(body.len() < 1024 * 1024 * 9 / 10, "{} bytes", body.len());
+    }
+
+    /// An owner's keys go into the log only once every grant has both
+    /// halves: they're told apart from the others'.
+    #[test]
+    fn owners_keys_are_told_apart() {
+        use notekpr_core::memberlog::{LogBody, LogEntry, LogMember, LogState, key_commitment};
+        use notekpr_core::protocol::Role;
+        let (alice, bob) = (AccountSecret::generate(), AccountSecret::generate());
+        let first = LogEntry::sign(
+            &alice,
+            "alice",
+            "v",
+            None,
+            LogBody::Checkpoint {
+                members: vec![
+                    LogMember::new("alice", Role::Owner, &alice.public()),
+                    LogMember::new("bob", Role::Editor, &bob.public()),
+                ],
+                epoch: 1,
+                key_commit: key_commitment("v", 1, &keys::VaultKey::generate()),
+            },
+            1,
+        );
+        let state = LogState::verify("v", &alice.public(), &[first]).unwrap();
+        let mut pins = BTreeMap::new();
+        let shown = [(
+            "bob".to_string(),
+            AccountPqKeys::new("bob", bob.sign_pq_keys("bob")),
+        )]
+        .into_iter()
+        .collect();
+        let (bodies, _) = pq::pq_keys_entries(&state, "alice", &alice, &shown, &mut pins);
+        let (owners, others) = pq::owners_keys_apart(&state, bodies);
+        let who = |b: &[LogBody]| {
+            b.iter()
+                .filter_map(|b| b.subject().map(str::to_string))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(who(&owners), vec!["alice"]);
+        assert_eq!(who(&others), vec!["bob"]);
     }
 }

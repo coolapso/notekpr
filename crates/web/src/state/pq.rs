@@ -41,10 +41,19 @@ pub(crate) fn takes_kem(c: &mut Core) -> Result<bool, String> {
 /// post-quantum keys only then, and the server takes an entry with them
 /// only once it has them). Once one of the person's apps saw them listed
 /// (`hybrid_seen`), a server that stops is refused: an older one would
-/// store entries without their second half. Not known yet: not used.
+/// store entries without their second half. Not known yet: not used — or,
+/// once one of the person's apps saw them, wait (nothing signed with
+/// Ed25519 alone meanwhile).
 pub(crate) fn takes_hybrid(c: &mut Core) -> Result<bool, String> {
     let Some(info) = ui().server.get_untracked() else {
-        return Ok(false);
+        return if c.prefs.hybrid_seen {
+            Err(
+                "The server isn't answering what it takes yet; please try again in a moment."
+                    .into(),
+            )
+        } else {
+            Ok(false)
+        };
     };
     let kem = takes_kem(c)?;
     let mut seen = c.prefs.hybrid_seen;

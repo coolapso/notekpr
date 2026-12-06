@@ -36,6 +36,7 @@ pub async fn vault_keys(db: &Db, vault_id: &str, user_id: &str) -> AppResult<Vau
         envelope: r.get("envelope"),
         signature: None,
         signed_by: None,
+        pq_signature: None,
     })
     .collect();
     let chain =
@@ -194,14 +195,14 @@ pub async fn document_keys(
     let Some((Some(epoch), meta)) = row else {
         return Err(AppError::NotFound);
     };
-    let envelopes = sqlx::query("SELECT epoch, envelope, signature, signed_by FROM object_keys WHERE vault_id = ? AND object_id = ? AND user_id = ? ORDER BY epoch")
+    let envelopes = sqlx::query("SELECT epoch, envelope, signature, pq_signature, signed_by FROM object_keys WHERE vault_id = ? AND object_id = ? AND user_id = ? ORDER BY epoch")
         .bind(vault_id)
         .bind(object_id)
         .bind(user_id)
         .fetch_all(db)
         .await?
         .iter()
-        .map(|r| KeyEnvelope { user_id: user_id.to_string(), epoch: r.get::<i64, _>("epoch") as u32, envelope: r.get("envelope"), signature: r.get("signature"), signed_by: r.get("signed_by") })
+        .map(|r| KeyEnvelope { user_id: user_id.to_string(), epoch: r.get::<i64, _>("epoch") as u32, envelope: r.get("envelope"), signature: r.get("signature"), pq_signature: r.get("pq_signature"), signed_by: r.get("signed_by") })
         .collect();
     // Recipients: links within the shared epochs only (sharing started with
     // a key that has no link to the note's earlier, private keys). Members:
@@ -227,6 +228,7 @@ pub async fn document_keys(
                 envelope: r.get("envelope"),
                 signature: None,
                 signed_by: None,
+                pq_signature: None,
             })
             .collect();
         let shared = !super::shares::recipients(db, vault_id, object_id, 0)
@@ -358,8 +360,10 @@ pub async fn has_document_key(
 }
 
 /// Store an owner's grant signature for someone's key of a note (not for
-/// the members' copy, `user_id = ''`), and which owner signed it. Returns
-/// whether such a key exists.
+/// the members' copy, `user_id = ''`), its second half if any (#79; none
+/// clears one there was), and which owner signed it. Returns whether such
+/// a key exists.
+#[allow(clippy::too_many_arguments)]
 pub async fn set_grant_signature(
     db: impl SqliteExecutor<'_>,
     vault_id: &str,
@@ -367,12 +371,14 @@ pub async fn set_grant_signature(
     user_id: &str,
     epoch: i64,
     signature: &[u8],
+    pq_signature: Option<&[u8]>,
     signer: &str,
 ) -> AppResult<bool> {
     let r = sqlx::query(
-        "UPDATE object_keys SET signature = ?, signed_by = ? WHERE vault_id = ? AND object_id = ? AND user_id = ? AND epoch = ? AND user_id != ''",
+        "UPDATE object_keys SET signature = ?, pq_signature = ?, signed_by = ? WHERE vault_id = ? AND object_id = ? AND user_id = ? AND epoch = ? AND user_id != ''",
     )
     .bind(signature)
+    .bind(pq_signature)
     .bind(signer)
     .bind(vault_id)
     .bind(object_id)

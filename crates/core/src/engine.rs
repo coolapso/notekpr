@@ -468,6 +468,7 @@ pub fn new_vault(
             envelope,
             signature: None,
             signed_by: None,
+            pq_signature: None,
         },
         log_entry: Some(log_entry),
         signed_from_start: Some(signed_from_start),
@@ -532,6 +533,7 @@ pub fn share_envelope(
         )?,
         signature: None,
         signed_by: None,
+        pq_signature: None,
     })
 }
 
@@ -583,6 +585,7 @@ pub fn rotate(
             )?,
             signature: None,
             signed_by: None,
+            pq_signature: None,
         });
     }
     let chain_link = keys::encrypt_chain_link(&new, new_epoch, &old, ring.vault_id());
@@ -830,11 +833,6 @@ pub fn object_keyring_for_member(
     Some(ring)
 }
 
-/// Document keyring of a note shared with us individually.
-/// With `owner` (the vault owner's key, as pinned): only the newest key
-/// given to us is used, and only if the owner signed giving it to us; older
-/// ones follow from the key chain. So a server can't hand us a key of its
-/// own. Without: every envelope as is (tests, older owners).
 /// Who signed giving `user_id` the newest key of a note shared with them:
 /// an owner of its vault, as the server says (older servers don't: then
 /// `None`, and it was the vault's owner).
@@ -847,12 +845,20 @@ pub fn grant_signer<'a>(r: &'a ObjectKeysResponse, user_id: &str) -> Option<&'a 
         .as_deref()
 }
 
+/// Document keyring of a note shared with us individually.
+/// With `owner` (the key of the owner who signed it, as an owner proof
+/// shows and pinned, and their post-quantum keys if the proof gives them):
+/// only the newest key given to us is used, and only if that owner signed
+/// giving it to us — with both halves where their post-quantum keys are
+/// known (#79); older ones follow from the key chain. So a server can't
+/// hand us a key of its own. Without: every envelope as is (tests, older
+/// owners).
 pub fn object_keyring_for_recipient(
     account: &AccountSecret,
     user_id: &str,
     vault_id: &str,
     r: &ObjectKeysResponse,
-    owner: Option<&AccountPublic>,
+    owner: Option<(&AccountPublic, Option<&AccountPq>)>,
 ) -> Result<VaultKeyring> {
     let scope = keys::object_scope(vault_id, &r.object_id);
     let mut ring = VaultKeyring::new(vault_id);
@@ -870,18 +876,20 @@ pub fn object_keyring_for_recipient(
                 );
             }
         }
-        Some(owner) => {
+        Some((owner, pq)) => {
             if let Some(e) = mine.iter().max_by_key(|e| e.epoch) {
                 let k = keys::unwrap_vault_key(account, &e.envelope, &scope, e.epoch, user_id)?;
                 let confirmed = e.signature.as_deref().is_some_and(|sig| {
                     memberlog::verify_note_grant(
                         owner,
+                        pq.map(|p| p.ml_dsa_public.as_slice()),
                         vault_id,
                         &r.object_id,
                         user_id,
                         e.epoch,
                         &k,
                         sig,
+                        e.pq_signature.as_deref(),
                     )
                 });
                 if !confirmed {
@@ -1077,6 +1085,7 @@ pub fn rotate_object_key(
             )?,
             signature: None,
             signed_by: None,
+            pq_signature: None,
         });
     }
     let mut next = doc_ring.clone();
@@ -1127,6 +1136,7 @@ pub fn object_share_envelope(
         )?,
         signature: None,
         signed_by: None,
+        pq_signature: None,
     })
 }
 

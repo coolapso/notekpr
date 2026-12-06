@@ -282,6 +282,7 @@ async fn a_note_s_recipient_replaces_their_boxes_and_keeps_the_grant() {
                         epoch,
                         key,
                     ),
+                    pq_signature: None,
                 }],
             },
         )
@@ -321,7 +322,7 @@ async fn a_note_s_recipient_replaces_their_boxes_and_keeps_the_grant() {
         &bob.id,
         &v,
         &after,
-        Some(&alice.account.public()),
+        Some((&alice.account.public(), None)),
     )
     .unwrap();
     assert_eq!(got.get(epoch).unwrap().0, key.0);

@@ -36,6 +36,14 @@ use crate::sync;
 const MAX_META_BYTES: usize = 16 * 1024;
 const MAX_ENVELOPE_BYTES: usize = 1024;
 
+/// A grant signature is Ed25519's 64 bytes, and its second half, if any,
+/// ML-DSA-87's (#79). The server stores them; the people a note is shared
+/// with check them.
+fn grant_signatures_fit(signature: &[u8], pq_signature: Option<&[u8]>) -> bool {
+    signature.len() == 64
+        && pq_signature.is_none_or(|pq| pq.len() == notekpr_core::crypto::ML_DSA_SIGNATURE_LEN)
+}
+
 fn epoch_of(b: &[u8]) -> AppResult<u32> {
     notekpr_core::crypto::sym_epoch(b).map_err(|_| bad("malformed ciphertext"))
 }
@@ -359,8 +367,20 @@ pub(crate) async fn apply_key_change(
         )
         .await?;
         if let Some(sig) = &e.signature {
-            repo::keys::set_grant_signature(&mut **tx, v, o, &e.user_id, epoch, sig, &who.user_id)
-                .await?;
+            if !grant_signatures_fit(sig, e.pq_signature.as_deref()) {
+                return Err(bad("invalid grant signatures"));
+            }
+            repo::keys::set_grant_signature(
+                &mut **tx,
+                v,
+                o,
+                &e.user_id,
+                epoch,
+                sig,
+                e.pq_signature.as_deref(),
+                &who.user_id,
+            )
+            .await?;
         }
     }
     if let Some(link) = &req.chain_link {
@@ -466,7 +486,12 @@ pub async fn sign_grants(
 ) -> AppResult<StatusCode> {
     who.require_human()?;
     access::require_owner(&state.db, &v, &who.user_id).await?;
-    if req.grants.len() > 1000 || req.grants.iter().any(|g| g.signature.len() != 64) {
+    if req.grants.len() > 1000
+        || req
+            .grants
+            .iter()
+            .any(|g| !grant_signatures_fit(&g.signature, g.pq_signature.as_deref()))
+    {
         return Err(bad("invalid grant signatures"));
     }
     let _w = state.write_lock.lock().await?;
@@ -480,6 +505,7 @@ pub async fn sign_grants(
             &g.user_id,
             g.epoch as i64,
             &g.signature,
+            g.pq_signature.as_deref(),
             &who.user_id,
         )
         .await?
@@ -556,6 +582,7 @@ pub async fn list(
             has_current_key: r.has_current_key,
             key_signed: r.key_signed,
             signed_by: r.signed_by,
+            key_pq_signed: r.key_pq_signed,
         });
     }
     Ok(Json(out))
@@ -646,8 +673,20 @@ pub async fn add(
     )
     .await?;
     if let Some(sig) = &env.signature {
-        repo::keys::set_grant_signature(&mut *tx, &v, &o, &req.user_id, cur, sig, &who.user_id)
-            .await?;
+        if !grant_signatures_fit(sig, env.pq_signature.as_deref()) {
+            return Err(bad("invalid grant signatures"));
+        }
+        repo::keys::set_grant_signature(
+            &mut *tx,
+            &v,
+            &o,
+            &req.user_id,
+            cur,
+            sig,
+            env.pq_signature.as_deref(),
+            &who.user_id,
+        )
+        .await?;
     }
     member_log::check_and_append(
         &mut tx,
@@ -700,6 +739,7 @@ pub async fn add(
         has_current_key: true,
         key_signed: false,
         signed_by: None,
+        key_pq_signed: false,
     };
     Ok((StatusCode::CREATED, Json(info)))
 }

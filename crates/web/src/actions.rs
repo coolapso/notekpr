@@ -824,7 +824,9 @@ async fn prepare_rotation_once(
         for o in &mut req.objects {
             o.update.without = recipients_out.remove(&o.object_id).unwrap_or_default();
         }
-        // Every note's new key for the people it is shared with.
+        // Every note's new key for the people it is shared with — never
+        // with Ed25519 alone to a server that stopped taking both halves.
+        let hybrid = state::pq::takes_hybrid(c)?;
         if let Some(a) = &c.account {
             for o in &mut req.objects {
                 if let Some(next) = rings.get(&o.object_id) {
@@ -834,6 +836,7 @@ async fn prepare_rotation_once(
                         &o.object_id,
                         next,
                         &mut o.update.envelopes,
+                        hybrid,
                     );
                 }
             }
@@ -1020,6 +1023,7 @@ pub async fn share_note(
     check_trust(user)?;
     ensure_note_key(vault, note).await?;
     let kem = state::pq::kem_keys(Some(vault), &[], std::slice::from_ref(user)).await?;
+    let hybrid = step(state::pq::takes_hybrid)?;
     let env = step(|c| {
         let ring = c.replicas.get(vault)?.doc_keys.get(note)?;
         let account = c.account.as_ref()?;
@@ -1027,7 +1031,7 @@ pub async fn share_note(
         Some(
             engine::object_share_envelope(ring, note, user, &kem.kem).map(|env| {
                 let mut env = [env];
-                notekpr_sync::members::sign_grants(account, vault, note, ring, &mut env);
+                notekpr_sync::members::sign_grants(account, vault, note, ring, &mut env, hybrid);
                 let [env] = env;
                 env
             }),
@@ -1462,6 +1466,7 @@ async fn note_rotation(
     let (users, out): (Vec<PublicUser>, Vec<PublicUser>) =
         users.into_iter().partition(|u| !kem.refuses(&u.id));
     changed.extend(out);
+    let hybrid = step(state::pq::takes_hybrid)?;
     let made = step(|c| {
         let r = c.replicas.get(vault)?;
         let ring = r.doc_keys.get(note)?;
@@ -1470,7 +1475,14 @@ async fn note_rotation(
         let made = engine::rotate_object_key(&r.keyring, ring, note, &meta, &users, &kem.kem);
         Some(made.map(|(next, mut req)| {
             if let Some(a) = &c.account {
-                notekpr_sync::members::sign_grants(a, vault, note, &next, &mut req.envelopes);
+                notekpr_sync::members::sign_grants(
+                    a,
+                    vault,
+                    note,
+                    &next,
+                    &mut req.envelopes,
+                    hybrid,
+                );
             }
             (next, req)
         }))

@@ -196,7 +196,7 @@ primitives. Formats:
   domain-separated statements (account key self-signature, device approval,
   recovery-key rotation). Accounts also have an ML-DSA-87 key, which with
   the Ed25519 key signs the account's KEM key. Where a signature decides
-  who gets a key — the membership log so far — it is hybrid once the
+  who gets a key — the membership log, note-key grants — it is hybrid once the
   verifier knows the signer's ML-DSA key: ML-DSA-87 over the same statement
   beside the Ed25519 signature, and it counts only if both verify
   (protocol.md §4.1).
@@ -311,7 +311,10 @@ primitives. Formats:
   every key). Without that proof, no key counts (an owner's app signs again
   a key given by someone no longer an owner). Which owner signed is then no
   longer the server's word, though it could still show one removed since
-  (residual risks, 7).
+  (residual risks, 7). The grant is a hybrid signature where the proof
+  gives the signer's post-quantum keys (always in a vault made from 1.3.0
+  on), so forging Ed25519 doesn't give them a key; the keys the proof gives
+  are checked against the ones their apps pinned.
 * **Rolls back or rewrites the membership log?** Clients remember the last
   entry they verified; a log that no longer contains it is a security error.
   The person's synced settings carry it to their other apps, new ones too,
@@ -862,8 +865,10 @@ browser. What it adds to the above:
    never opens notekpr again and has no post-quantum keys (entries forged
    in their name still verify, until they're removed or demoted); a log
    shown for the first time (a new member trusts whoever made the vault, as
-   in 1); grants, invitations and device approvals, still signed with
-   Ed25519 alone; and who wrote what — updates, snapshots, comments and
+   in 1); a grant from an owner whose keys the proof doesn't show, in a
+   vault from before (such a proof can leave them out, protocol.md §5.1);
+   invitations and device approvals, still signed with Ed25519 alone; and
+   who wrote what — updates, snapshots, comments and
    public links stay Ed25519, so someone who holds a key but may not write
    could, with the server, pass off writing as a writer's. The hybrid
    signatures protect who gets keys, not who wrote what.

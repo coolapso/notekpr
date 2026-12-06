@@ -468,27 +468,51 @@ pub fn sign_key_update(
 }
 
 /// Owner: sign giving each of `envelopes` its note key (taken from `ring`,
-/// the note's keyring), so the people it is shared with can check it.
+/// the note's keyring), so the people it is shared with can check it — with
+/// both halves when `hybrid` (the server takes hybrid signatures, #79).
 pub fn sign_grants(
     owner: &AccountSecret,
     vault_id: &str,
     object_id: &str,
     ring: &VaultKeyring,
     envelopes: &mut [KeyEnvelope],
+    hybrid: bool,
 ) {
     for e in envelopes {
         if let Some(k) = ring.get(e.epoch) {
-            e.signature = Some(memberlog::sign_note_grant(
-                owner, vault_id, object_id, &e.user_id, e.epoch, k,
-            ));
+            let (sig, pq) = grant(owner, vault_id, object_id, &e.user_id, e.epoch, k, hybrid);
+            e.signature = Some(sig);
+            e.pq_signature = pq;
         }
+    }
+}
+
+/// One grant signature, and its second half when `hybrid`.
+fn grant(
+    owner: &AccountSecret,
+    vault_id: &str,
+    object_id: &str,
+    user_id: &str,
+    epoch: u32,
+    key: &notekpr_core::keys::VaultKey,
+    hybrid: bool,
+) -> (Vec<u8>, Option<Vec<u8>>) {
+    if hybrid {
+        let s = memberlog::sign_note_grant_hybrid(owner, vault_id, object_id, user_id, epoch, key);
+        (s.signature, Some(s.pq_signature))
+    } else {
+        let s = memberlog::sign_note_grant(owner, vault_id, object_id, user_id, epoch, key);
+        (s, None)
     }
 }
 
 /// Owner: grant signatures for the people a note is shared with whose
 /// current key carries none yet (shared before grants were signed), or one
 /// by someone `log` no longer has as an owner (their apps take a key only
-/// from an owner), as far as `log` has it shared with them.
+/// from an owner), or — with `hybrid`, the server taking hybrid signatures
+/// (#79) — one without its second half, which their apps require once an
+/// owner proof gives the signer's post-quantum keys; as far as `log` has it
+/// shared with them.
 pub fn missing_grant_signatures(
     owner: &AccountSecret,
     log: &MemberLog,
@@ -496,6 +520,7 @@ pub fn missing_grant_signatures(
     object_id: &str,
     ring: &VaultKeyring,
     shares: &[ObjectShareInfo],
+    hybrid: bool,
 ) -> Vec<GrantSignature> {
     let Some((epoch, key)) = ring.current() else {
         return vec![];
@@ -507,18 +532,26 @@ pub fn missing_grant_signatures(
                 (Some(st), Some(by)) => !st.is_owner(by),
                 _ => false,
             };
-            s.has_current_key && (!s.key_signed || by_former_owner)
+            let lacks_pq = hybrid && !s.key_pq_signed;
+            s.has_current_key && (!s.key_signed || by_former_owner || lacks_pq)
         })
         .filter(|s| log.vouches_for_share(object_id, s))
-        .map(|s| GrantSignature {
-            user_id: s.user.id.clone(),
-            epoch,
-            signature: memberlog::sign_note_grant(
-                owner, vault_id, object_id, &s.user.id, epoch, key,
-            ),
+        .map(|s| {
+            let (signature, pq_signature) =
+                grant(owner, vault_id, object_id, &s.user.id, epoch, key, hybrid);
+            GrantSignature {
+                user_id: s.user.id.clone(),
+                epoch,
+                signature,
+                pq_signature,
+            }
         })
         .collect()
 }
+
+/// The most grant signatures one `PUT …/keys/signatures` carries: with both
+/// halves (~6.3 KB of JSON each), well inside its 1 MiB.
+pub const GRANTS_PER_REQUEST: usize = 100;
 
 /// The entry for sharing a note with someone (their key pinned).
 pub fn share(object_id: &str, user_id: &str, role: Role, key: &AccountPublic) -> LogBody {
@@ -738,6 +771,7 @@ mod tests {
             has_current_key: false,
             key_signed: false,
             signed_by: None,
+            key_pq_signed: false,
         };
         // Before the log, the server's word (vaults from before it).
         assert!(MemberLog::default().vouches_for_share("n", &share_of(&eve, Role::Viewer)));
@@ -797,9 +831,18 @@ mod tests {
             has_current_key: true,
             key_signed: signed_by.is_some(),
             signed_by: signed_by.map(str::to_string),
+            key_pq_signed: false,
         };
         let missing = |log: &MemberLog, signed_by| {
-            missing_grant_signatures(&alice.secret, log, "v", "n", &ring, &[carols(signed_by)])
+            missing_grant_signatures(
+                &alice.secret,
+                log,
+                "v",
+                "n",
+                &ring,
+                &[carols(signed_by)],
+                false,
+            )
         };
         assert!(missing(&log, Some("bob")).is_empty());
         assert!(missing(&log, Some("alice")).is_empty());
@@ -818,6 +861,48 @@ mod tests {
         assert_eq!(again.len(), 1);
         assert_eq!(again[0].user_id, "carol");
         assert!(missing(&log, Some("alice")).is_empty());
+
+        // With the server taking hybrid signatures (#79): a grant without
+        // its second half is signed again, with both, which check out with
+        // the owner's ML-DSA key; one with both isn't.
+        let lacking = carols(Some("alice"));
+        let signed =
+            missing_grant_signatures(&alice.secret, &log, "v", "n", &ring, &[lacking], true);
+        assert_eq!(signed.len(), 1);
+        let (epoch, key) = ring.current().unwrap();
+        let ml_dsa = alice.secret.pq_public().ml_dsa_public;
+        assert!(memberlog::verify_note_grant(
+            &anchor,
+            Some(&ml_dsa),
+            "v",
+            "n",
+            "carol",
+            epoch,
+            key,
+            &signed[0].signature,
+            signed[0].pq_signature.as_deref(),
+        ));
+        let both = ObjectShareInfo {
+            key_pq_signed: true,
+            ..carols(Some("alice"))
+        };
+        assert!(
+            missing_grant_signatures(&alice.secret, &log, "v", "n", &ring, &[both], true)
+                .is_empty()
+        );
+        // And `sign_grants` signs both halves then too.
+        let mut env = [KeyEnvelope {
+            user_id: "carol".into(),
+            epoch,
+            envelope: vec![],
+            signature: None,
+            pq_signature: None,
+            signed_by: None,
+        }];
+        sign_grants(&alice.secret, "v", "n", &ring, &mut env, true);
+        assert!(env[0].pq_signature.is_some());
+        sign_grants(&alice.secret, "v", "n", &ring, &mut env, false);
+        assert!(env[0].signature.is_some() && env[0].pq_signature.is_none());
     }
 
     /// A synced copy of the settings, even one saved as the newest, never
@@ -1130,7 +1215,7 @@ pub fn completion(
                 notekpr_core::engine::object_share_envelope(ring, o, &user, kem)
                     .map_err(|e| NotCompleted::Key(e.to_string()))?,
             ];
-            sign_grants(account, &inv.vault_id, o, ring, &mut env);
+            sign_grants(account, &inv.vault_id, o, ring, &mut env, hybrid);
             let [env] = env;
             Completion::Share {
                 object_id: o.clone(),

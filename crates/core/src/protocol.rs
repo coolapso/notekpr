@@ -685,6 +685,10 @@ pub struct KeyEnvelope {
     /// signature (`memberlog::sign_note_grant`), which they check.
     #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
     pub signature: Option<Vec<u8>>,
+    /// Its ML-DSA-87 half (#79, `memberlog::sign_note_grant_hybrid`):
+    /// required where the owner proof gives the owner's post-quantum keys.
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<Vec<u8>>,
     /// Which owner signed it (from servers; older ones leave it out: the
     /// vault's owner then).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -698,6 +702,10 @@ pub struct GrantSignature {
     pub epoch: u32,
     #[serde(with = "b64")]
     pub signature: Vec<u8>,
+    /// Its ML-DSA-87 half (#79); without, a signature with one is replaced
+    /// by one without.
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<Vec<u8>>,
 }
 
 /// `PUT /vaults/{v}/objects/{o}/keys/signatures` (owner): sign the grants of
@@ -1047,6 +1055,9 @@ pub struct ObjectShareInfo {
     /// ...signed by this owner (older servers leave it out).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_by: Option<String>,
+    /// ...with both halves (#79; older servers leave it out).
+    #[serde(default)]
+    pub key_pq_signed: bool,
 }
 
 /// A note someone shared with the caller individually.

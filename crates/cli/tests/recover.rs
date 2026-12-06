@@ -418,6 +418,7 @@ async fn a_recovery_checks_what_the_apps_check() {
         .unwrap(),
         signature: None,
         signed_by: None,
+        pq_signature: None,
     });
     fv.keys.current_epoch = epoch;
     let mut ring = VaultKeyring::new(&vid);
@@ -479,6 +480,7 @@ async fn a_recovery_checks_what_the_apps_check() {
         .unwrap(),
         signature: None,
         signed_by: None,
+        pq_signature: None,
     });
     let mut ring = VaultKeyring::new(&vid);
     ring.insert(0, fake);
@@ -546,6 +548,7 @@ async fn a_recovery_checks_what_the_apps_check() {
             &fake,
         )),
         signed_by: Some(eve.user_id.clone()),
+        pq_signature: None,
     });
     n.keys.current_epoch = next;
     n.keys.signer_proof.clear();

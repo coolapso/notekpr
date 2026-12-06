@@ -136,7 +136,7 @@ pub async fn share_note(
         let ring = &v.replica.doc_keys[&note_id];
         let mut env = [engine::object_share_envelope(ring, &note_id, &user, &kem)?];
         // Signed by us, so they can tell the key is really ours.
-        members::sign_grants(session.account(), &id, &note_id, ring, &mut env);
+        members::sign_grants(session.account(), &id, &note_id, ring, &mut env, hybrid);
         let [env] = env;
         env
     };
@@ -396,6 +396,7 @@ async fn note_rotation(
     // never to a key that changed since it was pinned: anyone else is left
     // out of the new key (`share-note --accept-new-key` once verified).
     session.reload_member_log(vault).await?;
+    let hybrid = session.hybrid().await?;
     let shares = note_shares(session, id, note_id)
         .await?
         .into_iter()
@@ -429,7 +430,14 @@ async fn note_rotation(
             .unwrap_or_default();
         let (next, mut req) =
             engine::rotate_object_key(&v.replica.keyring, ring, note_id, &meta, &users, &kem)?;
-        members::sign_grants(session.account(), id, note_id, &next, &mut req.envelopes);
+        members::sign_grants(
+            session.account(),
+            id,
+            note_id,
+            &next,
+            &mut req.envelopes,
+            hybrid,
+        );
         req.without = changed.iter().map(|u| u.id.clone()).collect();
         (next, req)
     };
@@ -570,15 +578,17 @@ async fn checked_ring(
                     .entry(vault_id.clone())
                     .or_insert_with(|| proven.root.clone());
             })?;
-            proven.key
+            (proven.key, proven.pq)
         }
     };
+    // Signed by that owner with both halves where the proof gives their
+    // post-quantum keys (#79).
     let ring = engine::object_keyring_for_recipient(
         &session.account,
         &session.user_id,
         vault_id,
         &keys,
-        Some(&signer_key),
+        Some((&signer_key.0, signer_key.1.as_ref())),
     )?;
     Ok((ring, keys))
 }

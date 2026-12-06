@@ -329,3 +329,81 @@ async fn an_export_with_keys_in_its_logs_is_checked_against_pins() {
         got[0].problems
     );
 }
+
+/// A note-key grant's second half (#79): the server stores it beside the
+/// first and gives it to the person the note is shared with, refuses one of
+/// the wrong size, says whether each grant has one, and drops it when the
+/// grant is signed again without.
+#[tokio::test]
+async fn grants_keep_their_second_half() {
+    use notekpr_core::engine;
+    use notekpr_core::memberlog;
+    let srv = start().await;
+    let mut alice = new_user(&srv.base, "alice").await;
+    let rita = new_user(&srv.base, "rita").await;
+    let v = alice.create_vault("Home").await;
+    let ring = share_note(&alice, &v, "n1", &rita).await;
+    let (epoch, key) = ring.current().unwrap();
+    let both = memberlog::sign_note_grant_hybrid(&alice.account, &v, "n1", &rita.id, epoch, key);
+    let path = format!("/vaults/{v}/objects/n1/keys/signatures");
+    let grant = |pq: Option<Vec<u8>>| SignGrantsRequest {
+        grants: vec![GrantSignature {
+            user_id: rita.id.clone(),
+            epoch,
+            signature: both.signature.clone(),
+            pq_signature: pq,
+        }],
+    };
+    let shares = || async {
+        let s: Vec<ObjectShareInfo> = alice
+            .api
+            .get(&format!("/vaults/{v}/objects/n1/shares"))
+            .await;
+        s[0].clone()
+    };
+    assert!(!shares().await.key_pq_signed);
+    // The wrong size: refused.
+    let mut short = both.pq_signature.clone();
+    short.pop();
+    assert_eq!(
+        alice
+            .api
+            .status(Method::PUT, &path, Some(&grant(Some(short))))
+            .await,
+        400
+    );
+    let _: () = alice
+        .api
+        .put(&path, &grant(Some(both.pq_signature.clone())))
+        .await;
+    let s = shares().await;
+    assert!(s.key_signed && s.key_pq_signed);
+    // Rita gets both halves, which check out with Alice's keys.
+    let keys: ObjectKeysResponse = rita.api.get(&format!("/vaults/{v}/objects/n1/keys")).await;
+    let pq = alice.account.pq_public();
+    let got = engine::object_keyring_for_recipient(
+        &rita.account,
+        &rita.id,
+        &v,
+        &keys,
+        Some((&alice.account.public(), Some(&pq))),
+    )
+    .unwrap();
+    assert_eq!(got.get(epoch).unwrap().0, key.0);
+    // Signed again without: gone, and the grant no longer counts where the
+    // owner's keys are known.
+    let _: () = alice.api.put(&path, &grant(None)).await;
+    assert!(!shares().await.key_pq_signed);
+    let keys: ObjectKeysResponse = rita.api.get(&format!("/vaults/{v}/objects/n1/keys")).await;
+    assert!(keys.envelopes.iter().all(|e| e.pq_signature.is_none()));
+    assert!(
+        engine::object_keyring_for_recipient(
+            &rita.account,
+            &rita.id,
+            &v,
+            &keys,
+            Some((&alice.account.public(), Some(&pq))),
+        )
+        .is_err()
+    );
+}

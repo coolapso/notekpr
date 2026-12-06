@@ -319,6 +319,7 @@ impl User {
                         envelope: env,
                         signature: None,
                         signed_by: None,
+                        pq_signature: None,
                     },
                     log_entry: None,
                     signed_from_start: None,
@@ -602,6 +603,7 @@ impl User {
                         envelope: env,
                         signature: None,
                         signed_by: None,
+                        pq_signature: None,
                     }),
                     log_entry: None,
                     invitation_id,
@@ -724,6 +726,7 @@ impl User {
                 .unwrap(),
                 signature: None,
                 signed_by: None,
+                pq_signature: None,
             })
             .collect();
         let without = |ids: Vec<String>| if declare { ids } else { vec![] };

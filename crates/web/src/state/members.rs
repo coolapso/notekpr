@@ -287,39 +287,57 @@ async fn append(vault_id: &str, body: LogBody) -> Result<(), String> {
 /// by someone no longer an owner, so the people they are shared with can
 /// use them.
 pub(super) async fn sign_missing_grants(vault_id: String) {
+    if let Err(e) = sign_missing_grants_now(&vault_id).await {
+        util::warn(&format!("note keys not all signed: {e}"));
+    }
+}
+
+/// [`sign_missing_grants`], saying whether every grant was: an owner's
+/// post-quantum keys go into the log only once (#79).
+async fn sign_missing_grants_now(vault_id: &str) -> Result<(), String> {
+    // Never with Ed25519 alone to a server that stopped taking both halves.
+    let hybrid = step(super::pq::takes_hybrid)?;
     let shared = step(|c| {
         c.replicas
-            .get(&vault_id)
+            .get(vault_id)
             .map(|r| r.shared.clone())
             .unwrap_or_default()
     });
     for note in shared {
-        let Ok(shares) =
-            api::get::<Vec<ObjectShareInfo>>(&format!("/vaults/{vault_id}/objects/{note}/shares"))
-                .await
-        else {
-            continue;
+        let shares = match api::get::<Vec<ObjectShareInfo>>(&format!(
+            "/vaults/{vault_id}/objects/{note}/shares"
+        ))
+        .await
+        {
+            Ok(s) => s,
+            Err(e) if e.status == 404 => continue,
+            Err(e) => return Err(e.message),
         };
         let grants = step(|c| {
-            let ring = c.replicas.get(&vault_id)?.doc_keys.get(&note)?;
+            let ring = c.replicas.get(vault_id)?.doc_keys.get(&note)?;
             Some(rules::missing_grant_signatures(
                 c.account.as_ref()?,
-                c.member_logs.get(&vault_id)?,
-                &vault_id,
+                c.member_logs.get(vault_id)?,
+                vault_id,
                 &note,
                 ring,
                 &shares,
+                hybrid,
             ))
         })
-        .unwrap_or_default();
-        if !grants.is_empty() {
-            let _ = api::put::<_, ()>(
+        .ok_or("a shared note's key isn't loaded")?;
+        for grants in grants.chunks(rules::GRANTS_PER_REQUEST) {
+            api::put::<_, ()>(
                 &format!("/vaults/{vault_id}/objects/{note}/keys/signatures"),
-                &SignGrantsRequest { grants },
+                &SignGrantsRequest {
+                    grants: grants.to_vec(),
+                },
             )
-            .await;
+            .await
+            .map_err(|e| e.message)?;
         }
     }
+    Ok(())
 }
 
 /// Owner: make sure the vault's log has started and requires every change
@@ -458,6 +476,20 @@ async fn write_pq_keys_held(vault_id: &str) -> Result<(), String> {
         Some(bodies)
     })
     .unwrap_or_default();
+    // An owner's keys only once every grant without its second half was
+    // signed again (#79): once they're in the log, the people a note is
+    // shared with need both halves of that owner's grants. The vault's keys
+    // reloaded first, so the shared notes and their keys are current.
+    let (owners, mut bodies) = notekpr_sync::pq::owners_keys_apart(&state, bodies);
+    if !owners.is_empty() {
+        super::reload_vault_keys(vault_id.to_string()).await;
+        match sign_missing_grants_now(vault_id).await {
+            Ok(()) => bodies = owners.into_iter().chain(bodies).collect(),
+            Err(e) => util::warn(&format!(
+                "owners' post-quantum keys not written down yet: note keys not all signed again ({e})"
+            )),
+        }
+    }
     for body in bodies {
         append(vault_id, body).await?;
     }

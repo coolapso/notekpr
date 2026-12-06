@@ -25,7 +25,7 @@ use serde::Deserialize;
 use crate::comments::{self, Trust};
 use crate::doc::EntryKind;
 use crate::engine::{self, ObjectMeta, VaultMeta, VaultReplica};
-use crate::keys::{AccountPublic, AccountSecret, RecoveryKey, VaultKeyring};
+use crate::keys::{AccountPq, AccountPublic, AccountSecret, RecoveryKey, VaultKeyring};
 use crate::memberlog::{self, LogHeads, LogState, OwnerProofError};
 use crate::paths;
 use crate::protocol::{EncryptedExport, ExportedSharedNote, ExportedVault, Role};
@@ -542,7 +542,7 @@ fn proven_signer(
     user_id: &str,
     n: &ExportedSharedNote,
     known: &Known,
-) -> Result<AccountPublic, String> {
+) -> Result<(AccountPublic, Option<AccountPq>), String> {
     let signer = engine::grant_signer(&n.keys, user_id)
         .map(str::to_string)
         .or_else(|| n.owner_id.clone())
@@ -576,7 +576,7 @@ fn proven_signer(
     if pinned_else || pq_pinned_else {
         return Err("its vault's owners have keys other than the ones your apps know".into());
     }
-    Ok(proven.key)
+    Ok((proven.key, proven.pq))
 }
 
 /// A note shared with us: title, text, comments, and why its key couldn't
@@ -588,11 +588,11 @@ fn decrypt_shared_note(
     people: People,
     known: &Known,
 ) -> crate::engine::Result<(String, String, Option<String>, Option<String>)> {
-    let keyring = |owner: Option<&AccountPublic>| {
+    let keyring = |owner: Option<(&AccountPublic, Option<&AccountPq>)>| {
         engine::object_keyring_for_recipient(account, user_id, &n.vault_id, &n.keys, owner)
     };
-    let checked = proven_signer(account, user_id, n, known).and_then(|key| {
-        keyring(Some(&key))
+    let checked = proven_signer(account, user_id, n, known).and_then(|(key, pq)| {
+        keyring(Some((&key, pq.as_ref())))
             .map_err(|_| "its key isn't one the owner signed giving it to you".to_string())
     });
     let (ring, why) = match checked {

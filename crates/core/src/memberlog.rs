@@ -1516,20 +1516,44 @@ pub fn sign_note_grant(
         .to_vec()
 }
 
+/// [`sign_note_grant`] with both halves (#79): for an owner whose
+/// post-quantum keys the log has, or will.
+pub fn sign_note_grant_hybrid(
+    owner: &AccountSecret,
+    vault_id: &str,
+    object_id: &str,
+    user_id: &str,
+    epoch: u32,
+    key: &VaultKey,
+) -> keys::HybridSignature {
+    let commit = note_key_commitment(vault_id, object_id, epoch, key);
+    owner.sign_hybrid(&grant_statement(
+        vault_id, object_id, user_id, epoch, &commit,
+    ))
+}
+
+/// Check a grant with the owner's account key and, where the owner proof
+/// gives it, their ML-DSA key (`ml_dsa`): then both halves are required
+/// (#79, `keys::verify_hybrid`).
+#[allow(clippy::too_many_arguments)]
 pub fn verify_note_grant(
     owner: &AccountPublic,
+    ml_dsa: Option<&[u8]>,
     vault_id: &str,
     object_id: &str,
     user_id: &str,
     epoch: u32,
     key: &VaultKey,
     signature: &[u8],
+    pq_signature: Option<&[u8]>,
 ) -> bool {
     let commit = note_key_commitment(vault_id, object_id, epoch, key);
-    crypto::ed25519_verify(
-        &owner.sign_public,
+    keys::verify_hybrid(
+        owner,
+        ml_dsa,
         &grant_statement(vault_id, object_id, user_id, epoch, &commit),
         signature,
+        pq_signature,
     )
     .is_ok()
 }
@@ -2879,7 +2903,7 @@ mod tests {
         let k = VaultKey::generate();
         let sig = sign_note_grant(&alice.secret, V, "n1", "rita", 0x8000_0002, &k);
         let ok = |owner: &Person, o: &str, u: &str, e: u32, key: &VaultKey| {
-            verify_note_grant(&owner.secret.public(), V, o, u, e, key, &sig)
+            verify_note_grant(&owner.secret.public(), None, V, o, u, e, key, &sig, None)
         };
         assert!(ok(&alice, "n1", "rita", 0x8000_0002, &k));
         assert!(
@@ -2893,6 +2917,41 @@ mod tests {
             !ok(&mallory, "n1", "rita", 0x8000_0002, &k),
             "not by the owner"
         );
+    }
+
+    /// A grant with both halves (#79): checked with the owner's ML-DSA key
+    /// where the proof gives it, then both are needed; where it doesn't,
+    /// Ed25519 alone, as before.
+    #[test]
+    fn note_grants_need_both_halves_where_the_owners_keys_are_known() {
+        let (alice, mallory) = (person("alice"), person("mallory"));
+        let k = VaultKey::generate();
+        let e = 0x8000_0002;
+        let both = sign_note_grant_hybrid(&alice.secret, V, "n1", "rita", e, &k);
+        let ed = sign_note_grant(&alice.secret, V, "n1", "rita", e, &k);
+        let ml_dsa = alice.secret.pq_public().ml_dsa_public;
+        let ok = |ml: Option<&[u8]>, sig: &[u8], pq: Option<&[u8]>| {
+            verify_note_grant(&alice.secret.public(), ml, V, "n1", "rita", e, &k, sig, pq)
+        };
+        assert!(ok(Some(&ml_dsa), &both.signature, Some(&both.pq_signature)));
+        assert!(
+            !ok(Some(&ml_dsa), &ed, None),
+            "Ed25519 alone, the keys known"
+        );
+        assert!(ok(None, &ed, None), "the keys unknown: as before");
+        assert!(ok(None, &both.signature, Some(&both.pq_signature)));
+        let theirs = sign_note_grant_hybrid(&mallory.secret, V, "n1", "rita", e, &k);
+        assert!(!ok(
+            Some(&ml_dsa),
+            &both.signature,
+            Some(&theirs.pq_signature)
+        ));
+        let other = sign_note_grant_hybrid(&alice.secret, V, "n1", "eve", e, &k);
+        assert!(!ok(
+            Some(&ml_dsa),
+            &both.signature,
+            Some(&other.pq_signature)
+        ));
     }
 
     #[test]

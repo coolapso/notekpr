@@ -379,7 +379,8 @@ opening.
 * **Hybrid signatures (#79).** Wherever a signature decides who gets a
   key, a second field may carry an ML-DSA-87 signature by the account's
   ML-DSA key over the same statement (`pq_signature`, 4,627 bytes; hedged,
-  empty context): the membership log (§5.2). One rule: if the verifier
+  empty context): the membership log (§5.2) and note-key grants (§5.1). One
+  rule: if the verifier
   knows the signer's ML-DSA key, the signature counts only with both
   halves; if it doesn't, Ed25519 alone, as before. What changes from place
   to place is how the verifier knows the key: the vault's membership log
@@ -462,9 +463,9 @@ member list, vault key, or the note's history from before it was shared.
 | `PUT /vaults/{v}/objects/{o}/key` `ObjectKeyUpdate {epoch, vault_envelope, chain_link?, envelopes, encrypted_meta, snapshot?, private?, without?, kind?}` | See the three kinds below. `vault_envelope` must be wrapped under the vault's *current* epoch (else `412 stale_key`). A `snapshot` must be under the new key and its `covers_seq` must cover every stored update of the note (else `412 stale_key`). When the key is the first thing stored of an object, `kind` says what it is (`note`, the default, or `drawing`, §5.5); it is ignored otherwise. |
 | `GET /vaults/{v}/objects/{o}/keys` | member or recipient: `ObjectKeysResponse {object_id, role, current_epoch, envelopes (own), chain, encrypted_meta, member_envelopes?, shared?, signer_proof?}`. Recipients: the chain only from `share_from` on; their envelopes carry the owner's grant `signature` (below), and `signer_proof` the membership log entries showing that whoever signed their newest one (`signed_by`) is an owner: from the log's first entry, the entries that made each one on the way an owner and pinned their key (§5.2). Members: the note's key at every epoch wrapped under the vault key (`member_envelopes`), every chain link, and whether it is `shared` — so after a note's `key_rotated` / `shared` event they reload that note's keys alone, not the vault's |
 | `PUT /vaults/{v}/objects/{o}/keys/own` `OwnKeysRequest` | someone the note is shared with (`404` for anyone else, members too): their own boxes of its keys sealed again to their KEM key (§4.1), the grant signatures kept |
-| `PUT /vaults/{v}/objects/{o}/keys/signatures {grants: [{user_id, epoch, signature}]}` | owner: grant signatures for keys given before grants were signed, or signed by someone no longer an owner |
+| `PUT /vaults/{v}/objects/{o}/keys/signatures {grants: [{user_id, epoch, signature, pq_signature?}]}` | owner: grant signatures for keys given before grants were signed, signed by someone no longer an owner, or without their second half (#79); a grant signed again without one loses the one it had; a signature of the wrong size `400` |
 | `PUT /vaults/{v}/objects/{o}/meta {encrypted_meta}` | writer: the title recipients see, under the current document key (else `412 stale_key`) |
-| `GET /vaults/{v}/objects/{o}/shares` | member: `ObjectShareInfo {user, role, added_at, added_by, has_current_key, key_signed, signed_by?}` (`signed_by`: who signed their current key's grant; older servers leave it out) |
+| `GET /vaults/{v}/objects/{o}/shares` | member: `ObjectShareInfo {user, role, added_at, added_by, has_current_key, key_signed, signed_by?, key_pq_signed}` (`signed_by`: who signed their current key's grant; `key_pq_signed`: with both halves, #79; older servers leave both out) |
 | `POST /vaults/{v}/objects/{o}/shares {user_id, role, envelope, log_entry?, invitation_id?}` | owner; never in quick notes (`400`, §5.3); `role` is `editor` or `viewer`; the envelope wraps the current document key to the person (else `412 stale_key`). Someone new gets it only by an invitation to this note they accepted (§5.6, as for members; one's own agents without). Vault members are refused (`409`), and so is a note whose sharing has not started (`409`: give it a fresh key first). Someone it is shared with already is refused too (`409`), unless they lack the current key (left out of a rotation, `without`): then they get it, with this role (no invitation). |
 | `PATCH /vaults/{v}/objects/{o}/shares/{u} {role, log_entry?}` | owner |
 | `DELETE …/shares/{u}` `RemoveShareRequest {log_entry?, rotation?}` | owner, with `rotation`: the note's new key for the people it stays shared with (an `ObjectKeyUpdate` rotation, below), stored in the same transaction — without it `400`, and nothing changes if it is refused. The person removed gets `access_revoked`, never the note's `key_rotated`. Recipients may remove the note from their list (no `rotation`, `400` otherwise; the body is optional); its key is then to be renewed (§5.4) |
@@ -491,6 +492,15 @@ the envelope; older keys follow from the chain. So a server can't hand them
 a key of its own. Owners' clients sign again, when they open the vault, the
 grants of keys given before this (`key_signed` says which) and those signed
 by someone their log no longer has as an owner (`signed_by`).
+
+Grants are hybrid signatures (§4.1, #79): once the server takes them,
+owners' clients sign both halves (`pq_signature`, ML-DSA-87 over the same
+statement), and recipients require both where `signer_proof` gives the
+signer's post-quantum keys (in a vault made from 1.3.0 on, always). An
+owner's client signs again, with both halves, every grant of the vault's
+shared notes that lacks the second (`key_pq_signed`) before it writes an
+owner's keys into the log (§5.2), its own included, so nobody's key stops
+counting; and again whenever it signs missing grants.
 
 A repeated private first key for a note that has one is refused (`409`;
 clients reload keys and see it registered). Recipients use

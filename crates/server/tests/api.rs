@@ -2884,6 +2884,7 @@ async fn role_dependent_writes_follow_role_changes() {
             .unwrap(),
             signature: None,
             signed_by: None,
+            pq_signature: None,
         }],
     };
     assert_eq!(
@@ -3138,6 +3139,7 @@ async fn only_the_owner_and_admins_delete_for_good() {
                 envelope: vec![1; 60],
                 signature: None,
                 signed_by: None,
+                pq_signature: None,
             },
             log_entry: None,
             invitation_id: None,
@@ -3953,6 +3955,7 @@ async fn add_signed(owner: &User, v: &str, who: &User, role: Role) -> u16 {
                     envelope,
                     signature: None,
                     signed_by: None,
+                    pq_signature: None,
                 }),
                 log_entry: Some(entry),
                 invitation_id: Some(invitation),
@@ -4194,12 +4197,14 @@ async fn note_keys_say_which_owner_signed_them() {
     assert_eq!(mine.signed_by.as_deref(), Some(bob.id.as_str()));
     assert!(memberlog::verify_note_grant(
         &bob.account.public(),
+        None,
         &v,
         "n1",
         &dave.id,
         mine.epoch,
         key,
         mine.signature.as_deref().unwrap(),
+        None,
     ));
 }
 
@@ -4522,12 +4527,24 @@ async fn note_key_grants_carry_the_owners_signature() {
     // Carol checks her key against the owner's signature.
     let keys: ObjectKeysResponse = carol.api.get(&format!("/vaults/{v}/objects/n/keys")).await;
     let owner = alice.account.public();
-    engine::object_keyring_for_recipient(&carol.account, &carol.id, &v, &keys, Some(&owner))
-        .unwrap();
+    engine::object_keyring_for_recipient(
+        &carol.account,
+        &carol.id,
+        &v,
+        &keys,
+        Some((&owner, None)),
+    )
+    .unwrap();
     // Rita's has none yet: not used, until the owner signs it.
     let keys: ObjectKeysResponse = rita.api.get(&format!("/vaults/{v}/objects/n/keys")).await;
     assert!(matches!(
-        engine::object_keyring_for_recipient(&rita.account, &rita.id, &v, &keys, Some(&owner)),
+        engine::object_keyring_for_recipient(
+            &rita.account,
+            &rita.id,
+            &v,
+            &keys,
+            Some((&owner, None))
+        ),
         Err(engine::EngineError::UnconfirmedKey)
     ));
     let grants = unsigned_grants(&alice, &v, &doc, &list);
@@ -4543,7 +4560,8 @@ async fn note_key_grants_carry_the_owners_signature() {
         204
     );
     let keys: ObjectKeysResponse = rita.api.get(&format!("/vaults/{v}/objects/n/keys")).await;
-    engine::object_keyring_for_recipient(&rita.account, &rita.id, &v, &keys, Some(&owner)).unwrap();
+    engine::object_keyring_for_recipient(&rita.account, &rita.id, &v, &keys, Some((&owner, None)))
+        .unwrap();
     let list: Vec<ObjectShareInfo> = alice.api.get(&path).await;
     assert!(list.iter().all(|s| s.key_signed));
 }
@@ -4570,6 +4588,7 @@ fn unsigned_grants(
                 epoch,
                 key,
             ),
+            pq_signature: None,
         })
         .collect()
 }
@@ -4876,6 +4895,7 @@ async fn a_rotation_can_leave_out_people_whose_key_changed_on_purpose() {
                     .unwrap(),
                     signature: None,
                     signed_by: None,
+                    pq_signature: None,
                 }],
             },
         )
@@ -5234,6 +5254,7 @@ async fn quick_notes_are_one_per_person_and_never_shared() {
             envelope: envelope.clone(),
             signature: None,
             signed_by: None,
+            pq_signature: None,
         }),
         log_entry: None,
         invitation_id: None,
@@ -5255,6 +5276,7 @@ async fn quick_notes_are_one_per_person_and_never_shared() {
             envelope,
             signature: None,
             signed_by: None,
+            pq_signature: None,
         },
         log_entry: None,
         invitation_id: None,

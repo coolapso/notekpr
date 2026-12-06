@@ -716,6 +716,26 @@ impl Session {
             ..KemCheck::default()
         })
         .await?;
+        // An owner's keys only once every grant without its second half was
+        // signed again (#79): once they're in the log, the people a note is
+        // shared with need both halves of that owner's grants. The vault's
+        // keys fetched first, so the shared notes and their keys are
+        // current (another app may have shared one meanwhile).
+        let (owners, mut bodies) = notekpr_sync::pq::owners_keys_apart(&state, bodies);
+        if !owners.is_empty() {
+            let repaired = async {
+                let keys = self.verified_keys(v).await?;
+                v.set_keys(keys);
+                self.sign_missing_grants(v).await
+            };
+            match repaired.await {
+                Ok(()) => bodies = owners.into_iter().chain(bodies).collect(),
+                Err(e) => tracing::warn!(
+                    vault = %id,
+                    "owners' post-quantum keys not written down yet: note keys not all signed again: {e:#}"
+                ),
+            }
+        }
         for body in bodies {
             self.append_log(v, body).await?;
         }
@@ -788,9 +808,10 @@ impl Session {
     /// so the people they are shared with can use them.
     async fn sign_missing_grants(&self, v: &mut Vault) -> Result<()> {
         let id = v.id().to_string();
+        let hybrid = self.hybrid().await?;
         for oid in v.replica.shared.clone() {
             let Some(ring) = v.replica.doc_keys.get(&oid).cloned() else {
-                continue;
+                bail!("the key of a shared note isn't here");
             };
             let shares: Vec<ObjectShareInfo> = match self
                 .api
@@ -801,13 +822,22 @@ impl Session {
                 Err(e) if e.is_not_found() => continue,
                 Err(e) => return Err(e.into()),
             };
-            let grants =
-                members::missing_grant_signatures(&self.account, &v.log, &id, &oid, &ring, &shares);
-            if !grants.is_empty() {
+            let grants = members::missing_grant_signatures(
+                &self.account,
+                &v.log,
+                &id,
+                &oid,
+                &ring,
+                &shares,
+                hybrid,
+            );
+            for grants in grants.chunks(members::GRANTS_PER_REQUEST) {
                 self.api
                     .put::<_, ()>(
                         &format!("/vaults/{id}/objects/{oid}/keys/signatures"),
-                        &SignGrantsRequest { grants },
+                        &SignGrantsRequest {
+                            grants: grants.to_vec(),
+                        },
                     )
                     .await?;
             }
@@ -2370,6 +2400,8 @@ impl Session {
         for o in &mut req.objects {
             o.update.without = recipients_out.remove(&o.object_id).unwrap_or_default();
         }
+        self.log_sendable(&v.log).await?;
+        let hybrid = self.hybrid().await?;
         for o in &mut req.objects {
             if let Some(next) = rings.get(&o.object_id) {
                 members::sign_grants(
@@ -2378,10 +2410,10 @@ impl Session {
                     &o.object_id,
                     next,
                     &mut o.update.envelopes,
+                    hybrid,
                 );
             }
         }
-        self.log_sendable(&v.log).await?;
         let now = notekpr_core::now_ms();
         let removal = removing.and_then(|u| {
             v.log.next(

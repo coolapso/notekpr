@@ -325,7 +325,10 @@ fn proven_keyring(
         "Security warning: this note's vault history gives one of its owners ({who}) other post-quantum keys than the ones your apps know, so the note isn't opened. Tell the person who shared it and your administrator."
     ))?;
     let account = c.account.as_ref().ok_or("no account keys on this device")?;
-    engine::object_keyring_for_recipient(account, &c.user_id, vault, keys, Some(&proven.key))
+    // Signed by that owner with both halves where the proof gives their
+    // post-quantum keys (#79).
+    let owner = Some((&proven.key, proven.pq.as_ref()));
+    engine::object_keyring_for_recipient(account, &c.user_id, vault, keys, owner)
         .map_err(|e| e.to_string())
 }
 

@@ -280,6 +280,8 @@ pub struct Recipient {
     pub key_signed: bool,
     /// ...by this owner.
     pub signed_by: Option<String>,
+    /// ...with both halves (#79).
+    pub key_pq_signed: bool,
 }
 
 /// The people a note is shared with, in the order they were added.
@@ -296,9 +298,12 @@ pub async fn recipients(
                 EXISTS(SELECT 1 FROM object_keys k WHERE k.vault_id = s.vault_id AND k.object_id = s.object_id
                        AND k.user_id = s.user_id AND k.epoch = ? AND k.signature IS NOT NULL) AS key_signed,
                 (SELECT k.signed_by FROM object_keys k WHERE k.vault_id = s.vault_id AND k.object_id = s.object_id
-                       AND k.user_id = s.user_id AND k.epoch = ? AND k.signature IS NOT NULL) AS signed_by
+                       AND k.user_id = s.user_id AND k.epoch = ? AND k.signature IS NOT NULL) AS signed_by,
+                EXISTS(SELECT 1 FROM object_keys k WHERE k.vault_id = s.vault_id AND k.object_id = s.object_id
+                       AND k.user_id = s.user_id AND k.epoch = ? AND k.pq_signature IS NOT NULL) AS key_pq_signed
          FROM object_shares s WHERE s.vault_id = ? AND s.object_id = ? ORDER BY s.added_at",
     )
+    .bind(current_epoch)
     .bind(current_epoch)
     .bind(current_epoch)
     .bind(current_epoch)
@@ -316,6 +321,7 @@ pub async fn recipients(
             has_current_key: r.get("has_key"),
             key_signed: r.get("key_signed"),
             signed_by: r.get("signed_by"),
+            key_pq_signed: r.get("key_pq_signed"),
         })
         .collect())
 }

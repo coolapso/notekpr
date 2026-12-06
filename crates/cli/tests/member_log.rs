@@ -498,6 +498,14 @@ async fn an_older_vault_gets_a_signed_checkpoint() {
     assert!(log.entries[0].pq_signature.is_none());
     assert!(log.entries[1..].iter().all(|e| e.pq_signature.is_some()));
 
+    // Her grant was signed again with both halves before Alice's keys went
+    // into the log (#79): Carol's app needs both once the proof gives them.
+    let shares: Vec<ObjectShareInfo> = alice
+        .api
+        .get(&format!("/vaults/{vid}/objects/n1/shares"))
+        .await
+        .unwrap();
+    assert!(shares[0].key_signed && shares[0].key_pq_signed);
     // Carol's (signed) edits still count for the vault's members.
     note_shares::write_shared(&carol, "Plan", "carol was here\n", true)
         .await

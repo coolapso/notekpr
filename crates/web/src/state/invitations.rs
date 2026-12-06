@@ -87,7 +87,8 @@ async fn complete_once() -> bool {
             .map(|a| a.user.clone())
             .into_iter()
             .collect();
-        let checked = match super::pq::check(None, &[], &accepted_user).await {
+        // With the vault's log: where it has their keys, those (#79).
+        let checked = match super::pq::check(Some(v.as_str()), &[], &accepted_user).await {
             Ok(c) => c,
             Err(e) => {
                 util::warn(&format!("not adding who accepted an invitation: {e}"));
@@ -95,6 +96,13 @@ async fn complete_once() -> bool {
             }
         };
         let made = step(|c| {
+            let hybrid = match super::pq::takes_hybrid(c) {
+                Ok(h) => h,
+                Err(e) => {
+                    util::warn(&format!("not adding who accepted an invitation: {e}"));
+                    return None;
+                }
+            };
             let user = &inv.accepted.as_ref()?.user;
             let pinned = c.prefs.pins.get(&user.id).cloned();
             let r = c.replicas.get(&v)?;
@@ -108,6 +116,7 @@ async fn complete_once() -> bool {
                 &inv,
                 pinned.as_deref(),
                 &checked.kem,
+                hybrid,
                 now_ms(),
             ))
         });

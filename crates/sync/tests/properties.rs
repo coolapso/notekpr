@@ -230,7 +230,7 @@ proptest! {
             };
             let people = match s {
                 Shown::Omitted => vec![],
-                _ => vec![("bob", &account, keys)],
+                _ => vec![("bob", &account, keys, None)],
             };
             let (kem, _) = pq::kem_keys(&mut pins, people);
             if pinned.is_none() && pins.contains_key("bob") {

@@ -6,7 +6,6 @@ use notekpr_core::engine::{self, PinStatus, VaultMeta, VaultReplica};
 use notekpr_core::keys::{RecoveryKey, VaultKeyring};
 use notekpr_core::memberlog::LogBody;
 use notekpr_core::protocol::*;
-use notekpr_sync::members;
 
 use crate::hub::Hub;
 use crate::session::{Session, SharedVault, VerifiedUser};
@@ -32,6 +31,7 @@ pub async fn create_vault(session: &Session, name: &str) -> Result<Vault> {
         &meta,
         notekpr_core::now_ms(),
         &session.own_kem_keys().await?,
+        session.hybrid().await?,
     )?;
     create_vault_with(session, &req, ring, meta).await
 }
@@ -73,6 +73,7 @@ pub async fn create_quick_notes(session: &Session) -> Result<Option<Vault>> {
         &meta,
         notekpr_core::now_ms(),
         &session.own_kem_keys().await?,
+        session.hybrid().await?,
     )?;
     req.kind = VaultKind::QuickNotes;
     let info: VaultInfo = match session.api.post("/vaults", &req).await {
@@ -491,16 +492,23 @@ pub async fn share(
             );
         }
         session.accept_pin(&user.id, &vu.fingerprint)?;
+        session.repin_pq(&user).await?;
     }
-    let envelope = match &verified {
+    let (envelope, kem) = match &verified {
         Some(_) => {
             let (kem, _) = session
-                .kem_keys_for_users(None, &[], std::slice::from_ref(&user))
+                .kem_keys_for_users(
+                    None,
+                    Some(&vault.lock().await.log.clone()),
+                    &[],
+                    std::slice::from_ref(&user),
+                )
                 .await?;
-            Some(engine::share_envelope(&ring, &user, &kem)?)
+            (Some(engine::share_envelope(&ring, &user, &kem)?), kem)
         }
-        None => None,
+        None => (None, engine::KemKeys::none()),
     };
+    let hybrid = session.hybrid().await?;
     let key_shared = envelope.is_some();
     let public = match &user.account_key {
         Some(k) if verified.is_some() => Some(k.verify()?),
@@ -513,7 +521,12 @@ pub async fn share(
     } else {
         role.clone()
     };
-    let member = members::log_member(&user.id, joins_as.clone(), public.as_ref());
+    let member =
+        vault
+            .lock()
+            .await
+            .log
+            .listing(&user.id, joins_as.clone(), public.as_ref(), &kem, hybrid);
     let mut updated_role = false;
     let mut attempt = 0;
     let added = loop {
@@ -614,6 +627,26 @@ async fn set_role(
             role: role.clone(),
         },
     };
+    // Once the log has our post-quantum keys, we make owners only of
+    // members it has keys for (#79): theirs are written down first.
+    if *role == Role::Owner {
+        let mut v = vault.lock().await;
+        let lacks = |v: &Vault| {
+            v.log.state.as_ref().is_some_and(|s| {
+                s.pq(&session.user_id).is_some()
+                    && s.member(user_id).is_some_and(|m| m.pq.is_none())
+            })
+        };
+        if lacks(&v) {
+            session.write_pq_keys_now(&mut v).await?;
+            if lacks(&v) {
+                bail!(
+                    "they need to open an up-to-date notekpr once before they can be made an owner: \
+                     their post-quantum keys aren't there yet"
+                );
+            }
+        }
+    }
     let mut attempt = 0;
     loop {
         let log_entry = session.log_entry(vault, body.clone()).await;

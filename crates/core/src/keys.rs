@@ -305,15 +305,29 @@ impl AccountPublic {
 /// An account's post-quantum public keys (#77, #78): its KEM key, which
 /// receives keys in version 2 boxes, and its ML-DSA-87 key. Both are derived
 /// from the account secret ([`AccountSecret::pq_public`]); they're served
-/// apart from the account key, and don't change its fingerprint.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// apart from the account key, and don't change its fingerprint. The
+/// membership log carries them too (#79, `memberlog::LogMember::pq`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct AccountPq {
     pub kem_suite: u16,
+    #[serde(with = "crate::b64")]
     pub kem_public: Vec<u8>,
+    #[serde(with = "crate::b64")]
     pub ml_dsa_public: Vec<u8>,
 }
 
 impl AccountPq {
+    /// Refuse keys that aren't well formed, or of a suite this release
+    /// doesn't know.
+    pub fn check(&self) -> Result<()> {
+        if self.kem_suite != crypto::KEM_SUITE
+            || self.ml_dsa_public.len() != crypto::ML_DSA_PUBLIC_LEN
+        {
+            return Err(CryptoError::InvalidKey);
+        }
+        crypto::check_kem_public(&self.kem_public)
+    }
+
     /// What apps pin for the person (in their preferences, beside the
     /// account keys' fingerprints): a hash over both keys. A different one
     /// later is refused like a changed key.
@@ -352,13 +366,7 @@ impl SignedAccountPq {
     /// pinned one), and that the keys are well formed and of a known suite.
     pub fn verify(&self, user_id: &str, account: &AccountPublic) -> Result<&AccountPq> {
         let k = &self.keys;
-        if k.kem_suite != crypto::KEM_SUITE {
-            return Err(CryptoError::InvalidKey);
-        }
-        crypto::check_kem_public(&k.kem_public)?;
-        if k.ml_dsa_public.len() != crypto::ML_DSA_PUBLIC_LEN {
-            return Err(CryptoError::InvalidKey);
-        }
+        k.check()?;
         let introduce = ml_dsa_key_statement(user_id, &k.ml_dsa_public);
         crypto::ed25519_verify(&account.sign_public, &introduce, &self.ml_dsa_by_ed25519)?;
         crypto::ml_dsa_verify(&k.ml_dsa_public, &introduce, &self.ml_dsa_by_ml_dsa)?;
@@ -367,6 +375,49 @@ impl SignedAccountPq {
         crypto::ml_dsa_verify(&k.ml_dsa_public, &kem, &self.kem_by_ml_dsa)?;
         Ok(k)
     }
+}
+
+/// A hybrid signature (#79): Ed25519 by the account's key, as everywhere,
+/// and ML-DSA-87 by its ML-DSA key over the same statement. Kept as two
+/// fields wherever it goes (`signature`, `pq_signature`), so that what reads
+/// a 64-byte signature stays as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HybridSignature {
+    /// Ed25519, 64 bytes.
+    pub signature: Vec<u8>,
+    /// ML-DSA-87, [`crypto::ML_DSA_SIGNATURE_LEN`] bytes.
+    pub pq_signature: Vec<u8>,
+}
+
+impl AccountSecret {
+    /// Both halves of a hybrid signature over `statement`.
+    pub fn sign_hybrid(&self, statement: &[u8]) -> HybridSignature {
+        HybridSignature {
+            signature: self.sign(statement).to_vec(),
+            pq_signature: crypto::ml_dsa_sign(&self.ml_dsa_seed().0, statement),
+        }
+    }
+}
+
+/// Check a signature by `account` over `statement`, the one rule for every
+/// hybrid signature (#79): if the verifier knows the signer's ML-DSA key
+/// (`ml_dsa`), it counts only with both halves; if it doesn't, Ed25519
+/// alone, as before (and a second half, which nothing could check, is left
+/// to the caller: where the signer's keys are known from what's signed,
+/// such as the membership log, one that shouldn't be there is refused).
+pub fn verify_hybrid(
+    account: &AccountPublic,
+    ml_dsa: Option<&[u8]>,
+    statement: &[u8],
+    signature: &[u8],
+    pq_signature: Option<&[u8]>,
+) -> Result<()> {
+    crypto::ed25519_verify(&account.sign_public, statement, signature)?;
+    if let Some(key) = ml_dsa {
+        let pq = pq_signature.ok_or(CryptoError::BadSignature)?;
+        crypto::ml_dsa_verify(key, statement, pq)?;
+    }
+    Ok(())
 }
 
 /// What introduces an account's ML-DSA key (signed by its Ed25519 key and

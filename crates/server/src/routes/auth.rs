@@ -45,6 +45,7 @@ pub async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
         public_notes: settings.public_notes,
         feedback_url: state.config.feedback_url().map(str::to_string),
         kem_suites: vec![notekpr_core::crypto::KEM_SUITE_NAME.to_string()],
+        hybrid_signatures: vec![notekpr_core::keys::ML_DSA_ALG.to_string()],
         demo_resets_at: state
             .config
             .demo_resets_at

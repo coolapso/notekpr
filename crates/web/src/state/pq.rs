@@ -35,6 +35,31 @@ pub(crate) fn takes_kem(c: &mut Core) -> Result<bool, String> {
     Ok(on)
 }
 
+/// Whether to sign with both halves and put post-quantum keys into
+/// membership logs with this server (#79): its `/info` lists hybrid
+/// signatures — and our KEM ([`takes_kem`]: the account publishes its
+/// post-quantum keys only then, and the server takes an entry with them
+/// only once it has them). Once one of the person's apps saw them listed
+/// (`hybrid_seen`), a server that stops is refused: an older one would
+/// store entries without their second half. Not known yet: not used.
+pub(crate) fn takes_hybrid(c: &mut Core) -> Result<bool, String> {
+    let Some(info) = ui().server.get_untracked() else {
+        return Ok(false);
+    };
+    let kem = takes_kem(c)?;
+    let mut seen = c.prefs.hybrid_seen;
+    let on = pq::server_takes_hybrid(&mut seen, info.takes_hybrid()).map_err(|e| {
+        format!(
+            "Security warning: {e}. Nothing is shared or changed in vaults until it does again; tell your administrator."
+        )
+    })?;
+    if seen && !c.prefs.hybrid_seen {
+        c.prefs.hybrid_seen = true;
+        save_prefs(c);
+    }
+    Ok(on && kem)
+}
+
 /// What checking people's post-quantum keys gave ([`check`]).
 #[derive(Default)]
 pub(crate) struct KemCheck {
@@ -55,8 +80,9 @@ impl KemCheck {
 /// The KEM keys to seal keys to these people with: `members` of `vault`
 /// (their keys in one request) and `others` (one each), whose account keys
 /// the caller checked against their pins. Theirs are checked with those
-/// and pinned ([`keep`] keeps the pins); ours is added. With a server that
-/// doesn't take KEM keys: none.
+/// and pinned ([`keep`] keeps the pins); ours is added. Where the vault's
+/// membership log has someone's post-quantum keys, those (#79), which the
+/// server must show too. With a server that doesn't take KEM keys: none.
 pub(crate) async fn check(
     vault: Option<&str>,
     members: &[PublicUser],
@@ -89,9 +115,13 @@ pub(crate) async fn check(
         .collect();
     Ok(step(|c| {
         let mut pins = c.prefs.pq_pins.clone();
+        let log = vault.and_then(|v| c.member_logs.get(v));
         let (mut kem, refused) = pq::kem_keys(
             &mut pins,
-            people.iter().map(|(id, a)| (id.as_str(), a, shown.get(id))),
+            people.iter().map(|(id, a)| {
+                let logged = log.and_then(|l| l.pq_of(id, a));
+                (id.as_str(), a, shown.get(id), logged)
+            }),
         );
         if let Some(a) = &c.account {
             kem.insert_own(&c.user_id, a);
@@ -156,9 +186,71 @@ pub(crate) fn own(c: &mut Core) -> Result<KemKeys, String> {
     Ok(kem)
 }
 
+/// Key pairs a log or an owner proof gives people (#79) against ours and
+/// our pins (`memberlog::check_pq_pins`), keeping the new pins. `Err`: who
+/// has other keys than pinned.
+pub(crate) fn check_bindings<'a>(
+    c: &mut Core,
+    bindings: impl IntoIterator<Item = notekpr_core::memberlog::PqBinding<'a>>,
+) -> Result<(), String> {
+    let a = c.account.as_ref().ok_or("no account keys on this device")?;
+    let (public, pq) = (a.public(), a.pq_public());
+    let mut pq_pins = c.prefs.pq_pins.clone();
+    let changed = notekpr_core::memberlog::check_pq_pins(
+        bindings,
+        (&c.user_id, &public, &pq),
+        &c.prefs.pins,
+        &mut pq_pins,
+    )?;
+    if changed {
+        c.prefs.pq_pins = pq_pins;
+        save_prefs(c);
+    }
+    Ok(())
+}
+
+/// Whether what failed a check (an owner proof) may be a server from before
+/// hybrid signatures still answering during an update, which rebuilds
+/// proofs without what it doesn't know (#79): asked again, `/info` doesn't
+/// list them, though one of our apps saw them listed. Wait and try again
+/// then, rather than raise an alarm.
+pub(crate) async fn draining_older_server() -> bool {
+    let seen = step(|c| c.prefs.hybrid_seen);
+    match api::get::<ServerInfo>("/info").await {
+        Ok(info) => seen && !info.takes_hybrid(),
+        Err(_) => false,
+    }
+}
+
+/// After accepting someone's changed account key (they reset their
+/// account): pin their new post-quantum keys too, as the server shows them
+/// and their new account key vouches for them; the pin made with their old
+/// account would refuse them otherwise.
+pub(crate) async fn repin(user: &PublicUser) -> Result<(), String> {
+    let Some(key) = user
+        .account_key
+        .as_ref()
+        .filter(|k| k.user_id == user.id)
+        .and_then(|k| k.verify().ok())
+    else {
+        return Ok(());
+    };
+    let pq = shown_keys(&user.id)
+        .await?
+        .filter(|k| k.user_id == user.id)
+        .and_then(|k| k.verify(&key).ok());
+    if let Some(pq) = pq {
+        step(|c| {
+            c.prefs.pq_pins.insert(user.id.clone(), pq.pin());
+            save_prefs(c);
+        });
+    }
+    Ok(())
+}
+
 /// Someone's post-quantum keys as the server shows them (`None`: none, or
 /// not shown to us).
-async fn shown_keys(user_id: &str) -> Result<Option<AccountPqKeys>, String> {
+pub(crate) async fn shown_keys(user_id: &str) -> Result<Option<AccountPqKeys>, String> {
     match api::get(&format!("/users/{user_id}/pq-keys")).await {
         Ok(k) => Ok(k),
         Err(e) if e.status == 404 => Ok(None),
@@ -320,7 +412,9 @@ pub(crate) async fn reconnected() {
     upgrade().await;
 }
 
-async fn publish() -> Result<(), String> {
+/// The account's post-quantum keys, published once (derived from the
+/// account secret: what the server shows for us must be them).
+pub(crate) async fn publish() -> Result<(), String> {
     let Some((uid, ours, public, request)) = step(|c| {
         let a = c.account.as_ref()?;
         Some((

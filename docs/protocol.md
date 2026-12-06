@@ -294,7 +294,7 @@ unless noted), not the `{error, message}` shape above; an unknown
 | `GET /me/recovery` | the recovery envelope (encrypted under the recovery key) |
 | `PUT /me/recovery {recovery_envelope, signature, version?}` | rotate the recovery key; signature by the account key. With a `version` (clients use the time in ms) the signature covers it and the server accepts only a higher one than the last (`409` otherwise); once one is stored, unversioned updates are refused too, so older updates can't be replayed |
 | `GET/PUT /me/prefs` | encrypted per-user data with `expected_version` optimistic concurrency. Inside the encryption the web client keeps a `counter` that goes up with every save, and its own sealed copy: an older copy from the server is not used. Whatever copy is used, clients keep the `pins`, `share_roots` and `log_heads` they have (none is dropped or changed by another copy; heads never go back), and save it again if it lacked some; the CLI keeps what it has seen of them, and the counter, in its profile, so it never saves a copy without them or counted lower |
-| `GET /me/export` | `EncryptedExport`: everything the caller can read, as stored — vaults (keys, the whole log, attachments, `owner_id`, `member_log`: the vault's membership log) and individually shared notes (with their vault's `owner_id`, and their keys' `signer_proof` as `GET …/keys` gives it), plus the recovery envelope, `prefs` (the caller's encrypted preferences: whom their apps trust, for a recovery to check the logs against; absent from older servers, like `member_log`) and `users` (`{id, display_name}` of the members of the caller's vaults and of the authors of what it holds; for notes shared with the caller only their owner and authors, never their vault's other members), so a recovery can name comments' authors. For offline decryption with `notekpr recover`; nothing else in it is readable without the caller's keys. `notekpr-server export-user` writes the same from a database or backup file. `format` is 1, or 2 once it holds a key sealed to a KEM key (a version 2 box, §2): an older `notekpr recover` then says it's too old (servers before 1.2.0 say 1 whatever it holds). |
+| `GET /me/export` | `EncryptedExport`: everything the caller can read, as stored — vaults (keys, the whole log, attachments, `owner_id`, `member_log`: the vault's membership log) and individually shared notes (with their vault's `owner_id`, and their keys' `signer_proof` as `GET …/keys` gives it), plus the recovery envelope, `prefs` (the caller's encrypted preferences: whom their apps trust, for a recovery to check the logs against; absent from older servers, like `member_log`) and `users` (`{id, display_name}` of the members of the caller's vaults and of the authors of what it holds; for notes shared with the caller only their owner and authors, never their vault's other members), so a recovery can name comments' authors. For offline decryption with `notekpr recover`; nothing else in it is readable without the caller's keys. `notekpr-server export-user` writes the same from a database or backup file. `format` is 1, 2 once it holds a key sealed to a KEM key (a version 2 box, §2), or 3 once a membership log in it (or an owner proof) has post-quantum keys or signatures (§5.2): an older `notekpr recover` then says it's too old (servers before 1.2.0 say 1 whatever it holds, before 1.3.0 at most 2). |
 | `GET /me/audit` | the newest 200 audit entries about the caller (devices, keys, agents, sessions) |
 | `PUT /me/session/device {device_id}` | label the current session with its device |
 | `GET /devices` | own non-revoked devices |
@@ -376,6 +376,25 @@ opening.
   version 2 (~1.7 KB for a key, ~1.8 KB for an account secret), 1 KiB in
   version 1. Requests carrying a vault key's rotation (`POST …/keys/rotate`,
   `DELETE …/members/{u}`) may be up to 8 MiB, other requests 1 MiB.
+* **Hybrid signatures (#79).** Wherever a signature decides who gets a
+  key, a second field may carry an ML-DSA-87 signature by the account's
+  ML-DSA key over the same statement (`pq_signature`, 4,627 bytes; hedged,
+  empty context): the membership log (§5.2). One rule: if the verifier
+  knows the signer's ML-DSA key, the signature counts only with both
+  halves; if it doesn't, Ed25519 alone, as before. What changes from place
+  to place is how the verifier knows the key: the vault's membership log
+  for its members (§5.2), an owner proof for people a single note is
+  shared with. Ed25519 signatures stay 64 bytes everywhere. `GET /info`
+  lists `hybrid_signatures: ["ML-DSA-87"]`; apps sign with both halves,
+  and put post-quantum keys into a log, only once their server lists it,
+  and remember having seen it (`hybrid_seen` in the synced settings, never
+  unset): a server that stops listing it is refused, since an older one
+  would store entries without their second half and the log would never
+  verify again. Not covered: what's signed to say who wrote something
+  (updates, snapshots, comments, public links), which stays Ed25519. Older
+  apps can't verify such logs, and would go on signing an older vault's
+  with Ed25519 alone: servers from the release that brought them (1.3.0)
+  need apps from it on (§11).
 * **What's replaced is gone** from the live database: it overwrites what's
   deleted (`secure_delete`), and the write-ahead log is checkpointed a
   second after a box is replaced or a device removed, and every five
@@ -412,7 +431,7 @@ refuses roles it doesn't know (`400`).
 | `PATCH /vaults/{v}/members/{u} {role, log_entry?}` | owner; to `owner` with a `make_owner` entry (§5.2), so only in a vault with a log (`409` without an entry): people with account keys only (agents `400`, no keys yet `409`, an owner already `409`). An owner's role changes too, also one's own, while another owner stays (`400` otherwise); never `admin` for an agent (`400`) |
 | `DELETE /vaults/{v}/members/{u}` `RemoveMemberRequest {log_entry?, rotation?}` | an owner removes anyone, other owners too while one stays (`400` otherwise), with `rotation`: the vault's new key for everyone else (`RotateKeysRequest`, checked as `keys/rotate` once the person is gone), stored in the same transaction — without it `400`, and nothing changes if it is refused. The person removed gets `access_revoked`, never the new key's `key_rotated`. Anyone can remove themselves, an owner while another stays (no `rotation`, `400` otherwise; the body is optional); if they had the vault key it is to be renewed (§5.4). When the member whose vault it is (`owner_id`) stops being an owner, it becomes the other owner's who has been a member longest |
 | `GET /vaults/{v}/log?since=` | member: the membership log, `MemberLogResponse {entries}` (§5.2) |
-| `POST /vaults/{v}/log {entry}` | owner: a `checkpoint` (vaults without a log), a `rekey`, a `share` of a note already shared, `require_signed`, or a `remove` of someone who already left (§5.2) |
+| `POST /vaults/{v}/log {entry}` | owner: a `checkpoint` (vaults without a log), a `rekey`, a `share` of a note already shared, `require_signed`, a `pq_keys`, or a `remove` of someone who already left (§5.2) |
 | `POST /vaults/{v}/keys/grant {envelopes}` | owner fills missing envelopes for the current epoch |
 | `POST /vaults/{v}/keys/rotate {new_epoch, chain_link, encrypted_meta, envelopes, objects, log_entry?, without?}` | owner; `new_epoch = current + 1`; envelopes must cover exactly the members that have account keys, except those listed in `without` — left out on purpose because their account key changed and the owner hasn't verified it (they stay members without the current key and get it later through `keys/grant`); `objects` (`ObjectKeyChange {object_id, update}`) moves **every** note with a document key to its next epoch in the same transaction (each a rotation as in §5.1, wrapped under the new vault key), else `409` |
 | `GET /vaults/{v}/audit` | owner and admins: the newest 500 membership, key and deletion events (no content) |
@@ -518,9 +537,9 @@ their own, or the one they pinned for that person (the entry names them and
 the key it pins, `memberlog::creator`), also once the creator has gone — so
 the server can neither add members nor hand out vault keys no owner made.
 
-`LogEntry {seq, prev, signer, signed_at, body, signature}`; `seq` counts from
-0, `prev` is the previous entry's hash (32 zero bytes for the first). Bodies
-(`kind`):
+`LogEntry {seq, prev, signer, signed_at, body, signature, pq_signature?}`;
+`seq` counts from 0, `prev` is the previous entry's hash (32 zero bytes for
+the first). Bodies (`kind`):
 
 | `kind` | Fields | Means |
 |---|---|---|
@@ -535,21 +554,52 @@ the server can neither add members nor hand out vault keys no owner made.
 | `share` | `object_id`, `member` | a note is shared with someone who isn't a member (or their role on it changes) |
 | `unshare` | `object_id`, `user_id` | a note is no longer shared with them |
 | `require_signed` | `from_seq` | content after log sequence `from_seq` (snapshots covering more) must be signed by its author |
+| `pq_keys` | `member` | an owner writes down the post-quantum keys of someone the log already has (#79): listed as the log has them (role, account keys), now with `pq`; one person an entry |
 
-A member is `{user_id, role, enc_public, sign_public}` (`role` as in §5;
-in `share`, `editor` or `viewer`; a role an app doesn't know is kept as
-written and verifies, §11). The signature is
+A member is `{user_id, role, enc_public, sign_public, pq?}` (`role` as in
+§5; in `share`, `editor` or `viewer`; a role an app doesn't know is kept as
+written and verifies, §11). `pq` is `{kem_suite, kem_public,
+ml_dsa_public}`, the person's post-quantum keys (§4.1), in `create`, `add`,
+`rekey`, `share` and `pq_keys`, never in `checkpoint`. The signature is
 Ed25519 over `statement("notekpr/v1/sig/member-log", [vault_id,
 seq:u64be, prev, signer, signed_at:i64be, body])`, where `body` is a
-length-prefixed encoding of the fields (never JSON). An entry's hash is
-BLAKE3 (derive-key mode, context `notekpr v1 member-log entry`) over its
-fields and signature. A key commitment is BLAKE3 (context `notekpr v1
-vault key commitment`) over `statement("key", [vault_id, epoch:u32be, key])`.
+length-prefixed encoding of the fields (never JSON; a member's `pq` adds
+four parts after its four, `"pq"`, the suite as u16be and the two keys,
+only when present); `pq_signature` is ML-DSA-87 over the same statement. An
+entry's hash is BLAKE3 (derive-key mode, context `notekpr v1 member-log
+entry`) over its fields and signature, and its `pq_signature` after it
+when there is one (entries without either hash as before). A key
+commitment is BLAKE3 (context `notekpr v1 vault key commitment`) over
+`statement("key", [vault_id, epoch:u32be, key])`.
+
+**Post-quantum keys in the log (#79).** The rules, for every entry:
+
+1. once the log has the signer's post-quantum keys, both halves are
+   required (§4.1);
+2. an entry that gives its own signer's keys (`create`, or a `pq_keys`
+   naming the signer) is checked with the key it gives;
+3. keys never change, nor go: someone listed again with the same account
+   keys has the same post-quantum keys, and once the log had keys for
+   someone, every later listing of them with account keys carries some
+   (an account reset brings its own); a second `pq_keys` for someone who
+   has them is refused;
+4. an owner with keys makes owners only of members with keys;
+5. a `pq_signature` by a signer without keys in the log is refused (rule 2
+   aside).
+
+So once every owner of a vault has keys in its log, nobody can continue the
+log by forging Ed25519. A vault made from 1.3.0 on starts with its
+creator's keys in `create`; one from before gets them with `pq_keys`
+entries, its owner's own first.
 
 The server appends the entry that comes with a membership or key change in
 the same transaction, after checking that it continues the log, is signed by
-the caller with their stored account key, and says exactly what the request
-does (`400` otherwise, `409` if the log moved on meanwhile). Once a vault has
+the caller, says exactly what the request does, gives post-quantum keys only
+as the server has them for that person, and passes the very rules clients
+verify the log with (`LogState`, the whole log checked again first: an
+entry they'd refuse must never get in, since nothing after it could mend
+it; `400` otherwise, `409` if the log moved on meanwhile or doesn't verify).
+`pq_keys` entries go through `POST /vaults/{v}/log`, owners only. Once a vault has
 a log, changes without an entry are refused with `409` (leaving excepted).
 An owner's removal carries two entries, signed one after the other: the
 `remove` (`RemoveMemberRequest.log_entry`) and, continuing it, the new key's
@@ -586,6 +636,23 @@ An owner's removal carries two entries, signed one after the other: the
   their creation (`signed_from_start`), before anything is written to them;
   if the server didn't store it, the app that made the vault signs it right
   after, from 0 too, never from a head the server names;
+* check the post-quantum keys the log gives people — every key pair it
+  ever gave, people gone since and its creator included — against their
+  own and their pins (`pq_pins`, §4.1): keys that came with an account key
+  they pinned must be the ones pinned (others are refused like a changed
+  key; an account reset brings its own, pinned anew once its new account
+  key is accepted), and keys with no pin yet are pinned (#79);
+* as an owner, once the server takes hybrid signatures (§4.1), write down
+  the keys of everyone the log lists without them (`pq_keys`), its own
+  first, then other owners', members' and those of people notes are shared
+  with — as the server shows them, their signatures checked with the
+  account key the log pins and their hash against `pq_pins` —, when it
+  opens the vault (again an hour later, or once the log has moved, for
+  people who had none); sign with both halves once the log has its own
+  keys; list people with their keys in `add`, `share` and `rekey` (an
+  invitation is completed only with them); and seal keys to the KEM keys
+  the log has for someone, which the server must show too (otherwise
+  nothing is sealed to them);
 * sign every update and snapshot (§6), and check what they receive: content
   after `from_seq` must be signed — all of it when `from_seq` is 0, whatever
   position the server gives it (no content is at 0) — and a signature must

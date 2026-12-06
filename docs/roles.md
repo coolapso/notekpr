@@ -26,7 +26,9 @@ its first owner.
 
 * **Owners are equal.** Any owner can do everything above, including
   demoting or removing another owner. To make someone an owner, they must
-  already be in the vault and have set up encryption.
+  already be in the vault and have set up encryption, with an up-to-date
+  notekpr opened once (their post-quantum keys: the vault's history needs
+  them for every owner once it has them for one).
 * **A vault always keeps an owner.** The last owner can't leave. Nor can
   they delete their account while other people use one of their vaults:
   they first make someone else an owner of it, or delete it.

@@ -2190,6 +2190,7 @@ mod tests {
             &VaultMeta::named("T"),
             1,
             &notekpr_core::engine::KemKeys::none(),
+            false,
         )
         .unwrap();
         let key = std::sync::Arc::new(crate::secrets::LocalKey::load_or_create(dir).unwrap());

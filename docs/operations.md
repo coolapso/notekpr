@@ -877,6 +877,12 @@ notekpr at all.
 
 `notekpr-server migrate` applies migrations without starting the server.
 
+**No going back past 1.3.0.** Once a server from 1.3.0 on has run, vaults'
+membership logs carry post-quantum keys and signatures (protocol.md §5.2)
+that an older server would drop from what it stores: apps that saw a
+server take them refuse one that no longer does, and change nothing in
+those vaults until it does again.
+
 **What people notice.** On Kubernetes, nothing much: the new version
 takes over from the old one (below), apps reconnect to it within about a
 second, and a change made right then waits a moment. Elsewhere — Docker

@@ -72,7 +72,7 @@ async fn an_export_with_keys_sealed_to_kem_keys_recovers() {
     use notekpr_core::engine;
     use notekpr_core::keys::{self, Recipient};
     use notekpr_core::protocol::{
-        EXPORT_FORMAT_KEM, OwnKeyEnvelope, OwnKeysRequest, VaultKeysResponse,
+        EXPORT_FORMAT_PQ, OwnKeyEnvelope, OwnKeysRequest, VaultKeysResponse,
     };
 
     let srv = start().await;
@@ -112,7 +112,8 @@ async fn an_export_with_keys_sealed_to_kem_keys_recovers() {
         .unwrap();
 
     let export = recover::download_export(&alice).await.unwrap();
-    assert_eq!(export.format, EXPORT_FORMAT_KEM);
+    // Its log has Alice's post-quantum keys too (#79).
+    assert_eq!(export.format, EXPORT_FORMAT_PQ);
     let bundle = srv.path("alice-export.json");
     std::fs::write(&bundle, serde_json::to_vec(&export).unwrap()).unwrap();
     let export = recover::read_export(&bundle).unwrap();
@@ -125,7 +126,7 @@ async fn an_export_with_keys_sealed_to_kem_keys_recovers() {
     );
     // A format this version doesn't know is refused, asking for an update.
     let mut newer = export.clone();
-    newer.format = EXPORT_FORMAT_KEM + 1;
+    newer.format = notekpr_core::protocol::EXPORT_FORMAT_PQ + 1;
     std::fs::write(&bundle, serde_json::to_vec(&newer).unwrap()).unwrap();
     let e = recover::read_export(&bundle).unwrap_err().to_string();
     assert!(e.contains("update notekpr"), "{e}");

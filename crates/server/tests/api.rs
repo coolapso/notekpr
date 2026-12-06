@@ -4296,6 +4296,7 @@ async fn a_new_vault_requires_signed_changes_from_its_start() {
         &meta,
         1,
         &notekpr_core::engine::KemKeys::none(),
+        false,
     )
     .unwrap();
     req.signed_from_start = Some(LogEntry::sign(
@@ -4324,6 +4325,7 @@ async fn a_new_vault_requires_signed_changes_from_its_start() {
         &meta,
         1,
         &notekpr_core::engine::KemKeys::none(),
+        false,
     )
     .unwrap();
     let v = req.id.clone();

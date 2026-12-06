@@ -1,0 +1,180 @@
+[
+  {
+    "seq": 0,
+    "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "signer": "alice",
+    "signed_at": 1800000000000,
+    "body": {
+      "kind": "create",
+      "owner": {
+        "user_id": "alice",
+        "role": "owner",
+        "enc_public": "eB+quQhDAVDazN1vnWxQhuNPc6k+u6onF2XlA27fxRk=",
+        "sign_public": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc="
+      },
+      "key_commit": "PMh2doFSnl6G4yRWBjLRKgzcl++6fpck2jf9D3T3BDg="
+    },
+    "signature": "QxmCYOsWjjYbU0SeRmoubq8srU35NHU4whdsLfw5HBKkPVaiSk7U5BMpYaqa62CNOHrQqO3nIwQIyE0ZKdWyDQ=="
+  },
+  {
+    "seq": 1,
+    "prev": "tExuou/B8gYcUENojRqgcKyUwqYOYfCyDgy2QW3SUso=",
+    "signer": "alice",
+    "signed_at": 1800000001000,
+    "body": {
+      "kind": "require_signed",
+      "from_seq": 0
+    },
+    "signature": "FAqGTXuNUsrlrd+EyS4sBZyxQalq22hYJgj6fWhYmzC9NnXi83GcHJHupo9dmvjQ2Gc08r+DVV3Z1W/XMgbeAQ=="
+  },
+  {
+    "seq": 2,
+    "prev": "CsrZ/zEKkzz3esRw2vucYFk92gN5b29q6YpkjhJQ2aA=",
+    "signer": "alice",
+    "signed_at": 1800000002000,
+    "body": {
+      "kind": "add",
+      "member": {
+        "user_id": "bob",
+        "role": "editor",
+        "enc_public": "BkU/zZzvWh9TrMT5QhBMDI6eJ9XHs39VB83NFigQWWM=",
+        "sign_public": "iEuIV/TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQs="
+      }
+    },
+    "signature": "uapQ/gtCAye3Qy0rsjS8Q0GzDO9Rg1sZP2ToBU7kjkVZCm8AYZBm/3ob8ZtVaRZTgM72zOss1/weFU2F76H0BA=="
+  },
+  {
+    "seq": 3,
+    "prev": "l4TaatXXTu/BGx9z1nk4J2aHjn+xlip/nadd/qWU2M4=",
+    "signer": "alice",
+    "signed_at": 1800000003000,
+    "body": {
+      "kind": "add",
+      "member": {
+        "user_id": "carol",
+        "role": "viewer",
+        "enc_public": "",
+        "sign_public": ""
+      }
+    },
+    "signature": "fOJAEMNLXJvE0YN6DLjZEJFFLNZQz3n6reWcvBWVOzxBHS/zJhA388tM3v1/q8K98c6A6SUnmbhw8z0NEIIDAQ=="
+  },
+  {
+    "seq": 4,
+    "prev": "VMstth+1r4MCprddnRggka+VAVStARTUfuY5+u50FKQ=",
+    "signer": "alice",
+    "signed_at": 1800000004000,
+    "body": {
+      "kind": "rekey",
+      "member": {
+        "user_id": "carol",
+        "role": "viewer",
+        "enc_public": "5Qwjm8IE8TQWZMnZxQxqDQ//b8edkwHx5xOqsuA0Sz8=",
+        "sign_public": "SAdaWX5yGhVuLgeZ3lzAxTJNxufq8c3UYlCGjsUyFd0="
+      }
+    },
+    "signature": "Yb7uiY6SayHZtv0zVgp9xSvn+yxy2ws4XVDFZUs06hw3fQk+q4pUHUVe7YKrCL/u5CaCcmt7hPg36OPQU9DBCA=="
+  },
+  {
+    "seq": 5,
+    "prev": "Zfq5cw2SmO+mBxqImrQXqr6TQRJDpmT+LNE2hyMwN+M=",
+    "signer": "alice",
+    "signed_at": 1800000005000,
+    "body": {
+      "kind": "role",
+      "user_id": "carol",
+      "role": "admin"
+    },
+    "signature": "+U3rEtlek3ykgxUuxQdsz4PVtictWzQLAII2g0CKE/LihwBwA4RW3tRZSYp6fTAit4F8Re9M+0CDOT33kG6oDQ=="
+  },
+  {
+    "seq": 6,
+    "prev": "cA7dSgIJNIYwADaMlBDPFwt9B9SzaWAuQRENS5CIVFE=",
+    "signer": "alice",
+    "signed_at": 1800000006000,
+    "body": {
+      "kind": "make_owner",
+      "user_id": "bob"
+    },
+    "signature": "DKgg6rEzH7wCu3pu6U9tKt4RGlFiANgFyPYnsOjGlAb6PwuieRPm8yRU9pIbbrUEXpol0p+VU6rAzAdfKZ5XAg=="
+  },
+  {
+    "seq": 7,
+    "prev": "a0sbtqYaA8MkEqmNPW4kHqkfV4KbzEUwnKDJnDej4OI=",
+    "signer": "bob",
+    "signed_at": 1800000007000,
+    "body": {
+      "kind": "share",
+      "object_id": "note-1",
+      "member": {
+        "user_id": "rita",
+        "role": "editor",
+        "enc_public": "17XoHTNuV4sTuNcG6C0GHjA4yWvOZs3PUNVmuW3buhA=",
+        "sign_public": "25lf4lFp0UHKubu6krqgH58uHs599MsqwFGQ83/MH50="
+      }
+    },
+    "signature": "9J0DisLf+m3uYtFwtxn0p9Da4AeikS71JIFLIqjQIr2Yj/gy2q4zRo6p+ZvusjfWflmiyd50gBDG3akOF8vFDA=="
+  },
+  {
+    "seq": 8,
+    "prev": "h4IYO6Q0PixijxRZfDif72fr9us8wMioxBAwXGINE0Y=",
+    "signer": "bob",
+    "signed_at": 1800000008000,
+    "body": {
+      "kind": "rotate",
+      "epoch": 2,
+      "key_commit": "497P4J59FZ0Gxm5ZSI2WE9YZd5xM12swfFQPW6l532E="
+    },
+    "signature": "8o0wwGPxVzGSPyTZeve92OgCVSEJNfqQvanP0wDc7YxfCpnNWpw6CqqOaPOROJEfuuUa02E6W627wKfbJXcYAg=="
+  },
+  {
+    "seq": 9,
+    "prev": "4PmVSp2xh9aoM2SPU6/adTUCBC1xLhyD8+lo+DvQudU=",
+    "signer": "alice",
+    "signed_at": 1800000009000,
+    "body": {
+      "kind": "unshare",
+      "object_id": "note-1",
+      "user_id": "rita"
+    },
+    "signature": "5xzvTr8dmd4UKanMReeb1D7hKjVPg0iObiten2EvnVTZEJQcIScnUlX7WQ2C2jUxdxgTVMJSsluqaP7BiMFYBA=="
+  },
+  {
+    "seq": 10,
+    "prev": "/k/FtHCuAWV5wP7WUtY2xVJSq6LnDL/wg+tl7ug/N5g=",
+    "signer": "alice",
+    "signed_at": 1800000010000,
+    "body": {
+      "kind": "rekey",
+      "member": {
+        "user_id": "bob",
+        "role": "owner",
+        "enc_public": "7zi0q9FLCpGcvmg59hhbl9MmB77jWcbFPBLMdZeGfVk=",
+        "sign_public": "wFDFY3pE+oYp//PMzOIwDLNipj2Z2V/FQUUmb0MyRFo="
+      }
+    },
+    "signature": "cKfjrrFS4UyjQWYhR7rss41E0LfcIDLzDfeZEw/48Mt7mGAIlqqidCpJcYsZWu15HL2yIfLF2yRFgzs72LbZDQ=="
+  },
+  {
+    "seq": 11,
+    "prev": "p6j7XIGF2dwIhk220fnCgX8b5U+W9PKvtkXbKzONjWM=",
+    "signer": "carol",
+    "signed_at": 1800000011000,
+    "body": {
+      "kind": "leave",
+      "user_id": "carol"
+    },
+    "signature": "GYsJ2wjcV1CepBxmblB+FuUqx0zVpVna5NVOyLS1FnWl09PbcU3MKoBaVeGywi0MChB2zNjNsFFoiW9A/yNODw=="
+  },
+  {
+    "seq": 12,
+    "prev": "wrFlJXspQmTMt2lWNnhv5UBbm5p4UCFv6wOgcV/qJRk=",
+    "signer": "bob",
+    "signed_at": 1800000012000,
+    "body": {
+      "kind": "remove",
+      "user_id": "alice"
+    },
+    "signature": "Pfvnyh6Jetg8GJNA+WlbkzrSCy7sD4ocG4GuAalVgUadpRC0GWH5J21ZXGOg2gmebVGIYUZwBXttdPTcm0glAw=="
+  }
+]

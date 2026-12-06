@@ -16,6 +16,7 @@ mod oidc;
 mod page;
 mod person_limits;
 mod pq_keys;
+mod pq_signatures;
 mod public;
 mod s3;
 

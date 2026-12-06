@@ -164,7 +164,9 @@ download it. More in [Writing notes](writing.md#pictures-video-sound-and-files).
   do, they're in — at once if you have notekpr open, otherwise the next time
   you do. Until then they're listed under *Invited*, where the × takes the
   invitation back. To make someone an *Owner*, change their role once
-  they're in. [Who can do what](roles.md) has the details.
+  they're in (they need to have opened an up-to-date notekpr once, which
+  notekpr tells you if they haven't). [Who can do what](roles.md) has the
+  details.
 
   ![Sharing a vault: who has access, who is invited, and what each may do](assets/guide/gs-share.webp)
 * **When someone invites you**, a bar at the top of the page says who, and

@@ -212,6 +212,13 @@ pub struct ServerInfo {
     /// servers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kem_suites: Vec<String>,
+    /// The post-quantum halves of hybrid signatures the server takes (#79,
+    /// §4.1: [`crate::keys::ML_DSA_ALG`]): apps sign with both halves, and
+    /// put post-quantum keys into membership logs, only once theirs is
+    /// listed, and refuse a server that stops listing it. Absent on older
+    /// servers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hybrid_signatures: Vec<String>,
 }
 
 impl ServerInfo {
@@ -220,6 +227,13 @@ impl ServerInfo {
         self.kem_suites
             .iter()
             .any(|s| s == crate::crypto::KEM_SUITE_NAME)
+    }
+
+    /// Whether the server takes hybrid signatures with our ML-DSA (#79).
+    pub fn takes_hybrid(&self) -> bool {
+        self.hybrid_signatures
+            .iter()
+            .any(|s| s == crate::keys::ML_DSA_ALG)
     }
 }
 
@@ -2833,6 +2847,11 @@ pub const EXPORT_FORMAT: u32 = 1;
 /// then says it's too old rather than failing on the box. Otherwise the
 /// same as [`EXPORT_FORMAT`].
 pub const EXPORT_FORMAT_KEM: u32 = 2;
+/// [`EncryptedExport`]'s format once a membership log in it (or an owner
+/// proof) has post-quantum keys or signatures (#79), which an older
+/// `notekpr recover` can't verify: it then says it's too old. Otherwise the
+/// same as [`EXPORT_FORMAT_KEM`].
+pub const EXPORT_FORMAT_PQ: u32 = 3;
 
 impl EncryptedExport {
     /// This export with the format its contents need.
@@ -2841,9 +2860,19 @@ impl EncryptedExport {
         self
     }
 
-    /// The format this export's contents need ([`EXPORT_FORMAT_KEM`] if it
-    /// holds a version 2 box).
+    /// The format this export's contents need ([`EXPORT_FORMAT_PQ`] if a
+    /// log in it has post-quantum keys or signatures, else
+    /// [`EXPORT_FORMAT_KEM`] if it holds a version 2 box).
     pub fn format_needed(&self) -> u32 {
+        let pq = |e: &LogEntry| e.has_pq();
+        let logs = self.vaults.iter().any(|v| v.member_log.iter().any(pq));
+        let proofs = self
+            .shared_notes
+            .iter()
+            .any(|n| n.keys.signer_proof.iter().any(pq));
+        if logs || proofs {
+            return EXPORT_FORMAT_PQ;
+        }
         let kem = |e: &KeyEnvelope| e.envelope.first() == Some(&crate::crypto::HPKE_VERSION_KEM);
         let vaults = self.vaults.iter().any(|v| v.keys.envelopes.iter().any(kem));
         let notes = self

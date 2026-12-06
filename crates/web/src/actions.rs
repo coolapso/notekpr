@@ -54,9 +54,15 @@ pub async fn create_vault_of(name: &str, kind: VaultKind) -> Result<Option<Strin
             Ok(k) => k,
             Err(e) => return Some(Err(e)),
         };
+        // Its log starts with our post-quantum keys once the server takes
+        // hybrid signatures (#79).
+        let hybrid = match state::pq::takes_hybrid(c) {
+            Ok(h) => h,
+            Err(e) => return Some(Err(e)),
+        };
         let a = c.account.as_ref()?;
         Some(
-            engine::new_vault(a, &c.user_id, &VaultMeta::named(&name), now(), &kem)
+            engine::new_vault(a, &c.user_id, &VaultMeta::named(&name), now(), &kem, hybrid)
                 .map_err(|e| e.to_string()),
         )
     });
@@ -365,13 +371,17 @@ pub fn pin_status(user: &PublicUser) -> Option<PinStatus> {
     }))
 }
 
-/// Explicitly accept a (changed) key after verifying it out of band.
-pub fn trust_key(user: &PublicUser) {
+/// Explicitly accept a (changed) key after verifying it out of band, and
+/// the post-quantum keys it vouches for (they reset their account).
+pub async fn trust_key(user: &PublicUser) {
     if let Some(fp) = fingerprint(user) {
         step(|c| {
             c.prefs.pins.insert(user.id.clone(), fp);
             state::save_prefs(c);
         });
+        if let Err(e) = state::pq::repin(user).await {
+            util::warn(&format!("their post-quantum keys weren't pinned: {e}"));
+        }
     }
 }
 
@@ -395,14 +405,16 @@ fn check_trust(user: &PublicUser) -> Result<(), String> {
 }
 
 pub async fn share(vault: &str, user: &PublicUser, role: Role) -> Result<(), String> {
+    let mut envelope_kem = None;
     let envelope = if user.account_key.is_some() {
         check_trust(user)?;
-        let kem = state::pq::kem_keys(None, &[], std::slice::from_ref(user)).await?;
+        let kem = state::pq::kem_keys(Some(vault), &[], std::slice::from_ref(user)).await?;
         let env = step(|c| {
             c.replicas
                 .get(vault)
                 .map(|r| engine::share_envelope(&r.keyring, user, &kem.kem))
         });
+        envelope_kem = Some(kem);
         match env {
             Some(Ok(e)) => Some(e),
             Some(Err(e)) => return Err(e.to_string()),
@@ -417,7 +429,20 @@ pub async fn share(vault: &str, user: &PublicUser, role: Role) -> Result<(), Str
         Some(k) => Some(k.verify().map_err(|e| e.to_string())?),
         None => None,
     };
-    let member = notekpr_sync::members::log_member(&user.id, role.clone(), key.as_ref());
+    let kem = match &envelope_kem {
+        Some(k) => k.kem.clone(),
+        None => engine::KemKeys::none(),
+    };
+    let member = step(|c| {
+        let hybrid = state::pq::takes_hybrid(c)?;
+        Ok::<_, String>(state::member_log(c, vault).listing(
+            &user.id,
+            role.clone(),
+            key.as_ref(),
+            &kem,
+            hybrid,
+        ))
+    })?;
     api::post::<_, MemberInfo>(
         &format!("/vaults/{vault}/members"),
         &AddMemberRequest {
@@ -444,6 +469,28 @@ pub async fn share(vault: &str, user: &PublicUser, role: Role) -> Result<(), Str
 }
 
 pub async fn set_role(vault: &str, user_id: &str, role: Role) {
+    // Once the log has our post-quantum keys, we make owners only of
+    // members it has keys for (#79): theirs are written down first.
+    if role == Role::Owner {
+        let lacks = || {
+            step(|c| {
+                state::member_log(c, vault).state.is_some_and(|s| {
+                    s.pq(&c.user_id).is_some() && s.member(user_id).is_some_and(|m| m.pq.is_none())
+                })
+            })
+        };
+        if lacks() {
+            if let Err(e) = state::write_pq_keys_now(vault).await {
+                util::warn(&format!("post-quantum keys not written down: {e}"));
+            }
+            if lacks() {
+                error(
+                    "They need to open an up-to-date notekpr once before they can be made an owner: their post-quantum keys aren't there yet.",
+                );
+                return;
+            }
+        }
+    }
     let body = match role {
         Role::Owner => LogBody::MakeOwner {
             user_id: user_id.to_string(),
@@ -876,7 +923,7 @@ pub async fn grant_missing_keys(vault: &str) {
         let Some(Ok(key)) = m.user.account_key.as_ref().map(|k| k.verify()) else {
             continue;
         };
-        if let Err(e) = state::pin_member_key(vault, &m.user.id, m.role.clone(), &key).await {
+        if let Err(e) = state::pin_member_key(vault, &m.user, m.role.clone(), &key).await {
             util::warn(&format!("could not pin a member's key: {e}"));
         }
     }
@@ -972,7 +1019,7 @@ pub async fn share_note(
     }
     check_trust(user)?;
     ensure_note_key(vault, note).await?;
-    let kem = state::pq::kem_keys(None, &[], std::slice::from_ref(user)).await?;
+    let kem = state::pq::kem_keys(Some(vault), &[], std::slice::from_ref(user)).await?;
     let env = step(|c| {
         let ring = c.replicas.get(vault)?.doc_keys.get(note)?;
         let account = c.account.as_ref()?;
@@ -993,7 +1040,7 @@ pub async fn share_note(
     };
     let req = AddObjectShareRequest {
         user_id: user.id.clone(),
-        log_entry: share_entry(vault, note, user, &role),
+        log_entry: share_entry(vault, note, user, &role, &kem.kem),
         role: role.clone(),
         envelope,
         invitation_id: None,
@@ -1006,7 +1053,7 @@ pub async fn share_note(
             api::patch::<_, ()>(
                 &format!("/vaults/{vault}/objects/{note}/shares/{}", user.id),
                 &UpdateMemberRequest {
-                    log_entry: share_entry(vault, note, user, &role),
+                    log_entry: share_entry(vault, note, user, &role, &kem.kem),
                     role,
                 },
             )
@@ -1297,15 +1344,28 @@ pub async fn unshare_note(vault: &str, note: &str, user_id: &str) -> Result<(), 
     Err("The note's recipients keep changing; please try again.".into())
 }
 
-/// The log entry for sharing a note with `user` (their key pinned), if the
-/// vault has a log.
-fn share_entry(vault: &str, note: &str, user: &PublicUser, role: &Role) -> Option<LogEntry> {
+/// The log entry for sharing a note with `user` (their key pinned, and
+/// their post-quantum keys: the log's, else those `kem` checked once the
+/// server takes them, #79), if the vault has a log.
+fn share_entry(
+    vault: &str,
+    note: &str,
+    user: &PublicUser,
+    role: &Role,
+    kem: &engine::KemKeys,
+) -> Option<LogEntry> {
     let key = user.account_key.as_ref()?.verify().ok()?;
     step(|c| {
+        let hybrid = state::pq::takes_hybrid(c).ok()?;
+        let member =
+            state::member_log(c, vault).listing(&user.id, role.clone(), Some(&key), kem, hybrid);
         state::log_entry(
             c,
             vault,
-            notekpr_sync::members::share(note, &user.id, role.clone(), &key),
+            LogBody::Share {
+                object_id: note.to_string(),
+                member,
+            },
         )
     })
 }
@@ -1326,7 +1386,7 @@ pub async fn set_note_share_role(
     let r = api::patch::<_, ()>(
         &format!("/vaults/{vault}/objects/{note}/shares/{user_id}"),
         &UpdateMemberRequest {
-            log_entry: share_entry(vault, note, &user, &role),
+            log_entry: share_entry(vault, note, &user, &role, &engine::KemKeys::none()),
             role,
         },
     )
@@ -1396,8 +1456,9 @@ async fn note_rotation(
         .filter(|s| Some(s.user.id.as_str()) != removing)
         .collect();
     let (users, mut changed) = note_recipients(vault, note, shares);
-    // Their post-quantum keys (#77): anyone refused is left out too.
-    let kem = state::pq::kem_keys(None, &[], &users).await?;
+    // Their post-quantum keys (#77; the log's, #79): anyone refused is
+    // left out too.
+    let kem = state::pq::kem_keys(Some(vault), &[], &users).await?;
     let (users, out): (Vec<PublicUser>, Vec<PublicUser>) =
         users.into_iter().partition(|u| !kem.refuses(&u.id));
     changed.extend(out);

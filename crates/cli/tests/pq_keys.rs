@@ -45,6 +45,7 @@ async fn old_account(srv: &TestServer, name: &str) -> Old {
         &VaultMeta::named("Old"),
         notekpr_core::now_ms(),
         &KemKeys::none(),
+        false,
     )
     .unwrap();
     let _: VaultInfo = api.post("/vaults", &req).await.unwrap();
@@ -128,7 +129,13 @@ async fn an_account_from_before_upgrades_once() {
     let after: VaultKeysResponse = s.api.vault_keys(&old.vault).await.unwrap();
     assert_eq!(versions(&after, &uid), vec![HPKE_VERSION_KEM]);
     let export: EncryptedExport = s.api.get("/me/export").await.unwrap();
-    assert_eq!(export.format, EXPORT_FORMAT_KEM);
+    // Format 3 once the owner's app wrote her keys into the vault's log too
+    // (#79), which it may have by now.
+    assert!(
+        [EXPORT_FORMAT_KEM, EXPORT_FORMAT_PQ].contains(&export.format),
+        "{}",
+        export.format
+    );
 
     // Again (the next day): nothing changes, nothing fails.
     ProfileStore::new(&srv.dirs("erin"), "erin")

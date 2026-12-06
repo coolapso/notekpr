@@ -284,9 +284,9 @@ pub(super) async fn load_vault_with(info: VaultInfo, force: bool, keys: Option<V
                         // Owners start the log of a vault from before it, and
                         // require signed changes (on the log as it is now).
                         let unsigned = fresh
-                            && c.member_logs
-                                .get(&id)
-                                .is_some_and(|l| !l.has_log() || l.needs_signatures());
+                            && c.member_logs.get(&id).is_some_and(|l| {
+                                !l.has_log() || l.needs_signatures() || l.lacks_pq()
+                            });
                         (
                             is_new,
                             applied,

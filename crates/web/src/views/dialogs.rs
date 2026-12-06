@@ -431,7 +431,7 @@ fn Share(vault: String) -> impl IntoView {
                                 {(agent && u.account_key.is_none()).then(|| view! { <div class="muted small">"Hasn't set up encryption yet — it gets access once it has."</div> })}
                             </div>
                             {(pin == Some(PinStatus::Changed)).then(|| { let u3 = u.clone(); view! {
-                                <button class="btn small" on:click=move |_| { actions::trust_key(&u3); state::success("New key trusted."); }>"I verified it"</button>
+                                <button class="btn small" on:click=move |_| { let u3 = u3.clone(); leptos::task::spawn_local(async move { actions::trust_key(&u3).await; state::success("New key trusted."); }); }>"I verified it"</button>
                             }})}
                             {agent.then(|| view! {
                                 <Show when=move || role.get() == Role::Admin>
@@ -491,9 +491,9 @@ fn Share(vault: String) -> impl IntoView {
                         let (u, v) = (m.user.clone(), vr.clone());
                         let reload = reload3.clone();
                         move |_| {
-                            actions::trust_key(&u);
-                            let (v, reload) = (v.clone(), reload.clone());
+                            let (u, v, reload) = (u.clone(), v.clone(), reload.clone());
                             leptos::task::spawn_local(async move {
+                                actions::trust_key(&u).await;
                                 actions::grant_missing_keys(&v).await;
                                 reload();
                             });
@@ -722,10 +722,13 @@ fn Invited(vault: String, note: Option<String>) -> impl IntoView {
                         view! {
                             <div class="alert error small key-changed">{format!("Their encryption key changed since you last shared with them — they may have reset their account, or someone is intercepting. Compare this fingerprint with them: {fp}")}</div>
                             <button class="btn small verify-key" on:click=move |_| {
-                                if let Some(u) = &user {
-                                    actions::trust_key(u);
-                                }
-                                leptos::task::spawn_local(state::complete_invitations());
+                                let user = user.clone();
+                                leptos::task::spawn_local(async move {
+                                    if let Some(u) = &user {
+                                        actions::trust_key(u).await;
+                                    }
+                                    state::complete_invitations().await;
+                                });
                             }>"I verified it"</button>
                         }
                     });
@@ -843,7 +846,7 @@ fn ShareNote(vault: String, note: String) -> impl IntoView {
                                     {no_key.then(|| view! { <div class="muted small">"Hasn't set up encryption yet — it can have the note once it has."</div> })}
                                 </div>
                                 {(pin == Some(PinStatus::Changed)).then(|| { let u3 = u.clone(); view! {
-                                    <button class="btn small" on:click=move |_| { actions::trust_key(&u3); state::success("New key trusted."); }>"I verified it"</button>
+                                    <button class="btn small" on:click=move |_| { let u3 = u3.clone(); leptos::task::spawn_local(async move { actions::trust_key(&u3).await; state::success("New key trusted."); }); }>"I verified it"</button>
                                 }})}
                                 // People are invited; one's own agents get it at once.
                                 <button class="btn small primary" disabled=move || busy.get() || no_key on:click=move |_| {
@@ -897,9 +900,9 @@ fn ShareNote(vault: String, note: String) -> impl IntoView {
                     let verify = changed.then(|| {
                         let (v, n, u, r) = (vr.clone(), nr.clone(), sh.user.clone(), sh.role.clone());
                         move |_| {
-                            actions::trust_key(&u);
                             let (v, n, u, r) = (v.clone(), n.clone(), u.clone(), r.clone());
                             leptos::task::spawn_local(async move {
+                                actions::trust_key(&u).await;
                                 if let Err(e) = actions::share_note(&v, &n, &u, r, false).await {
                                     err.set(Some(e));
                                 }

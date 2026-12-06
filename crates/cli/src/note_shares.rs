@@ -123,11 +123,14 @@ pub async fn share_note(
             );
         }
         session.accept_pin(&user.id, &verified.fingerprint)?;
+        session.repin_pq(&user).await?;
     }
     ensure_document_key(session, vault, &id, &note_id).await?;
+    let log = vault.lock().await.log.clone();
     let (kem, _) = session
-        .kem_keys_for_users(None, &[], std::slice::from_ref(&user))
+        .kem_keys_for_users(None, Some(&log), &[], std::slice::from_ref(&user))
         .await?;
+    let hybrid = session.hybrid().await?;
     let envelope = {
         let v = vault.lock().await;
         let ring = &v.replica.doc_keys[&note_id];
@@ -143,16 +146,16 @@ pub async fn share_note(
         .as_ref()
         .expect("verified above")
         .verify()?;
+    let shared = |log: &members::MemberLog| LogBody::Share {
+        object_id: note_id.clone(),
+        member: log.listing(&user.id, role.clone(), Some(&key), &kem, hybrid),
+    };
+    let body = shared(&vault.lock().await.log);
     let req = AddObjectShareRequest {
         user_id: user.id.clone(),
         role: role.clone(),
         envelope,
-        log_entry: session
-            .log_entry(
-                vault,
-                members::share(&note_id, &user.id, role.clone(), &key),
-            )
-            .await,
+        log_entry: session.log_entry(vault, body).await,
         invitation_id: None,
     };
     let mut updated_role = false;
@@ -163,18 +166,14 @@ pub async fn share_note(
     {
         Ok(_) => {}
         Err(e) if e.status() == Some(409) && e.to_string().contains("already shared") => {
+            let body = shared(&vault.lock().await.log);
             session
                 .api
                 .patch::<_, ()>(
                     &format!("/vaults/{id}/objects/{note_id}/shares/{}", user.id),
                     &UpdateMemberRequest {
                         role: role.clone(),
-                        log_entry: session
-                            .log_entry(
-                                vault,
-                                members::share(&note_id, &user.id, role.clone(), &key),
-                            )
-                            .await,
+                        log_entry: session.log_entry(vault, body).await,
                     },
                 )
                 .await?;
@@ -404,8 +403,12 @@ async fn note_rotation(
         .collect();
     let (mut users, mut changed) =
         session.note_recipients(&vault.lock().await.log, note_id, shares);
-    // Their post-quantum keys (#77): anyone refused is left out too.
-    let (kem, refused) = session.kem_keys_for_users(None, &[], &users).await?;
+    // Their post-quantum keys (#77; the log's, #79): anyone refused is
+    // left out too.
+    let log = vault.lock().await.log.clone();
+    let (kem, refused) = session
+        .kem_keys_for_users(None, Some(&log), &[], &users)
+        .await?;
     let (fine, out): (Vec<PublicUser>, Vec<PublicUser>) = users
         .into_iter()
         .partition(|u| !refused.iter().any(|(id, _)| *id == u.id));
@@ -532,6 +535,9 @@ async fn checked_ring(
              vault. It can be once an owner of the vault next uses notekpr (or, with a server older than \
              this app, once the server is updated); if not, tell the person who shared it"
         ),
+        Err(_) if session.draining_older_server().await => bail!(
+            "this note can't be used for a moment: the server is being updated. Try again shortly"
+        ),
         Err(e) => bail!(
             "SECURITY: this note's key was given by someone its vault's history doesn't show as an owner \
              ({e}). The server may be trying to read what you write; the note is not used. Tell the \
@@ -549,6 +555,15 @@ async fn checked_ring(
                          (now {fingerprint}); verify it with the person who shared the note before using it"
                     );
                 }
+            }
+            // The post-quantum keys it gives the owners on the way (#79),
+            // against our pins (with their account keys pinned just now).
+            if let Err(who) = session.check_pq_bindings(proven.pq_bindings()).await {
+                bail!(
+                    "SECURITY: this note's vault history gives one of its owners ({who}) other \
+                     post-quantum keys than the ones known for them; the note is not used. Tell the \
+                     person who shared it and your administrator"
+                );
             }
             session.profiles.update(|p| {
                 p.share_roots

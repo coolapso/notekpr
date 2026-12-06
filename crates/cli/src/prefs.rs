@@ -47,6 +47,7 @@ fn trust_of(prefs: &Map<String, Value>) -> SyncedTrust {
         public_links_off: field(prefs, "public_links_off"),
         pq_pins: field(prefs, "pq_pins"),
         kem_seen: field(prefs, "kem_seen"),
+        hybrid_seen: field(prefs, "hybrid_seen"),
     }
 }
 
@@ -66,6 +67,7 @@ fn keep_trust(prefs: &mut Map<String, Value>, seen: &SyncedTrust) -> SyncedTrust
     members::keep_heads(&mut t.log_heads, &seen.log_heads);
     members::keep_known(&mut t.pq_pins, &seen.pq_pins);
     t.kem_seen |= seen.kem_seen;
+    t.hybrid_seen |= seen.hybrid_seen;
     for id in &seen.public_links_off {
         if !t.public_links_off.contains(id) {
             t.public_links_off.push(id.clone());
@@ -86,6 +88,7 @@ fn keep_trust(prefs: &mut Map<String, Value>, seen: &SyncedTrust) -> SyncedTrust
         ),
         ("pq_pins", serde_json::to_value(&t.pq_pins)),
         ("kem_seen", serde_json::to_value(t.kem_seen)),
+        ("hybrid_seen", serde_json::to_value(t.hybrid_seen)),
     ] {
         if let Ok(v) = v {
             set(prefs, name, v);

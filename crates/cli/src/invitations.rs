@@ -238,8 +238,20 @@ async fn complete_once(
             .map(|k| (user.id.clone(), k))
             .into_iter()
             .collect();
-        let checked = match session.check_kem_keys(None, &[], &accepted_key).await {
+        // With the vault's log: where it has their keys, those (#79).
+        let log = vault.lock().await.log.clone();
+        let checked = match session
+            .check_kem_keys(None, Some(&log), &[], &accepted_key)
+            .await
+        {
             Ok(c) => c,
+            Err(e) => {
+                tracing::warn!("not adding who accepted an invitation: {e:#}");
+                continue;
+            }
+        };
+        let hybrid = match session.hybrid().await {
+            Ok(h) => h,
             Err(e) => {
                 tracing::warn!("not adding who accepted an invitation: {e:#}");
                 continue;
@@ -260,6 +272,7 @@ async fn complete_once(
                 inv,
                 pin.as_deref(),
                 &checked.kem,
+                hybrid,
                 notekpr_core::now_ms(),
             )
         };

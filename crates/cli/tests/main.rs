@@ -18,6 +18,7 @@ mod moving;
 mod note_keys;
 mod notes;
 mod pq_keys;
+mod pq_signatures;
 mod public;
 mod quick;
 mod recover;

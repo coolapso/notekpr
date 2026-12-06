@@ -196,6 +196,15 @@ pub(super) async fn reload_share_keys_once(vault: &str, note: &str) {
         Some(Err(notekpr_core::memberlog::OwnerProofError::Missing)) => Err(
             "The server didn't show that whoever gave you its key owns its vault. It opens once an owner of the vault next uses notekpr; if it doesn't, tell the person who shared it.".to_string(),
         ),
+        // A server from before hybrid signatures, still answering during an
+        // update, rebuilds proofs without what it doesn't know: wait.
+        Some(Err(_)) if super::pq::draining_older_server().await => {
+            let (v, n) = (vault.to_string(), note.to_string());
+            util::set_timeout(10_000, move || {
+                leptos::task::spawn_local(async move { reload_share_keys(&v, &n).await });
+            });
+            Err("This note opens in a moment: its server is being updated.".to_string())
+        }
         Some(Err(e)) => Err(format!(
             "Security warning: this note's key was given by someone its vault's history doesn't show as an owner ({e}). The server may be trying to read what you write here, so the note isn't opened. Tell the person who shared it and your administrator."
         )),
@@ -310,6 +319,11 @@ fn proven_keyring(
     if pinned {
         save_prefs(c);
     }
+    // The post-quantum keys it gives the owners on the way (#79), against
+    // our pins (with their account keys pinned just now).
+    super::pq::check_bindings(c, proven.pq_bindings()).map_err(|who| format!(
+        "Security warning: this note's vault history gives one of its owners ({who}) other post-quantum keys than the ones your apps know, so the note isn't opened. Tell the person who shared it and your administrator."
+    ))?;
     let account = c.account.as_ref().ok_or("no account keys on this device")?;
     engine::object_keyring_for_recipient(account, &c.user_id, vault, keys, Some(&proven.key))
         .map_err(|e| e.to_string())

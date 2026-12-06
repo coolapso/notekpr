@@ -718,6 +718,7 @@ mod invitations {
             &notekpr_core::engine::VaultMeta::named("Family"),
             1,
             &notekpr_core::engine::KemKeys::none(),
+            false,
         )
         .unwrap();
         let entries = vec![req.log_entry.unwrap(), req.signed_from_start.unwrap()];
@@ -787,6 +788,7 @@ mod invitations {
             &inv,
             None,
             &notekpr_core::engine::KemKeys::none(),
+            false,
             now,
         )
         .unwrap();
@@ -825,6 +827,7 @@ mod invitations {
                 &inv,
                 Some(&other),
                 &notekpr_core::engine::KemKeys::none(),
+                false,
                 now
             )
             .unwrap_err(),
@@ -841,11 +844,99 @@ mod invitations {
                 &inv,
                 None,
                 &notekpr_core::engine::KemKeys::none(),
+                false,
                 now
             )
             .unwrap_err(),
             NotCompleted::NoLog
         );
+    }
+
+    /// Where the log has their post-quantum keys (a note shared with them
+    /// before), the vault key is sealed to those and the entry lists them:
+    /// with the server hiding their keys, or showing others, nobody is
+    /// added — never with X25519 alone, never to keys other than listed.
+    #[test]
+    fn whoever_the_log_has_keys_for_is_added_only_with_those() {
+        use notekpr_core::engine::KemKeys;
+        use notekpr_core::memberlog::{LogBody, LogMember};
+        let (alice, bob, ring, mut log, inv) = setup(None);
+        let share = log
+            .next(
+                &alice,
+                "alice",
+                &inv.vault_id,
+                LogBody::Share {
+                    object_id: "n1".into(),
+                    member: LogMember::new("bob", Role::Viewer, &bob.public())
+                        .with_pq(Some(bob.pq_public())),
+                },
+                2,
+            )
+            .unwrap();
+        log.accept(share).unwrap();
+        let now = notekpr_core::now_ms();
+        let complete = |kem: &KemKeys| {
+            members::completion(
+                &log, &alice, "alice", &ring, None, &inv, None, kem, true, now,
+            )
+        };
+        assert_eq!(
+            complete(&KemKeys::none()).unwrap_err(),
+            NotCompleted::NoPqKeys
+        );
+        let mut others = KemKeys::none();
+        others.insert_pq("bob", AccountSecret::generate().pq_public());
+        assert_eq!(complete(&others).unwrap_err(), NotCompleted::NoPqKeys);
+        let mut theirs = KemKeys::none();
+        theirs.insert_pq("bob", bob.pq_public());
+        let (done, ..) = complete(&theirs).unwrap();
+        let Completion::Member(req) = done else {
+            panic!("a member")
+        };
+        let env = req.key_envelope.unwrap();
+        assert_eq!(notekpr_core::crypto::hpke_version(&env.envelope), Ok(2));
+        match req.log_entry.unwrap().body {
+            LogBody::Add { member } => assert_eq!(member.pq, Some(bob.pq_public())),
+            other => panic!("expected add, got {other:?}"),
+        }
+    }
+
+    /// A log with post-quantum keys gets no entry for a server that doesn't
+    /// take hybrid signatures (rolled back to an older release): it would
+    /// store it without its second half, and the log would never verify
+    /// again. One without them goes on as before.
+    #[test]
+    fn a_log_with_keys_gets_nothing_for_a_server_without_hybrid_signatures() {
+        use notekpr_core::engine::KemKeys;
+        use notekpr_core::memberlog::{LogBody, LogMember};
+        let (alice, bob, ring, mut log, inv) = setup(None);
+        assert!(!log.has_pq() && log.sendable(false));
+        let own = log
+            .next(
+                &alice,
+                "alice",
+                &inv.vault_id,
+                LogBody::PqKeys {
+                    member: LogMember::new("alice", Role::Owner, &alice.public())
+                        .with_pq(Some(alice.pq_public())),
+                },
+                2,
+            )
+            .unwrap();
+        log.accept(own).unwrap();
+        assert!(log.has_pq());
+        assert!(!log.sendable(false) && log.sendable(true));
+        let mut theirs = KemKeys::none();
+        theirs.insert_pq("bob", bob.pq_public());
+        let now = notekpr_core::now_ms();
+        let complete = |hybrid| {
+            members::completion(
+                &log, &alice, "alice", &ring, None, &inv, None, &theirs, hybrid, now,
+            )
+        };
+        assert_eq!(complete(false).unwrap_err(), NotCompleted::NoPqKeys);
+        assert!(complete(true).is_ok());
     }
 
     #[test]
@@ -864,6 +955,7 @@ mod invitations {
                 &inv,
                 None,
                 &notekpr_core::engine::KemKeys::none(),
+                false,
                 now
             )
             .unwrap_err(),
@@ -878,6 +970,7 @@ mod invitations {
             &inv,
             None,
             &notekpr_core::engine::KemKeys::none(),
+            false,
             now,
         )
         .unwrap();
@@ -929,7 +1022,6 @@ mod pq_keys {
         let bob = AccountSecret::generate();
         let account = bob.public();
         let theirs = AccountPqKeys::new("bob", bob.sign_pq_keys("bob"));
-        let kem = bob.pq_public().kem_public;
         let mut pins = BTreeMap::new();
         // None yet: as before.
         assert_eq!(pq::check(&mut pins, "bob", &account, None), PqStatus::None);
@@ -937,13 +1029,13 @@ mod pq_keys {
         // First seen: checked and pinned; then as pinned.
         assert_eq!(
             pq::check(&mut pins, "bob", &account, Some(&theirs)),
-            PqStatus::New(kem.clone())
+            PqStatus::New(bob.pq_public())
         );
         assert_eq!(pins["bob"], bob.pq_public().pin());
         let again = AccountPqKeys::new("bob", bob.sign_pq_keys("bob"));
         assert_eq!(
             pq::check(&mut pins, "bob", &account, Some(&again)),
-            PqStatus::Match(kem)
+            PqStatus::Match(bob.pq_public())
         );
         // Shown without them now: refused, not X25519.
         assert_eq!(
@@ -1001,9 +1093,9 @@ mod pq_keys {
         let (kem, refused) = pq::kem_keys(
             &mut pins,
             [
-                ("bob", &bp, Some(&shown_bob)),
-                ("carol", &cp, None),
-                ("dave", &dp, None),
+                ("bob", &bp, Some(&shown_bob), None),
+                ("carol", &cp, None, None),
+                ("dave", &dp, None, None),
             ],
         );
         assert!(kem.has("bob") && !kem.has("carol"));
@@ -1011,7 +1103,7 @@ mod pq_keys {
         assert_eq!(refused, vec![("dave".to_string(), Refusal::Missing)]);
         // Someone pinned whom the app leaves out of the check is refused
         // too, never sealed to with X25519.
-        let (left_out, _) = pq::kem_keys(&mut pins, [("carol", &cp, None)]);
+        let (left_out, _) = pq::kem_keys(&mut pins, [("carol", &cp, None, None)]);
         assert!(left_out.refuses("bob") && left_out.refuses("dave"));
         assert!(!left_out.refuses("carol"));
 
@@ -1021,6 +1113,7 @@ mod pq_keys {
             &engine::VaultMeta::named("V"),
             1,
             &KemKeys::none(),
+            false,
         )
         .unwrap();
         let user = |id: &str, a: &AccountSecret| notekpr_core::protocol::PublicUser {
@@ -1053,5 +1146,206 @@ mod pq_keys {
         assert_eq!(pq::server_takes_kem(&mut seen, false), Err(KemWithdrawn));
         assert!(seen, "never unset");
         assert_eq!(pq::server_takes_kem(&mut seen, true), Ok(true));
+    }
+
+    #[test]
+    fn a_server_that_stops_listing_hybrid_signatures_is_refused() {
+        let mut seen = false;
+        assert_eq!(pq::server_takes_hybrid(&mut seen, false), Ok(false));
+        assert_eq!(pq::server_takes_hybrid(&mut seen, true), Ok(true));
+        assert_eq!(
+            pq::server_takes_hybrid(&mut seen, false),
+            Err(pq::HybridWithdrawn)
+        );
+        assert!(seen, "never unset");
+    }
+
+    /// Where the log has someone's keys, keys are sealed to those, and the
+    /// server must show the same: it can't hide them from an app that
+    /// never saw them, nor show others.
+    #[test]
+    fn sealing_follows_the_log() {
+        let bob = AccountSecret::generate();
+        let account = bob.public();
+        let logged = bob.pq_public();
+        let theirs = AccountPqKeys::new("bob", bob.sign_pq_keys("bob"));
+        let mut pins = BTreeMap::new();
+        // No pin yet, the server hides them: refused (without the log, X25519).
+        assert_eq!(
+            pq::check_with_log(&mut pins, "bob", &account, None, Some(&logged)),
+            PqStatus::Refused(Refusal::Missing)
+        );
+        assert_eq!(
+            pq::check_with_log(&mut pins, "bob", &account, None, None),
+            PqStatus::None
+        );
+        // Others than the log's, though signed by his account key: refused.
+        let mallory = AccountSecret::generate();
+        let mut others = mallory.sign_pq_keys("bob");
+        others.ml_dsa_by_ed25519 = bob
+            .sign(&keys::ml_dsa_key_statement(
+                "bob",
+                &others.keys.ml_dsa_public,
+            ))
+            .to_vec();
+        others.kem_by_ed25519 = bob
+            .sign(&keys::account_kem_statement(
+                "bob",
+                notekpr_core::crypto::KEM_SUITE,
+                &others.keys.kem_public,
+            ))
+            .to_vec();
+        let others = AccountPqKeys::new("bob", others);
+        assert_eq!(
+            pq::check_with_log(&mut pins, "bob", &account, Some(&others), Some(&logged)),
+            PqStatus::Refused(Refusal::Changed)
+        );
+        assert!(pins.is_empty());
+        // The same: used, and pinned.
+        assert_eq!(
+            pq::check_with_log(&mut pins, "bob", &account, Some(&theirs), Some(&logged)),
+            PqStatus::New(logged.clone())
+        );
+        let (kem, refused) =
+            pq::kem_keys(&mut pins, [("bob", &account, Some(&theirs), Some(&logged))]);
+        assert!(kem.has("bob") && refused.is_empty());
+    }
+
+    /// An owner's app writes down its own keys first, then everyone else's
+    /// the log lacks, as the server shows them and checked; and the log
+    /// then has it sign with both halves.
+    #[test]
+    fn an_owner_writes_down_everyones_keys_its_own_first() {
+        use crate::members::MemberLog;
+        use notekpr_core::memberlog::{LogBody, LogEntry, LogMember, key_commitment};
+        use notekpr_core::protocol::Role;
+        let (alice, bob, rita, eve) = (
+            AccountSecret::generate(),
+            AccountSecret::generate(),
+            AccountSecret::generate(),
+            AccountSecret::generate(),
+        );
+        let first = LogEntry::sign(
+            &alice,
+            "alice",
+            "v",
+            None,
+            LogBody::Checkpoint {
+                members: vec![
+                    LogMember::new("alice", Role::Owner, &alice.public()),
+                    LogMember::new("bob", Role::Editor, &bob.public()),
+                    LogMember::new("eve", Role::Viewer, &eve.public()),
+                ],
+                epoch: 1,
+                key_commit: key_commitment("v", 1, &keys::VaultKey::generate()),
+            },
+            1,
+        );
+        let share = LogEntry::sign(
+            &alice,
+            "alice",
+            "v",
+            Some(&first),
+            LogBody::Share {
+                object_id: "n1".into(),
+                member: LogMember::new("rita", Role::Viewer, &rita.public()),
+            },
+            2,
+        );
+        let mut log = MemberLog::verify("v", &alice.public(), vec![first, share], None).unwrap();
+        let shown: BTreeMap<String, AccountPqKeys> = [
+            ("bob", &bob),
+            ("rita", &rita),
+            // Eve's as the server shows them: someone else's.
+            ("eve", &bob),
+        ]
+        .into_iter()
+        .map(|(id, a)| (id.to_string(), AccountPqKeys::new(id, a.sign_pq_keys(id))))
+        .collect();
+        let mut pins = BTreeMap::new();
+        let state = log.state.clone().unwrap();
+        let (bodies, refused) = pq::pq_keys_entries(&state, "alice", &alice, &shown, &mut pins);
+        let who: Vec<&str> = bodies.iter().filter_map(|b| b.subject()).collect();
+        assert_eq!(who, vec!["alice", "bob", "rita"]);
+        assert_eq!(refused, vec![("eve".to_string(), Refusal::Invalid)]);
+        assert_eq!(pins.len(), 2, "Bob's and Rita's pinned");
+        // Signed as the log says, one after the other.
+        for body in bodies {
+            let e = log.next(&alice, "alice", "v", body, 3).unwrap();
+            assert!(e.pq_signature.is_some());
+            log.accept(e).unwrap();
+        }
+        let s = log.state.as_ref().unwrap();
+        assert_eq!(s.pq("alice"), Some(&alice.pq_public()));
+        assert_eq!(log.pq_of("rita", &rita.public()), Some(&rita.pq_public()));
+        let next = log
+            .next(
+                &alice,
+                "alice",
+                "v",
+                LogBody::RequireSigned { from_seq: 0 },
+                4,
+            )
+            .unwrap();
+        assert!(next.pq_signature.is_some());
+        log.accept(next).unwrap();
+        // Pinned otherwise: refused, nothing written.
+        let mut other_pins = BTreeMap::from([("bob".to_string(), rita.pq_public().pin())]);
+        let fresh = MemberLog::verify("v", &alice.public(), log.entries[..2].to_vec(), None)
+            .unwrap()
+            .state
+            .unwrap();
+        let (bodies, refused) =
+            pq::pq_keys_entries(&fresh, "alice", &alice, &shown, &mut other_pins);
+        assert!(bodies.iter().all(|b| b.subject() != Some("bob")));
+        assert!(refused.contains(&("bob".to_string(), Refusal::Changed)));
+    }
+
+    /// Two entries signed together (`next_after`): when the first gives us
+    /// our keys, the second is signed with both halves too.
+    #[test]
+    fn an_entry_after_our_own_keys_is_signed_with_both_halves() {
+        use crate::members::MemberLog;
+        use notekpr_core::memberlog::{LogBody, LogEntry, LogMember, key_commitment};
+        use notekpr_core::protocol::Role;
+        let alice = AccountSecret::generate();
+        let first = LogEntry::sign(
+            &alice,
+            "alice",
+            "v",
+            None,
+            LogBody::Checkpoint {
+                members: vec![LogMember::new("alice", Role::Owner, &alice.public())],
+                epoch: 1,
+                key_commit: key_commitment("v", 1, &keys::VaultKey::generate()),
+            },
+            1,
+        );
+        let mut log = MemberLog::verify("v", &alice.public(), vec![first], None).unwrap();
+        let own = log
+            .next(
+                &alice,
+                "alice",
+                "v",
+                LogBody::PqKeys {
+                    member: LogMember::new("alice", Role::Owner, &alice.public())
+                        .with_pq(Some(alice.pq_public())),
+                },
+                2,
+            )
+            .unwrap();
+        let then = log
+            .next_after(
+                &alice,
+                "alice",
+                "v",
+                Some(&own),
+                LogBody::RequireSigned { from_seq: 0 },
+                2,
+            )
+            .unwrap();
+        assert!(then.pq_signature.is_some());
+        log.accept(own).unwrap();
+        log.accept(then).unwrap();
     }
 }

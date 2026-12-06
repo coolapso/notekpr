@@ -341,6 +341,7 @@ impl User {
             &meta,
             1,
             &notekpr_core::engine::KemKeys::none(),
+            false,
         )
         .unwrap();
         req.signed_from_start = None;
@@ -359,6 +360,7 @@ impl User {
             &meta,
             1,
             &notekpr_core::engine::KemKeys::none(),
+            false,
         )
         .unwrap();
         req.kind = VaultKind::QuickNotes;

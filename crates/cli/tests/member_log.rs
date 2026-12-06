@@ -261,6 +261,7 @@ async fn a_new_vault_is_signed_from_its_start() {
         &meta,
         1,
         &notekpr_core::engine::KemKeys::none(),
+        false,
     )
     .unwrap();
     req.signed_from_start = None;
@@ -387,6 +388,7 @@ async fn an_older_vault_gets_a_signed_checkpoint() {
         &VaultMeta::named("Old"),
         1,
         &notekpr_core::engine::KemKeys::none(),
+        false,
     )
     .unwrap();
     req.log_entry = None;
@@ -464,12 +466,13 @@ async fn an_older_vault_gets_a_signed_checkpoint() {
         .unwrap();
 
     // The owner's client starts the log when it opens the vault: the
-    // members, the existing share, then signatures are required.
+    // members, her own post-quantum keys then Bob's (#79), the existing
+    // share, signatures required, then Carol's keys.
     let ah = hub(&alice).await;
     let v = ah.resolve("Old").await.unwrap();
     let log: MemberLogResponse = alice.api.get(&format!("/vaults/{vid}/log")).await.unwrap();
     let kinds: Vec<&LogBody> = log.entries.iter().map(|e| &e.body).collect();
-    assert_eq!(kinds.len(), 3, "{kinds:?}");
+    assert_eq!(kinds.len(), 6, "{kinds:?}");
     match kinds[0] {
         LogBody::Checkpoint { members, epoch, .. } => {
             assert_eq!(*epoch, 1);
@@ -477,15 +480,23 @@ async fn an_older_vault_gets_a_signed_checkpoint() {
         }
         other => panic!("expected a checkpoint, got {other:?}"),
     }
+    let pq_keys_of = |b: &LogBody, who: &str| matches!(b, LogBody::PqKeys { member } if member.user_id == who && member.pq.is_some());
+    assert!(pq_keys_of(kinds[1], &alice.user_id), "{:?}", kinds[1]);
+    assert!(pq_keys_of(kinds[2], &bob.user_id), "{:?}", kinds[2]);
     assert!(
-        matches!(kinds[1], LogBody::Share { object_id, member } if object_id == "n1" && member.user_id == carol.user_id)
+        matches!(kinds[3], LogBody::Share { object_id, member } if object_id == "n1" && member.user_id == carol.user_id)
     );
     assert_eq!(
-        *kinds[2],
+        *kinds[4],
         LogBody::RequireSigned {
             from_seq: pushed.head_seq
         }
     );
+    assert!(pq_keys_of(kinds[5], &carol.user_id), "{:?}", kinds[5]);
+    // The checkpoint with Ed25519 alone, everything from her own keys on
+    // with both halves.
+    assert!(log.entries[0].pq_signature.is_none());
+    assert!(log.entries[1..].iter().all(|e| e.pq_signature.is_some()));
 
     // Carol's (signed) edits still count for the vault's members.
     note_shares::write_shared(&carol, "Plan", "carol was here\n", true)

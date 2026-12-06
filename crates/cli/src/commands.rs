@@ -352,7 +352,9 @@ pub async fn run_in(cli: Cli, dirs: Dirs) -> Result<()> {
         attached: None,
         hubs: hubs.clone(),
     };
-    let done = execute(ctx, cli.command).await;
+    // Boxed: every command's future is in it, too big for a small stack
+    // (a test's thread, unoptimized).
+    let done = Box::pin(execute(ctx, cli.command)).await;
     if done.is_ok() {
         let opened: Vec<Arc<Hub>> = std::mem::take(&mut *hubs.lock().unwrap());
         for hub in opened {

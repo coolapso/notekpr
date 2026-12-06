@@ -10,8 +10,8 @@ use crate::comments::{self, CommentError, CommentLog, Signed};
 use crate::crypto::{CryptoError, Purpose};
 use crate::doc::{DocError, IndexDoc, NoteDoc, Picture};
 use crate::keys::{
-    self, AccountPublic, AccountSecret, DeviceKey, Recipient, RecoveryKey, VaultKey, VaultKeyring,
-    wrap_account_for_device, wrap_vault_key,
+    self, AccountPq, AccountPublic, AccountSecret, DeviceKey, Recipient, RecoveryKey, VaultKey,
+    VaultKeyring, wrap_account_for_device, wrap_vault_key,
 };
 use crate::memberlog;
 use crate::protocol::*;
@@ -95,6 +95,9 @@ impl VaultMeta {
 #[derive(Clone, Debug, Default)]
 pub struct KemKeys {
     keys: BTreeMap<String, Vec<u8>>,
+    /// Their post-quantum keys whole, where known (#79): what an owner's
+    /// app writes into a membership log for them.
+    pq: BTreeMap<String, AccountPq>,
     refused: BTreeSet<String>,
 }
 
@@ -111,15 +114,28 @@ impl KemKeys {
         self.keys.insert(user_id.to_string(), kem_public);
     }
 
+    /// Someone's post-quantum keys, already checked with their pinned
+    /// account key and pinned: their KEM key is sealed to.
+    pub fn insert_pq(&mut self, user_id: &str, pq: AccountPq) {
+        self.insert(user_id, pq.kem_public.clone());
+        self.pq.insert(user_id.to_string(), pq);
+    }
+
     /// One's own (derived from the account secret: nothing to check).
     pub fn insert_own(&mut self, user_id: &str, account: &AccountSecret) {
-        self.insert(user_id, account.pq_public().kem_public);
+        self.insert_pq(user_id, account.pq_public());
+    }
+
+    /// Someone's post-quantum keys, as checked ([`Self::insert_pq`]).
+    pub fn pq(&self, user_id: &str) -> Option<&AccountPq> {
+        self.pq.get(user_id)
     }
 
     /// Someone pinned with a KEM key who is shown without it, or with
     /// another: nothing is sealed to them.
     pub fn refuse(&mut self, user_id: &str) {
         self.keys.remove(user_id);
+        self.pq.remove(user_id);
         self.refused.insert(user_id.to_string());
     }
 
@@ -402,13 +418,16 @@ pub fn check_pin(
 
 /// A new vault: its first key wrapped to ourselves (to our KEM key if
 /// `kem` has it), and the first entry of its membership log (signed at
-/// `now`, ms).
+/// `now`, ms). With `hybrid` (the server takes hybrid signatures, #79) the
+/// log starts with our post-quantum keys, and its entries are signed with
+/// both halves.
 pub fn new_vault(
     account: &AccountSecret,
     user_id: &str,
     meta: &VaultMeta,
     now: i64,
     kem: &KemKeys,
+    hybrid: bool,
 ) -> Result<(CreateVaultRequest, VaultKeyring)> {
     let id = random_id();
     let key = VaultKey::generate();
@@ -416,25 +435,29 @@ pub fn new_vault(
     ring.insert(1, key.clone());
     let enc_public = account.public().enc_public;
     let envelope = wrap_vault_key(&key, &id, 1, user_id, kem.recipient(user_id, &enc_public)?)?;
-    let log_entry = memberlog::LogEntry::sign(
+    let owner = memberlog::LogMember::new(user_id, Role::Owner, &account.public())
+        .with_pq(hybrid.then(|| account.pq_public()));
+    let log_entry = memberlog::LogEntry::sign_as(
         account,
         user_id,
         &id,
         None,
         memberlog::LogBody::Create {
-            owner: memberlog::LogMember::new(user_id, Role::Owner, &account.public()),
+            owner,
             key_commit: memberlog::key_commitment(&id, 1, &key),
         },
         now,
+        hybrid,
     );
     // Signed changes only, from its start.
-    let signed_from_start = memberlog::LogEntry::sign(
+    let signed_from_start = memberlog::LogEntry::sign_as(
         account,
         user_id,
         &id,
         Some(&log_entry),
         memberlog::LogBody::RequireSigned { from_seq: 0 },
         now,
+        hybrid,
     );
     let req = CreateVaultRequest {
         id: id.clone(),
@@ -2212,6 +2235,7 @@ mod tests {
             &VaultMeta::named("Home"),
             1,
             &KemKeys::none(),
+            false,
         )
         .unwrap();
         let mut a = VaultReplica::new(&req.id, Role::Owner, ring.clone(), VaultMeta::named("Home"));
@@ -2341,6 +2365,7 @@ mod tests {
             &VaultMeta::named("Private"),
             1,
             &KemKeys::none(),
+            false,
         )
         .unwrap();
         let mut a = VaultReplica::new(
@@ -2493,6 +2518,7 @@ mod tests {
             &VaultMeta::named("Home"),
             1,
             &KemKeys::none(),
+            false,
         )
         .unwrap();
         let v = vreq.id.clone();
@@ -2625,8 +2651,15 @@ mod tests {
     #[test]
     fn no_snapshot_covers_content_waiting_for_a_key() {
         let alice = AccountSecret::generate();
-        let (_, ring) =
-            new_vault(&alice, "alice", &VaultMeta::named("V"), 1, &KemKeys::none()).unwrap();
+        let (_, ring) = new_vault(
+            &alice,
+            "alice",
+            &VaultMeta::named("V"),
+            1,
+            &KemKeys::none(),
+            false,
+        )
+        .unwrap();
         let mut a = VaultReplica::new(
             ring.vault_id(),
             Role::Owner,
@@ -2679,8 +2712,15 @@ mod tests {
     #[test]
     fn an_undone_deletion_brings_the_note_back_once_its_changes_are_fetched() {
         let alice = AccountSecret::generate();
-        let (_, ring) =
-            new_vault(&alice, "alice", &VaultMeta::named("V"), 1, &KemKeys::none()).unwrap();
+        let (_, ring) = new_vault(
+            &alice,
+            "alice",
+            &VaultMeta::named("V"),
+            1,
+            &KemKeys::none(),
+            false,
+        )
+        .unwrap();
         let mut a = VaultReplica::new(
             ring.vault_id(),
             Role::Owner,
@@ -2774,8 +2814,15 @@ mod tests {
     #[test]
     fn updates_that_cannot_be_kept_are_fetched_again() {
         let alice = AccountSecret::generate();
-        let (_, ring) =
-            new_vault(&alice, "alice", &VaultMeta::named("V"), 1, &KemKeys::none()).unwrap();
+        let (_, ring) = new_vault(
+            &alice,
+            "alice",
+            &VaultMeta::named("V"),
+            1,
+            &KemKeys::none(),
+            false,
+        )
+        .unwrap();
         let mut a = VaultReplica::new(
             ring.vault_id(),
             Role::Owner,
@@ -2835,8 +2882,15 @@ mod tests {
     #[test]
     fn content_waiting_for_keys_is_replayed() {
         let alice = AccountSecret::generate();
-        let (_, ring) =
-            new_vault(&alice, "alice", &VaultMeta::named("V"), 1, &KemKeys::none()).unwrap();
+        let (_, ring) = new_vault(
+            &alice,
+            "alice",
+            &VaultMeta::named("V"),
+            1,
+            &KemKeys::none(),
+            false,
+        )
+        .unwrap();
         let mut a = VaultReplica::new(
             ring.vault_id(),
             Role::Owner,
@@ -2968,7 +3022,7 @@ mod tests {
         kem.insert("bob", bob.pq_public().kem_public);
         // Carol has none: X25519, as before.
         let (req, mut ring) =
-            new_vault(&alice, "alice", &VaultMeta::named("Home"), 1, &kem).unwrap();
+            new_vault(&alice, "alice", &VaultMeta::named("Home"), 1, &kem, false).unwrap();
         assert_eq!(version(&req.key_envelope.envelope), 2);
         let members = vec![
             member("alice", &alice, Role::Owner, true),
@@ -3152,6 +3206,7 @@ mod tests {
             &VaultMeta::named("Home"),
             1,
             &KemKeys::none(),
+            false,
         )
         .unwrap();
         let members = vec![

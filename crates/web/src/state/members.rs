@@ -105,8 +105,22 @@ fn verify_stored(vault_id: &str, entries: Vec<LogEntry>) -> Result<MemberLog, Un
         None => step(|c| c.account.as_ref().map(|a| a.public()))
             .ok_or_else(|| Unchecked::Refused("no account keys on this device".into()))?,
     };
-    MemberLog::verify(vault_id, &anchor, entries, None)
-        .map_err(|e| Unchecked::Refused(log_refused(e)))
+    let log = MemberLog::verify(vault_id, &anchor, entries, None)
+        .map_err(|e| Unchecked::Refused(log_refused(e)))?;
+    check_log_pq(&log).map_err(Unchecked::Refused)?;
+    Ok(log)
+}
+
+/// The post-quantum keys a verified log gives people (#79), every pair it
+/// ever gave, against ours and our pins: other keys are refused like a
+/// changed key; whoever had no pin yet is pinned.
+fn check_log_pq(log: &MemberLog) -> Result<(), String> {
+    let Some(state) = &log.state else {
+        return Ok(());
+    };
+    step(|c| super::pq::check_bindings(c, state.pq_bindings())).map_err(|who| format!(
+        "Security warning: this vault's membership history gives someone ({who}) other post-quantum keys than the ones your apps know. The server may have been tampered with; tell the vault's owners and your administrator."
+    ))
 }
 
 fn log_refused(e: LogError) -> String {
@@ -167,6 +181,7 @@ pub(super) async fn load_log(
         if let Some(head) = step(|c| c.prefs.log_heads.get(vault_id).cloned()) {
             log.check_head(&head).map_err(log_refused)?;
         }
+        check_log_pq(&log)?;
         match log.check_keyring(ring) {
             Ok(()) => {
                 note_head(&uid, vault_id, log.head());
@@ -335,12 +350,127 @@ async fn sign_claimed(vault_id: &str, made_now: bool) {
     if !step(|c| member_log(c, vault_id).has_log()) {
         start_log(vault_id.to_string()).await;
     }
-    if !step(|c| member_log(c, vault_id).needs_signatures()) {
-        return;
+    // Our own keys first (#79): then what we sign needs both halves.
+    if let Err(e) = write_pq_keys(vault_id).await {
+        util::warn(&format!("could not write down post-quantum keys: {e}"));
     }
-    if let Err(e) = require_signatures(vault_id, made_now).await {
+    if step(|c| member_log(c, vault_id).needs_signatures())
+        && let Err(e) = require_signatures(vault_id, made_now).await
+    {
         util::warn(&format!("could not require signed changes: {e}"));
     }
+    // And those of whom that signed in.
+    if let Err(e) = write_pq_keys(vault_id).await {
+        util::warn(&format!("could not write down post-quantum keys: {e}"));
+    }
+}
+
+/// [`write_pq_keys`] now, whenever it last tried (before making someone an
+/// owner, who must have keys in the log once we do).
+pub async fn write_pq_keys_now(vault_id: &str) -> Result<(), String> {
+    step(|c| c.pq_written.remove(vault_id));
+    write_pq_keys(vault_id).await
+}
+
+/// Owner: write into the vault's log the post-quantum keys of whoever it
+/// lists without (#79): ours first, then other owners', members' and those
+/// of people notes are shared with, as the server shows them, checked
+/// against the account keys the log has and our pins. Once a try at a
+/// log's head, or an hour later (someone may have keys now); one of this
+/// browser's tabs at a time, on the log as the server has it then.
+async fn write_pq_keys(vault_id: &str) -> Result<(), String> {
+    let go = step(|c| -> Result<bool, String> {
+        let log = member_log(c, vault_id);
+        if !log.lacks_pq() || !super::pq::takes_hybrid(c)? {
+            return Ok(false);
+        }
+        let head = log.head().map(|(_, h)| h).unwrap_or_default();
+        let now = js_sys::Date::now();
+        if c.pq_written
+            .get(vault_id)
+            .is_some_and(|(h, at)| *h == head && now - at < 3_600_000.0)
+        {
+            return Ok(false);
+        }
+        c.pq_written.insert(vault_id.to_string(), (head, now));
+        Ok(true)
+    })?;
+    if !go {
+        return Ok(());
+    }
+    let uid = step(|c| c.user_id.clone());
+    let lock = format!("notekpr.pq-log.{uid}.{vault_id}");
+    let v = vault_id.to_string();
+    util::with_lock(&lock, async move { write_pq_keys_held(&v).await })
+        .await
+        .unwrap_or(Err(
+            "this browser can't coordinate its tabs (no Web Locks)".into()
+        ))
+}
+
+/// [`write_pq_keys`], holding its lock.
+async fn write_pq_keys_held(vault_id: &str) -> Result<(), String> {
+    // Another tab may have written them meanwhile; and our own keys must be
+    // on the server before an entry gives them.
+    fresh_log(vault_id).await?;
+    let Some(state) =
+        step(|c| member_log(c, vault_id).state).filter(|s| !s.lacking_pq().is_empty())
+    else {
+        return Ok(());
+    };
+    let uid = step(|c| c.user_id.clone());
+    let lacking = state.lacking_pq();
+    if lacking.iter().any(|m| m.user_id == uid) {
+        super::pq::publish().await?;
+    }
+    let others: Vec<&memberlog::LogMember> = lacking.iter().filter(|m| m.user_id != uid).collect();
+    let mut shown = std::collections::BTreeMap::new();
+    if others.iter().any(|m| state.member(&m.user_id).is_some()) {
+        let all: Vec<AccountPqKeys> = api::get(&format!("/vaults/{vault_id}/pq-keys"))
+            .await
+            .map_err(|e| e.message)?;
+        shown.extend(all.into_iter().map(|k| (k.user_id.clone(), k)));
+    }
+    for m in others.iter().filter(|m| state.member(&m.user_id).is_none()) {
+        if let Some(k) = super::pq::shown_keys(&m.user_id).await? {
+            shown.insert(m.user_id.clone(), k);
+        }
+    }
+    let bodies = step(|c| {
+        let a = c.account.as_ref()?;
+        let mut pins = c.prefs.pq_pins.clone();
+        let (bodies, refused) =
+            notekpr_sync::pq::pq_keys_entries(&state, &c.user_id, a, &shown, &mut pins);
+        // Nothing is sealed to keys that don't check out either, and
+        // someone who reset their account shows keys the log's account key
+        // doesn't vouch for until an owner pins their new one: not alarmed.
+        for (who, why) in &refused {
+            util::warn(&format!(
+                "not writing down the post-quantum keys of {who}: {why:?}"
+            ));
+        }
+        if pins != c.prefs.pq_pins {
+            for (k, v) in pins {
+                c.prefs.pq_pins.entry(k).or_insert(v);
+            }
+            save_prefs(c);
+        }
+        Some(bodies)
+    })
+    .unwrap_or_default();
+    for body in bodies {
+        append(vault_id, body).await?;
+    }
+    // Tried at the head that leaves us: whoever still lacks keys has none
+    // to write down yet.
+    step(|c| {
+        let head = member_log(c, vault_id).head().map(|(_, h)| h);
+        if let Some(h) = head {
+            c.pq_written
+                .insert(vault_id.to_string(), (h, js_sys::Date::now()));
+        }
+    });
+    Ok(())
 }
 
 async fn require_signatures(vault_id: &str, made_now: bool) -> Result<(), String> {
@@ -371,9 +501,23 @@ async fn require_signatures(vault_id: &str, made_now: bool) -> Result<(), String
                 return Err(format!("the key of {} changed", sh.user.display_name));
             }
             if !logged {
+                // With the post-quantum keys the log has for them, if
+                // any; others are written down after (`write_pq_keys`).
+                let member = step(|c| {
+                    member_log(c, vault_id).listing(
+                        &sh.user.id,
+                        sh.role.clone(),
+                        Some(&key),
+                        &engine::KemKeys::none(),
+                        false,
+                    )
+                });
                 append(
                     vault_id,
-                    rules::share(&note, &sh.user.id, sh.role.clone(), &key),
+                    LogBody::Share {
+                        object_id: note.clone(),
+                        member,
+                    },
                 )
                 .await?;
             }
@@ -391,9 +535,28 @@ async fn require_signatures(vault_id: &str, made_now: bool) -> Result<(), String
     append(vault_id, LogBody::RequireSigned { from_seq }).await
 }
 
-/// Sign `body` as the vault's next log entry (`None`: no log yet).
+/// Whether an entry for `log` may go to the server now (#79): a log with
+/// post-quantum keys or signatures, only to one whose `/info` lists hybrid
+/// signatures (`MemberLog::sendable`). Otherwise no entry is signed, and a
+/// request without one is refused.
+fn sendable(log: &MemberLog) -> bool {
+    let listed = ui()
+        .server
+        .get_untracked()
+        .is_some_and(|i| i.takes_hybrid());
+    let ok = log.sendable(listed);
+    if !ok {
+        util::warn(
+            "the server doesn't take post-quantum signatures, which this vault's history has: nothing is changed in it",
+        );
+    }
+    ok
+}
+
+/// Sign `body` as the vault's next log entry (`None`: no log yet, or one
+/// the server can't take, [`sendable`]).
 pub fn log_entry(c: &Core, vault_id: &str, body: LogBody) -> Option<LogEntry> {
-    let log = c.member_logs.get(vault_id)?;
+    let log = c.member_logs.get(vault_id).filter(|l| sendable(l))?;
     log.next(
         c.account.as_ref()?,
         &c.user_id,
@@ -411,7 +574,7 @@ pub fn log_entry_after(
     prev: Option<&LogEntry>,
     body: LogBody,
 ) -> Option<LogEntry> {
-    let log = c.member_logs.get(vault_id)?;
+    let log = c.member_logs.get(vault_id).filter(|l| sendable(l))?;
     log.next_after(
         c.account.as_ref()?,
         &c.user_id,
@@ -490,17 +653,21 @@ async fn start_log(vault_id: String) {
     }
 }
 
-/// Owner: pin a member's (new) account key in the log (`Rekey`).
+/// Owner: pin a member's (new) account key in the log (`Rekey`), with
+/// their post-quantum keys (#79).
 pub async fn pin_member_key(
     vault_id: &str,
-    user_id: &str,
+    user: &PublicUser,
     role: Role,
     key: &AccountPublic,
 ) -> Result<(), String> {
-    let body = LogBody::Rekey {
-        member: rules::log_member(user_id, role, Some(key)),
-    };
-    let Some(entry) = step(|c| log_entry(c, vault_id, body)) else {
+    let kem = super::pq::kem_keys(None, &[], std::slice::from_ref(user)).await?;
+    let entry = step(|c| {
+        let hybrid = super::pq::takes_hybrid(c)?;
+        let member = member_log(c, vault_id).listing(&user.id, role, Some(key), &kem.kem, hybrid);
+        Ok::<_, String>(log_entry(c, vault_id, LogBody::Rekey { member }))
+    })?;
+    let Some(entry) = entry else {
         return Ok(());
     };
     api::post::<_, ()>(

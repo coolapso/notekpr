@@ -10,7 +10,7 @@
 //! * The owner wraps vault keys only for members the log vouches for (role
 //!   and pinned account key); the server's member list alone is not enough.
 
-use notekpr_core::keys::{AccountPublic, AccountSecret, VaultKeyring};
+use notekpr_core::keys::{AccountPq, AccountPublic, AccountSecret, VaultKeyring};
 use notekpr_core::memberlog::{
     self, Authors, KeyCheckError, LogBody, LogEntry, LogError, LogMember, LogState, key_commitment,
 };
@@ -161,14 +161,87 @@ impl MemberLog {
         if self.has_log() == starts {
             return None;
         }
-        Some(LogEntry::sign(
+        let hybrid = self.signs_hybrid(signer, &body);
+        Some(LogEntry::sign_as(
             account,
             signer,
             vault_id,
             self.entries.last(),
             body,
             now,
+            hybrid,
         ))
+    }
+
+    /// Whether `signer` signs `body` with both halves (#79): once the log
+    /// has their post-quantum keys, or when `body` gives them.
+    fn signs_hybrid(&self, signer: &str, body: &LogBody) -> bool {
+        match &self.state {
+            Some(s) => s.signs_hybrid(signer, body),
+            None => body.own_keys(signer).is_some(),
+        }
+    }
+
+    /// Take `e`, an entry the server stored after the log as verified
+    /// here, as its next one.
+    pub fn accept(&mut self, e: LogEntry) -> Result<(), LogError> {
+        match &mut self.state {
+            Some(s) => s.apply(&e)?,
+            None => return Err(LogError::Empty),
+        }
+        self.entries.push(e);
+        Ok(())
+    }
+
+    /// The post-quantum keys the log has for `user_id` with this account
+    /// key: keys are sealed to them with those ([`crate::pq::kem_keys`]).
+    pub fn pq_of(&self, user_id: &str, account: &AccountPublic) -> Option<&AccountPq> {
+        self.state.as_ref()?.pq_of(user_id, account)
+    }
+
+    /// How an entry (`add`, `share`, `rekey`) lists `user_id`: with their
+    /// account key if they have one (`key`, checked), and their
+    /// post-quantum keys (#79) where the log has them for that key — else,
+    /// with `hybrid` (the server takes them), the ones `kem` checked for
+    /// them.
+    pub fn listing(
+        &self,
+        user_id: &str,
+        role: Role,
+        key: Option<&AccountPublic>,
+        kem: &notekpr_core::engine::KemKeys,
+        hybrid: bool,
+    ) -> LogMember {
+        let m = log_member(user_id, role, key);
+        let Some(k) = key else { return m };
+        let pq = self
+            .pq_of(user_id, k)
+            .or(hybrid.then(|| kem.pq(user_id)).flatten())
+            .cloned();
+        m.with_pq(pq)
+    }
+
+    /// Whether the log has anything of #79's (post-quantum keys, second
+    /// halves): apps then send it no entry unless the server takes hybrid
+    /// signatures now ([`MemberLog::sendable`]).
+    pub fn has_pq(&self) -> bool {
+        self.entries.iter().any(|e| e.has_pq())
+    }
+
+    /// Whether an entry for this log may go to a server that takes hybrid
+    /// signatures (`server_takes_hybrid`, as `/info` says now) or not: a
+    /// server that doesn't would store it without its second half, or
+    /// without someone's keys, and the log would never verify again.
+    pub fn sendable(&self, server_takes_hybrid: bool) -> bool {
+        server_takes_hybrid || !self.has_pq()
+    }
+
+    /// Whether the log lists anyone with account keys but no post-quantum
+    /// keys: an owner's app writes theirs down ([`crate::pq::pq_keys_entries`]).
+    pub fn lacks_pq(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|s| !s.lacking_pq().is_empty())
     }
 
     /// Sign `body` as the entry after `prev` — signed, but not sent yet: two
@@ -184,14 +257,20 @@ impl MemberLog {
         now: i64,
     ) -> Option<LogEntry> {
         match prev {
-            Some(p) => Some(LogEntry::sign(
-                account,
-                signer,
-                vault_id,
-                Some(p),
-                body,
-                now,
-            )),
+            Some(p) => {
+                // `p` may give us our keys (`Create`, our `PqKeys`): its
+                // successor is signed with both halves then too.
+                let hybrid = p.body.own_keys(signer).is_some() || self.signs_hybrid(signer, &body);
+                Some(LogEntry::sign_as(
+                    account,
+                    signer,
+                    vault_id,
+                    Some(p),
+                    body,
+                    now,
+                    hybrid,
+                ))
+            }
             None => self.next(account, signer, vault_id, body, now),
         }
     }
@@ -965,6 +1044,9 @@ pub enum NotCompleted {
     NoNoteKey,
     /// Wrapping the key failed.
     Key(String),
+    /// They have no post-quantum keys the app could check, and the server
+    /// takes them (#79): nobody is added without.
+    NoPqKeys,
 }
 
 impl std::fmt::Display for NotCompleted {
@@ -974,6 +1056,9 @@ impl std::fmt::Display for NotCompleted {
             NotCompleted::NoLog => f.write_str("the vault's membership log isn't verified yet"),
             NotCompleted::NoNoteKey => f.write_str("the note's key isn't loaded"),
             NotCompleted::Key(e) => write!(f, "{e}"),
+            NotCompleted::NoPqKeys => {
+                f.write_str("their post-quantum keys aren't there yet, or don't check out")
+            }
         }
     }
 }
@@ -982,8 +1067,10 @@ impl std::fmt::Display for NotCompleted {
 /// owner) on `log` as verified just now, with the vault's keys (`vault`)
 /// or, for a note, the note's (`note`). `pinned`: the fingerprint this app
 /// pinned for whoever accepted, if any; `kem`: their KEM key, if they have
-/// one (`pq::kem_keys`, checked with the key they accepted with). Also gives
-/// who accepted and the key wrapped to, for the app to pin.
+/// one (`pq::kem_keys`, checked with the key they accepted with), and their
+/// post-quantum keys, which the entry lists with `hybrid` (the server takes
+/// them, #79: nobody is added without). Also gives who accepted and the key
+/// wrapped to, for the app to pin.
 #[allow(clippy::too_many_arguments)]
 pub fn completion(
     log: &MemberLog,
@@ -994,6 +1081,7 @@ pub fn completion(
     inv: &notekpr_core::protocol::SentInvitation,
     pinned: Option<&str>,
     kem: &notekpr_core::engine::KemKeys,
+    hybrid: bool,
     now: i64,
 ) -> Result<
     (
@@ -1005,6 +1093,9 @@ pub fn completion(
 > {
     use notekpr_core::protocol::{AddMemberRequest, AddObjectShareRequest};
     let state = log.state.as_ref().ok_or(NotCompleted::NoLog)?;
+    if !log.sendable(hybrid) {
+        return Err(NotCompleted::NoPqKeys);
+    }
     let (user, key) = notekpr_core::invitation::check_accepted(state, inv, now, pinned)
         .map_err(NotCompleted::Refused)?;
     let user = user.clone();
@@ -1012,6 +1103,15 @@ pub fn completion(
         log.next(account, signer, &inv.vault_id, body, now)
             .ok_or(NotCompleted::NoLog)
     };
+    let member = log.listing(&user.id, inv.role.clone(), Some(&key), kem, hybrid);
+    // Sealed to the very keys the entry lists: where the log has theirs,
+    // `kem` must have checked those (`pq::check_with_log`), never others or
+    // none.
+    if (hybrid && member.pq.is_none())
+        || (member.pq.is_some() && kem.pq(&user.id) != member.pq.as_ref())
+    {
+        return Err(NotCompleted::NoPqKeys);
+    }
     let done = match &inv.object_id {
         None => {
             let env = notekpr_core::engine::share_envelope(vault, &user, kem)
@@ -1020,9 +1120,7 @@ pub fn completion(
                 user_id: user.id.clone(),
                 role: inv.role.clone(),
                 key_envelope: Some(env),
-                log_entry: Some(entry(LogBody::Add {
-                    member: LogMember::new(&user.id, inv.role.clone(), &key),
-                })?),
+                log_entry: Some(entry(LogBody::Add { member })?),
                 invitation_id: Some(inv.id.clone()),
             })
         }
@@ -1040,7 +1138,10 @@ pub fn completion(
                     user_id: user.id.clone(),
                     role: inv.role.clone(),
                     envelope: env,
-                    log_entry: Some(entry(share(o, &user.id, inv.role.clone(), &key))?),
+                    log_entry: Some(entry(LogBody::Share {
+                        object_id: o.clone(),
+                        member,
+                    })?),
                     invitation_id: Some(inv.id.clone()),
                 },
                 with_comments: inv.with_comments,

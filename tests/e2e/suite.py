@@ -5039,7 +5039,114 @@ def test_post_quantum_upgrade(env):
         d.close()
 
 
-TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_post_quantum_upgrade, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_new_page_at_top, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_tree_menu, test_duplicate, test_copies_wait_for_catch_up, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
+# A server from before hybrid signatures (#79): `/info` without them, until
+# window.__showHybrid is set.
+HIDE_HYBRID = """
+(() => {
+  const f = window.fetch;
+  window.fetch = async (...args) => {
+    const r = await f(...args);
+    const url = typeof args[0] === 'string' ? args[0] : args[0].url;
+    if (!url.endsWith('/api/v1/info') || window.__showHybrid) return r;
+    const info = await r.clone().json();
+    delete info.hybrid_signatures;
+    return new Response(JSON.stringify(info), {status: r.status, headers: r.headers});
+  };
+})();
+"""
+
+
+def test_post_quantum_signatures(env):
+    """Who gets a key, with post-quantum signatures (#79): an account whose
+    app first knows a server without them makes a vault and shares it as
+    before; once its app sees the server take them, opening the vault
+    writes down its own keys, then its member's, and everything it signs
+    from then on has both halves. Its member's app takes the log; someone
+    who joins then comes with their keys; a new vault starts with them. And
+    a server that stops saying it takes them is refused, not believed."""
+    a, b, c = Browser(), Browser(), Browser()
+    try:
+        an, bn, cn = uniq("ines"), uniq("jude"), uniq("kofi")
+        hide = cdp(a, "Page.addScriptToEvaluateOnNewDocument", {"source": HIDE_HYBRID})["identifier"]
+        signup(a, an)
+        signup(b, bn)
+        signup(c, cn)
+        a.click(".vault-btn")
+        a.click_el(a.find_text(".vault-menu button", "New vault"))
+        a.type(".modal input", "Choir")
+        a.click(".modal button[type=submit]")
+        a.find_text(".page-head h1", "Choir", 15)
+        vault = [v["id"] for v in api_get(a, "/vaults")]
+        a.click(".sb-bottom button:nth-child(2)")
+        invite(a, bn, by=b)
+        a.chord(KEYS["escape"])
+        log = lambda: api_get(a, f"/vaults/{vid}/log")["entries"]
+        vid = next(v for v in vault if any(e["body"]["kind"] == "add" for e in api_get(a, f"/vaults/{v}/log")["entries"]))
+        check(all("pq_signature" not in e for e in log()), "made and shared as before: Ed25519 alone")
+        check(all("pq" not in e["body"].get("member", e["body"].get("owner", {})) for e in log()), "nobody's post-quantum keys in it yet")
+
+        # The app sees the server take them: opening the vault writes down
+        # the owner's keys, then the member's.
+        cdp(a, "Page.removeScriptToEvaluateOnNewDocument", {"identifier": hide})
+        a.go(env.url)
+        a.find(".ed .ln, .page-head", 20)
+        kinds = lambda: [(e["body"]["kind"], e["body"].get("member", {}).get("user_id")) for e in log()]
+        aid, bid = api_get(a, "/me")["user"]["id"], api_get(b, "/me")["user"]["id"]
+        deadline = time.time() + 30
+        while time.time() < deadline and ("pq_keys", bid) not in kinds():
+            time.sleep(0.5)
+        written = [k for k in kinds() if k[0] == "pq_keys"]
+        check(written[:2] == [("pq_keys", aid), ("pq_keys", bid)], f"its own keys first, then its member's: {written}")
+        entries = log()
+        first = next(i for i, e in enumerate(entries) if e["body"]["kind"] == "pq_keys")
+        check(all("pq_signature" in e for e in entries[first:]), "from its own keys on, both halves")
+        # Its member's app takes the log (and the vault opens).
+        b.go(env.url)
+        b.click(".vault-btn")
+        b.click_el(b.find_text(".vault-menu button", "Choir", 15))
+        b.find_text(".page-head h1", "Choir", 15)
+        check(not b.js("return !!document.querySelector('.alert.error')"), "the member's app takes the log")
+
+        # Someone who joins comes with their keys.
+        a.click(".vault-btn")
+        a.click_el(a.find_text(".vault-menu button", "Choir", 15))
+        a.find_text(".page-head h1", "Choir", 15)
+        a.click(".sb-bottom button:nth-child(2)")
+        invite(a, cn, by=c)
+        a.chord(KEYS["escape"])
+        cid = api_get(c, "/me")["user"]["id"]
+        added = [e for e in log() if e["body"]["kind"] == "add" and e["body"]["member"]["user_id"] == cid]
+        check(added and added[0]["body"]["member"].get("pq") and "pq_signature" in added[0],
+              "a new member joins with their keys, signed with both halves")
+
+        # A new vault starts with them.
+        a.click(".vault-btn")
+        a.click_el(a.find_text(".vault-menu button", "New vault"))
+        a.type(".modal input", "Band")
+        a.click(".modal button[type=submit]")
+        a.find_text(".page-head h1", "Band", 15)
+        made = [api_get(a, f"/vaults/{v['id']}/log")["entries"] for v in api_get(a, "/vaults") if v["id"] not in vault]
+        check(len(made) == 1 and made[0][0]["body"]["owner"].get("pq") and all("pq_signature" in e for e in made[0]),
+              "a new vault's log starts with its creator's keys, both halves throughout")
+
+        # A server that stops saying it takes them: refused, not believed.
+        cdp(a, "Page.addScriptToEvaluateOnNewDocument", {"source": HIDE_HYBRID})
+        a.go(env.url)
+        a.find(".ed .ln, .page-head", 20)
+        a.click(".vault-btn")
+        a.click_el(a.find_text(".vault-menu button", "New vault"))
+        a.type(".modal input", "Duo")
+        a.click(".modal button[type=submit]")
+        a.find_text(".toast", "post-quantum signatures", 15)
+        check(True, "a server that stops listing them is refused")
+        check(not severe_logs(b, c), "no browser errors")
+    finally:
+        a.close()
+        b.close()
+        c.close()
+
+
+TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_post_quantum_upgrade, test_post_quantum_signatures, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_new_page_at_top, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_tree_menu, test_duplicate, test_copies_wait_for_catch_up, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
 
 
 def main():

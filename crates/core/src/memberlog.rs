@@ -19,6 +19,24 @@
 //!
 //! The signed bytes are a length-prefixed encoding (`crypto::statement`), not
 //! JSON, so they never depend on a serializer.
+//!
+//! **Post-quantum keys (#79).** A member may carry their post-quantum keys
+//! ([`LogMember::pq`]), and `PqKeys` writes down those of someone the log
+//! already has. Once the log has someone's keys, what they sign in it needs
+//! both halves of a hybrid signature (Ed25519 and ML-DSA-87,
+//! [`LogEntry::pq_signature`]); before that, Ed25519 alone, as always. So
+//! once every owner of a vault has keys in its log, nobody can continue it
+//! by forging Ed25519. The rules, applied to every entry:
+//!
+//! 1. once the log has the signer's keys, both halves are required;
+//! 2. an entry that gives its own signer's keys (`Create`, a `PqKeys` of the
+//!    signer) is checked with the key it gives;
+//! 3. keys never change, nor go: someone listed again with the same account
+//!    keys has the same post-quantum keys, and once the log had keys for
+//!    someone, every listing of them with account keys carries some;
+//! 4. an owner with keys makes owners only of members with keys;
+//! 5. a second half from a signer without keys in the log is refused
+//!    (rule 2 aside).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,7 +44,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::b64;
 use crate::crypto::{self, CryptoError, Key32};
-use crate::keys::{AccountPublic, AccountSecret, VaultKey};
+use crate::keys::{self, AccountPq, AccountPublic, AccountSecret, VaultKey};
 use crate::protocol::Role;
 
 const SIG_DOMAIN: &str = "notekpr/v1/sig/member-log";
@@ -45,6 +63,11 @@ pub struct LogMember {
     pub enc_public: Vec<u8>,
     #[serde(with = "b64")]
     pub sign_public: Vec<u8>,
+    /// Their post-quantum keys (#79), once the log has them: from then on
+    /// what they sign in it needs both halves, and keys are sealed to their
+    /// KEM key. Only with account keys. Absent: none in the log (yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq: Option<AccountPq>,
 }
 
 impl LogMember {
@@ -54,6 +77,7 @@ impl LogMember {
             role,
             enc_public: public.enc_public.to_vec(),
             sign_public: public.sign_public.to_vec(),
+            pq: None,
         }
     }
 
@@ -64,7 +88,14 @@ impl LogMember {
             role,
             enc_public: vec![],
             sign_public: vec![],
+            pq: None,
         }
+    }
+
+    /// The same listing with these post-quantum keys.
+    pub fn with_pq(mut self, pq: Option<AccountPq>) -> LogMember {
+        self.pq = pq;
+        self
     }
 
     /// The pinned account keys (`None`: none yet).
@@ -83,11 +114,29 @@ impl LogMember {
             .ok_or(LogError::Invalid(seq, "no account keys"))
     }
 
+    /// Four parts, and four more for post-quantum keys: a listing without
+    /// them is signed exactly as before #79.
     fn encode(&self, out: &mut Vec<Vec<u8>>) {
         out.push(self.user_id.as_bytes().to_vec());
         out.push(role_tag(&self.role).to_vec());
         out.push(self.enc_public.clone());
         out.push(self.sign_public.clone());
+        if let Some(pq) = &self.pq {
+            out.push(b"pq".to_vec());
+            out.push(pq.kem_suite.to_be_bytes().to_vec());
+            out.push(pq.kem_public.clone());
+            out.push(pq.ml_dsa_public.clone());
+        }
+    }
+
+    /// Whether this lists `other`'s person with the same role and account
+    /// keys (post-quantum keys aside).
+    fn same_as(&self, other: &LogMember) -> bool {
+        self.user_id == other.user_id && self.role == other.role && self.same_keys(other)
+    }
+
+    fn same_keys(&self, other: &LogMember) -> bool {
+        self.enc_public == other.enc_public && self.sign_public == other.sign_public
     }
 }
 
@@ -155,6 +204,13 @@ pub enum LogBody {
     /// from its start, where no content can be from before).
     RequireSigned {
         from_seq: i64,
+    },
+    /// An owner writes down the post-quantum keys of someone the log already
+    /// has (#79): listed as the log has them (role, account keys), now with
+    /// `pq`. One person an entry, so that one can be shown to people a
+    /// single note is shared with without the vault's other members.
+    PqKeys {
+        member: LogMember,
     },
     /// A kind of entry from a newer release. It can't be checked (what is
     /// signed depends on fields this release doesn't know), so the log can't
@@ -230,6 +286,10 @@ impl LogBody {
                 parts.push(b"require-signed".to_vec());
                 parts.push(from_seq.to_be_bytes().to_vec());
             }
+            LogBody::PqKeys { member } => {
+                parts.push(b"pq-keys".to_vec());
+                member.encode(&mut parts);
+            }
             // Never verified (see `LogBody::Unknown`).
             LogBody::Unknown => parts.push(b"unknown".to_vec()),
         }
@@ -240,7 +300,9 @@ impl LogBody {
     /// The user this entry is about (none for the vault-wide kinds).
     pub fn subject(&self) -> Option<&str> {
         match self {
-            LogBody::Add { member } | LogBody::Rekey { member } => Some(&member.user_id),
+            LogBody::Add { member } | LogBody::Rekey { member } | LogBody::PqKeys { member } => {
+                Some(&member.user_id)
+            }
             LogBody::Role { user_id, .. }
             | LogBody::MakeOwner { user_id }
             | LogBody::Remove { user_id }
@@ -252,6 +314,20 @@ impl LogBody {
             | LogBody::Rotate { .. }
             | LogBody::RequireSigned { .. }
             | LogBody::Unknown => None,
+        }
+    }
+
+    /// The post-quantum keys this entry gives `signer` themselves (`Create`,
+    /// or `PqKeys` of the signer): its signature is checked with them
+    /// (rule 2).
+    pub fn own_keys(&self, signer: &str) -> Option<&AccountPq> {
+        match self {
+            LogBody::Create { owner: m, .. } | LogBody::PqKeys { member: m }
+                if m.user_id == signer =>
+            {
+                m.pq.as_ref()
+            }
+            _ => None,
         }
     }
 }
@@ -269,10 +345,17 @@ pub struct LogEntry {
     pub body: LogBody,
     #[serde(with = "b64")]
     pub signature: Vec<u8>,
+    /// The ML-DSA-87 half of a hybrid signature over the same statement
+    /// (#79): required once the log has the signer's post-quantum keys,
+    /// refused before (the module's rules 1, 2 and 5).
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<Vec<u8>>,
 }
 
 impl LogEntry {
-    /// Sign `body` as the entry after `prev` (`None`: the first entry).
+    /// Sign `body` as the entry after `prev` (`None`: the first entry),
+    /// with Ed25519 alone: for a signer without post-quantum keys in the log
+    /// ([`LogState::signs_hybrid`]).
     pub fn sign(
         account: &AccountSecret,
         signer: &str,
@@ -280,6 +363,32 @@ impl LogEntry {
         prev: Option<&LogEntry>,
         body: LogBody,
         signed_at: i64,
+    ) -> LogEntry {
+        Self::sign_as(account, signer, vault_id, prev, body, signed_at, false)
+    }
+
+    /// [`LogEntry::sign`] with both halves: for a signer whose post-quantum
+    /// keys the log has, or that this entry gives.
+    pub fn sign_hybrid(
+        account: &AccountSecret,
+        signer: &str,
+        vault_id: &str,
+        prev: Option<&LogEntry>,
+        body: LogBody,
+        signed_at: i64,
+    ) -> LogEntry {
+        Self::sign_as(account, signer, vault_id, prev, body, signed_at, true)
+    }
+
+    /// [`LogEntry::sign`], with both halves if `hybrid`.
+    pub fn sign_as(
+        account: &AccountSecret,
+        signer: &str,
+        vault_id: &str,
+        prev: Option<&LogEntry>,
+        body: LogBody,
+        signed_at: i64,
+        hybrid: bool,
     ) -> LogEntry {
         let (seq, prev) = match prev {
             Some(p) => (p.seq + 1, p.hash().to_vec()),
@@ -292,8 +401,16 @@ impl LogEntry {
             signed_at,
             body,
             signature: vec![],
+            pq_signature: None,
         };
-        e.signature = account.sign(&e.statement(vault_id)).to_vec();
+        let statement = e.statement(vault_id);
+        if hybrid {
+            let sig = account.sign_hybrid(&statement);
+            e.signature = sig.signature;
+            e.pq_signature = Some(sig.pq_signature);
+        } else {
+            e.signature = account.sign(&statement).to_vec();
+        }
         e
     }
 
@@ -311,17 +428,49 @@ impl LogEntry {
         )
     }
 
-    /// Check the signature with the signer's public key.
-    pub fn verify_signature(&self, vault_id: &str, signer: &AccountPublic) -> Result<(), LogError> {
-        crypto::ed25519_verify(
-            &signer.sign_public,
+    /// Check the signature with the signer's account key and, if the
+    /// verifier knows it, their ML-DSA key (`ml_dsa`): then both halves are
+    /// required; without it, a second half is refused (rules 1 and 5).
+    pub fn verify_signature(
+        &self,
+        vault_id: &str,
+        signer: &AccountPublic,
+        ml_dsa: Option<&[u8]>,
+    ) -> Result<(), LogError> {
+        if ml_dsa.is_none() && self.pq_signature.is_some() {
+            return Err(LogError::Invalid(
+                self.seq,
+                "a post-quantum signature by someone without post-quantum keys in the log",
+            ));
+        }
+        keys::verify_hybrid(
+            signer,
+            ml_dsa,
             &self.statement(vault_id),
             &self.signature,
+            self.pq_signature.as_deref(),
         )
         .map_err(|_| LogError::BadSignature(self.seq))
     }
 
-    /// What the next entry's `prev` must be.
+    /// Whether the entry has anything of #79's: a second half, a member's
+    /// post-quantum keys, or a `PqKeys` (which an older app can't verify).
+    pub fn has_pq(&self) -> bool {
+        let listed = match &self.body {
+            LogBody::Create { owner: m, .. }
+            | LogBody::Add { member: m }
+            | LogBody::Rekey { member: m }
+            | LogBody::Share { member: m, .. } => m.pq.is_some(),
+            LogBody::Checkpoint { members, .. } => members.iter().any(|m| m.pq.is_some()),
+            LogBody::PqKeys { .. } => true,
+            _ => false,
+        };
+        listed || self.pq_signature.is_some()
+    }
+
+    /// What the next entry's `prev` must be. Covers the second half when
+    /// there is one (after the first, which is 64 bytes in every entry that
+    /// verifies); entries without one hash as before #79.
     pub fn hash(&self) -> Key32 {
         let mut m = Vec::new();
         m.extend_from_slice(&(self.seq).to_be_bytes());
@@ -331,6 +480,9 @@ impl LogEntry {
         m.extend_from_slice(&self.signed_at.to_be_bytes());
         m.extend_from_slice(&self.body.encode());
         m.extend_from_slice(&self.signature);
+        if let Some(pq) = &self.pq_signature {
+            m.extend_from_slice(pq);
+        }
         crypto::kdf_hash(HASH_CONTEXT, &m)
     }
 }
@@ -389,25 +541,32 @@ pub fn creator(entries: &[LogEntry]) -> Option<(String, AccountPublic)> {
 /// The log entries that prove `user` an owner of the vault now, from the
 /// log's first entry: the entry that made them an owner, the one that
 /// pinned the key they have, and the same for whoever signed those (as
-/// they were then), down to the first entry. In log order; empty if they
-/// aren't an owner. The server hands them to the people a single note is
-/// shared with, who don't see the log, so that an owner's signature on the
-/// note's key can be told from anyone's ([`check_owner_proof`]). They learn
-/// only the owners on the way.
+/// they were then), down to the first entry; and the entries that gave
+/// those people their post-quantum keys (#79), which their signatures are
+/// checked with from there on. In log order; empty if they aren't an owner.
+/// The server hands them to the people a single note is shared with, who
+/// don't see the log, so that an owner's signature on the note's key can
+/// be told from anyone's ([`check_owner_proof`]). They learn only the
+/// owners on the way.
 pub fn owner_proof(entries: &[LogEntry], user: &str) -> Vec<LogEntry> {
     let Some(first) = entries.first() else {
         return vec![];
     };
     // For each person, as the log goes: the entry that made them an owner
-    // (while they are one) and the one that pinned their key; and for each
-    // entry, those of its signer when they signed it.
+    // (while they are one), the one that pinned their key and the one that
+    // gave them post-quantum keys with it; and for each entry, those of its
+    // signer when they signed it.
     let mut made: BTreeMap<String, usize> = BTreeMap::new();
     let mut keyed: BTreeMap<String, usize> = BTreeMap::new();
+    let mut pqed: BTreeMap<String, usize> = BTreeMap::new();
     let mut needs: Vec<Vec<usize>> = vec![vec![]; entries.len()];
     match &first.body {
         LogBody::Create { owner, .. } => {
             made.insert(owner.user_id.clone(), 0);
             keyed.insert(owner.user_id.clone(), 0);
+            if owner.pq.is_some() {
+                pqed.insert(owner.user_id.clone(), 0);
+            }
         }
         LogBody::Checkpoint { members, .. } => {
             for m in members {
@@ -420,14 +579,26 @@ pub fn owner_proof(entries: &[LogEntry], user: &str) -> Vec<LogEntry> {
         _ => return vec![],
     }
     for (i, e) in entries.iter().enumerate().skip(1) {
-        needs[i] = [made.get(&e.signer), keyed.get(&e.signer)]
-            .into_iter()
-            .flatten()
-            .copied()
-            .collect();
+        needs[i] = [
+            made.get(&e.signer),
+            keyed.get(&e.signer),
+            pqed.get(&e.signer),
+        ]
+        .into_iter()
+        .flatten()
+        .copied()
+        .collect();
         match &e.body {
             LogBody::Add { member } | LogBody::Rekey { member } => {
                 keyed.insert(member.user_id.clone(), i);
+                if member.pq.is_some() {
+                    pqed.insert(member.user_id.clone(), i);
+                } else {
+                    pqed.remove(&member.user_id);
+                }
+            }
+            LogBody::PqKeys { member } => {
+                pqed.insert(member.user_id.clone(), i);
             }
             LogBody::MakeOwner { user_id } => {
                 // Owners are made from members with keys: theirs then too.
@@ -447,6 +618,7 @@ pub fn owner_proof(entries: &[LogEntry], user: &str) -> Vec<LogEntry> {
     };
     let mut proof = BTreeSet::new();
     let mut todo = vec![m, k];
+    todo.extend(pqed.get(user));
     while let Some(i) = todo.pop() {
         if proof.insert(i) {
             todo.extend(&needs[i]);
@@ -490,6 +662,19 @@ pub struct ProvenOwner {
     /// The key the proof pins for the owner (to verify their signatures
     /// with, rather than the one the server hands out).
     pub key: AccountPublic,
+    /// Their post-quantum keys, if the proof gives them (#79): their
+    /// signatures then count only with both halves.
+    pub pq: Option<AccountPq>,
+    /// Every post-quantum key pair the proof gives someone (the owners on
+    /// the way, the root): what apps check against their pins
+    /// ([`check_pq_pins`], with [`ProvenOwner::pq_bindings`]).
+    pub bindings: Vec<(String, AccountPublic, AccountPq)>,
+}
+
+impl ProvenOwner {
+    pub fn pq_bindings(&self) -> impl Iterator<Item = PqBinding<'_>> {
+        self.bindings.iter().map(|(u, a, p)| (u.as_str(), a, p))
+    }
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -513,6 +698,13 @@ pub enum OwnerProofError {
 /// pinned for them. An entry left out can't make anyone an owner, so the
 /// server can only show owners the log really made (though it can leave out
 /// that one was removed since).
+///
+/// The log's rules for post-quantum keys hold for the people it shows (1,
+/// 2, 3 and 5; #79): once it gives someone's keys, their entries need both
+/// halves. A `PqKeys` must be for someone it pinned, with that key. In a
+/// vault made since #79 the keys are in the entries that make someone a
+/// member and an owner, so a proof can't leave them out; in an older one
+/// it can leave out a later `PqKeys` (docs/security.md).
 pub fn check_owner_proof(
     vault_id: &str,
     root: Option<&str>,
@@ -533,19 +725,33 @@ pub fn check_owner_proof(
     if root.is_some_and(|r| r != root_id) {
         return Err(OwnerProofError::Root);
     }
-    first.verify_signature(vault_id, &root_key)?;
+    let own = first.body.own_keys(&first.signer);
+    first.verify_signature(vault_id, &root_key, own.map(|p| p.ml_dsa_public.as_slice()))?;
     let mut keys: BTreeMap<String, AccountPublic> = BTreeMap::new();
+    // Post-quantum keys that go with the key in `keys`.
+    let mut pqs: BTreeMap<String, AccountPq> = BTreeMap::new();
+    let mut given = PqGiven::default();
     let mut owners: BTreeSet<String> = BTreeSet::new();
     match &first.body {
         LogBody::Create { owner, .. } => {
             if owner.user_id != first.signer || owner.role != Role::Owner {
                 return Err(LogError::Invalid(0, "the creator must be the owner").into());
             }
+            given.check(0, owner)?;
+            given.give(owner);
             keys.insert(root_id.clone(), root_key.clone());
+            if let Some(pq) = &owner.pq {
+                pqs.insert(root_id.clone(), pq.clone());
+            }
             owners.insert(root_id.clone());
         }
         LogBody::Checkpoint { members, .. } => {
             for m in members {
+                if m.pq.is_some() {
+                    return Err(
+                        LogError::Invalid(0, "a checkpoint carries no post-quantum keys").into(),
+                    );
+                }
                 if let Some(k) = m.public()? {
                     keys.insert(m.user_id.clone(), k);
                     if m.role == Role::Owner {
@@ -562,17 +768,57 @@ pub fn check_owner_proof(
             return Err(LogError::Sequence(e.seq).into());
         }
         last = e.seq;
+        let n = e.seq;
         let key = owners
             .contains(&e.signer)
             .then(|| keys.get(&e.signer))
             .flatten()
-            .ok_or(LogError::Signer(e.seq))?;
-        e.verify_signature(vault_id, key)?;
+            .ok_or(LogError::Signer(n))?;
+        let ml_dsa = e
+            .body
+            .own_keys(&e.signer)
+            .or(pqs.get(&e.signer))
+            .map(|p| p.ml_dsa_public.clone());
+        e.verify_signature(vault_id, key, ml_dsa.as_deref())?;
         match &e.body {
             LogBody::Add { member } | LogBody::Rekey { member } => {
+                given.check(n, member)?;
+                given.give(member);
                 if let Some(k) = member.public()? {
                     keys.insert(member.user_id.clone(), k);
+                    match &member.pq {
+                        Some(pq) => pqs.insert(member.user_id.clone(), pq.clone()),
+                        None => pqs.remove(&member.user_id),
+                    };
                 }
+            }
+            LogBody::Share { member, .. } => {
+                given.check(n, member)?;
+                given.give(member);
+            }
+            LogBody::PqKeys { member } => {
+                let k = member.keys(n)?;
+                let pq = member
+                    .pq
+                    .as_ref()
+                    .ok_or(LogError::Invalid(n, "pq_keys gives post-quantum keys"))?;
+                pq.check().map_err(LogError::from)?;
+                if keys.get(&member.user_id) != Some(&k) {
+                    return Err(LogError::Invalid(
+                        n,
+                        "pq_keys for someone the proof doesn't show with that key",
+                    )
+                    .into());
+                }
+                if given.get(&member.user_id, &k).is_some() {
+                    return Err(LogError::Invalid(
+                        n,
+                        "the log has their post-quantum keys already",
+                    )
+                    .into());
+                }
+                given.give(member);
+                pqs.insert(member.user_id.clone(), pq.clone());
             }
             LogBody::MakeOwner { user_id } if keys.contains_key(user_id) => {
                 owners.insert(user_id.clone());
@@ -590,6 +836,11 @@ pub fn check_owner_proof(
             root: root_id,
             root_key,
             key: k.clone(),
+            pq: pqs.get(user).cloned(),
+            bindings: given
+                .bindings()
+                .map(|(u, a, p)| (u.to_string(), a.clone(), p.clone()))
+                .collect(),
         }),
         _ => Err(OwnerProofError::NotOwner(user.to_string())),
     }
@@ -619,11 +870,78 @@ pub struct LogState {
     /// notes were shared with (either role): who may have commented.
     readers: BTreeMap<String, Vec<AccountPublic>>,
     note_readers: BTreeMap<(String, String), Vec<AccountPublic>>,
+    /// Every post-quantum key pair the log gave someone (rule 3).
+    pq_given: PqGiven,
 }
 
 fn remember(keys: &mut Vec<AccountPublic>, k: AccountPublic) {
     if !keys.contains(&k) {
         keys.push(k);
+    }
+}
+
+/// The post-quantum keys a log (or an owner proof) has given, by person and
+/// the account keys they came with: rule 3. Kept after someone goes, so
+/// that the same account comes back with the same keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct PqGiven(BTreeMap<String, Vec<(AccountPublic, AccountPq)>>);
+
+impl PqGiven {
+    fn get(&self, user: &str, account: &AccountPublic) -> Option<&AccountPq> {
+        self.0
+            .get(user)?
+            .iter()
+            .find(|(a, _)| a == account)
+            .map(|(_, p)| p)
+    }
+
+    /// Rule 3 for an entry (`n`) listing `m`: post-quantum keys only with
+    /// account keys, well formed; the same as given before with the same
+    /// account keys, and some once any were given for them.
+    fn check(&self, n: u64, m: &LogMember) -> Result<(), LogError> {
+        let Some(account) = m.public()? else {
+            return match m.pq {
+                Some(_) => Err(LogError::Invalid(
+                    n,
+                    "post-quantum keys come with account keys",
+                )),
+                None => Ok(()),
+            };
+        };
+        if let Some(pq) = &m.pq {
+            pq.check()?;
+        }
+        let Some(given) = self.0.get(&m.user_id) else {
+            return Ok(());
+        };
+        let ok = match (given.iter().find(|(a, _)| *a == account), &m.pq) {
+            (Some((_, p)), Some(q)) => p == q,
+            (None, Some(_)) => true,
+            (_, None) => false,
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(LogError::Invalid(
+                n,
+                "post-quantum keys never change, nor go",
+            ))
+        }
+    }
+
+    fn bindings(&self) -> impl Iterator<Item = PqBinding<'_>> {
+        self.0
+            .iter()
+            .flat_map(|(u, given)| given.iter().map(move |(a, p)| (u.as_str(), a, p)))
+    }
+
+    fn give(&mut self, m: &LogMember) {
+        if let (Ok(Some(account)), Some(pq)) = (m.public(), &m.pq) {
+            let given = self.0.entry(m.user_id.clone()).or_default();
+            if !given.iter().any(|(a, _)| *a == account) {
+                given.push((account, pq.clone()));
+            }
+        }
     }
 }
 
@@ -645,8 +963,11 @@ impl LogState {
         if first.body == LogBody::Unknown {
             return Err(LogError::Newer(0));
         }
-        first.verify_signature(vault_id, owner_key)?;
+        // Rule 2: a creator's keys in `Create` check its signature.
+        let own = first.body.own_keys(&first.signer);
+        first.verify_signature(vault_id, owner_key, own.map(|p| p.ml_dsa_public.as_slice()))?;
         let owner = &first.signer;
+        let mut pq_given = PqGiven::default();
         let mut state = match &first.body {
             LogBody::Create {
                 owner: o,
@@ -656,6 +977,8 @@ impl LogState {
                     return Err(LogError::Invalid(0, "the creator must be the owner"));
                 }
                 check_commit(0, key_commit)?;
+                pq_given.check(0, o)?;
+                pq_given.give(o);
                 LogState {
                     vault_id: vault_id.to_string(),
                     members: BTreeMap::from([(owner.clone(), o.clone())]),
@@ -669,6 +992,7 @@ impl LogState {
                     note_editors: BTreeMap::new(),
                     readers: BTreeMap::new(),
                     note_readers: BTreeMap::new(),
+                    pq_given,
                 }
             }
             LogBody::Checkpoint {
@@ -680,6 +1004,14 @@ impl LogState {
                 let mut map = BTreeMap::new();
                 for m in members {
                     m.public()?;
+                    // Its members aren't framed one by one; it only ever
+                    // starts a vault from before the log (and #79).
+                    if m.pq.is_some() {
+                        return Err(LogError::Invalid(
+                            0,
+                            "a checkpoint carries no post-quantum keys",
+                        ));
+                    }
                     if map.insert(m.user_id.clone(), m.clone()).is_some() {
                         return Err(LogError::Invalid(0, "a member is listed twice"));
                     }
@@ -709,6 +1041,7 @@ impl LogState {
                     note_editors: BTreeMap::new(),
                     readers: BTreeMap::new(),
                     note_readers: BTreeMap::new(),
+                    pq_given,
                 }
             }
             _ => {
@@ -758,7 +1091,7 @@ impl LogState {
         if e.body == LogBody::Unknown {
             return Err(LogError::Newer(e.seq));
         }
-        let signer_key = match &e.body {
+        let signer = match &e.body {
             LogBody::Leave { user_id } => {
                 if *user_id != e.signer {
                     return Err(LogError::Signer(e.seq));
@@ -766,16 +1099,23 @@ impl LogState {
                 self.members
                     .get(user_id)
                     .ok_or(LogError::Invalid(e.seq, "not a member"))?
-                    .keys(e.seq)?
             }
             _ => self
                 .members
                 .get(&e.signer)
                 .filter(|m| m.role == Role::Owner)
-                .ok_or(LogError::Signer(e.seq))?
-                .keys(e.seq)?,
+                .ok_or(LogError::Signer(e.seq))?,
         };
-        e.verify_signature(&self.vault_id, &signer_key)?;
+        let signer_key = signer.keys(e.seq)?;
+        let signer_pq = signer.pq.is_some();
+        // Rules 1, 2 and 5: the keys this entry gives its signer, else the
+        // ones the log has for them, require both halves.
+        let ml_dsa = e
+            .body
+            .own_keys(&e.signer)
+            .or(signer.pq.as_ref())
+            .map(|p| p.ml_dsa_public.clone());
+        e.verify_signature(&self.vault_id, &signer_key, ml_dsa.as_deref())?;
         let n = e.seq;
         match &e.body {
             LogBody::Create { .. } | LogBody::Checkpoint { .. } => {
@@ -789,6 +1129,8 @@ impl LogState {
                 if self.members.contains_key(&member.user_id) {
                     return Err(LogError::Invalid(n, "already a member"));
                 }
+                self.pq_given.check(n, member)?;
+                self.pq_given.give(member);
                 // Membership supersedes their single-note shares.
                 self.shares.retain(|(_, u), _| *u != member.user_id);
                 self.members.insert(member.user_id.clone(), member.clone());
@@ -808,6 +1150,7 @@ impl LogState {
             }
             LogBody::Rekey { member } => {
                 member.keys(n)?;
+                self.pq_given.check(n, member)?;
                 let m = self
                     .members
                     .get_mut(&member.user_id)
@@ -822,6 +1165,7 @@ impl LogState {
                     ));
                 }
                 *m = member.clone();
+                self.pq_given.give(member);
                 self.note_writer(member);
             }
             LogBody::MakeOwner { user_id } => {
@@ -834,6 +1178,13 @@ impl LogState {
                 }
                 // Owners sign: they need keys.
                 m.keys(n)?;
+                // Rule 4: so once every owner has keys, it stays so.
+                if signer_pq && m.pq.is_none() {
+                    return Err(LogError::Invalid(
+                        n,
+                        "an owner with post-quantum keys makes owners only of members with them",
+                    ));
+                }
                 m.role = Role::Owner;
                 let m = m.clone();
                 self.note_writer(&m);
@@ -864,6 +1215,8 @@ impl LogState {
                 if matches!(member.role, Role::Owner | Role::Admin) {
                     return Err(LogError::Invalid(n, "notes are shared as editor or viewer"));
                 }
+                self.pq_given.check(n, member)?;
+                self.pq_given.give(member);
                 let who = (object_id.clone(), member.user_id.clone());
                 if member.role == Role::Editor {
                     remember(
@@ -890,6 +1243,7 @@ impl LogState {
                 }
                 self.signed_from = Some(*from_seq);
             }
+            LogBody::PqKeys { member } => self.write_down_pq(n, member)?,
             LogBody::Unknown => return Err(LogError::Newer(n)),
         }
         self.head_seq = n;
@@ -897,6 +1251,153 @@ impl LogState {
         Ok(())
     }
 
+    /// `PqKeys`: `member` as the log lists them (a member; or someone notes
+    /// are shared with, on each note it lists them on with these account
+    /// keys), now with post-quantum keys, which they didn't have.
+    fn write_down_pq(&mut self, n: u64, member: &LogMember) -> Result<(), LogError> {
+        let account = member.keys(n)?;
+        let Some(pq) = &member.pq else {
+            return Err(LogError::Invalid(n, "pq_keys gives post-quantum keys"));
+        };
+        pq.check()?;
+        if self.pq_given.get(&member.user_id, &account).is_some() {
+            return Err(LogError::Invalid(
+                n,
+                "the log has their post-quantum keys already",
+            ));
+        }
+        let not_listed = LogError::Invalid(n, "pq_keys lists someone as the log has them");
+        if let Some(m) = self.members.get_mut(&member.user_id) {
+            if !m.same_as(member) {
+                return Err(not_listed);
+            }
+            m.pq = Some(pq.clone());
+        } else {
+            let mut places: Vec<&mut LogMember> = self
+                .shares
+                .iter_mut()
+                .filter(|((_, u), m)| *u == member.user_id && m.same_keys(member))
+                .map(|(_, m)| m)
+                .collect();
+            if !places.iter().any(|m| m.role == member.role) {
+                return Err(not_listed);
+            }
+            for m in places.iter_mut() {
+                m.pq = Some(pq.clone());
+            }
+        }
+        self.pq_given.give(member);
+        Ok(())
+    }
+
+    /// Whether `signer` signs `body` with both halves: once the log has
+    /// their post-quantum keys, or when `body` gives them (rules 1, 2 and
+    /// 5). Owners' apps sign with [`LogEntry::sign_as`] as this says.
+    pub fn signs_hybrid(&self, signer: &str, body: &LogBody) -> bool {
+        body.own_keys(signer).is_some() || self.pq(signer).is_some()
+    }
+
+    /// A member's post-quantum keys, as the log has them.
+    pub fn pq(&self, user_id: &str) -> Option<&AccountPq> {
+        self.members.get(user_id)?.pq.as_ref()
+    }
+
+    /// Everyone the log has post-quantum keys for now — members, and people
+    /// notes are shared with —, with their keys.
+    pub fn pq_listed(&self) -> impl Iterator<Item = (&str, &AccountPq)> {
+        self.members
+            .values()
+            .chain(self.shares.values())
+            .filter_map(|m| Some((m.user_id.as_str(), m.pq.as_ref()?)))
+    }
+
+    /// Every post-quantum key pair the log ever gave someone, people gone
+    /// since included: what apps check against their pins
+    /// ([`check_pq_pins`]).
+    pub fn pq_bindings(&self) -> impl Iterator<Item = PqBinding<'_>> {
+        self.pq_given.bindings()
+    }
+
+    /// The post-quantum keys the log gave `user_id` with this account key
+    /// (as a member, or someone a note is shared with): what keys are sealed
+    /// to them with.
+    pub fn pq_of(&self, user_id: &str, account: &AccountPublic) -> Option<&AccountPq> {
+        self.pq_given.get(user_id, account)
+    }
+
+    /// Whom the log lists with account keys but without post-quantum keys,
+    /// as it lists them: owners first, then the other members, then people
+    /// notes are shared with (once each). Owners' apps write theirs down
+    /// (`PqKeys`).
+    pub fn lacking_pq(&self) -> Vec<LogMember> {
+        let lacking = |m: &&LogMember| m.pq.is_none() && matches!(m.public(), Ok(Some(_)));
+        let mut out: Vec<LogMember> = self.owners().filter(lacking).cloned().collect();
+        out.extend(
+            self.members
+                .values()
+                .filter(|m| m.role != Role::Owner)
+                .filter(lacking)
+                .cloned(),
+        );
+        for m in self.shares.values().filter(lacking) {
+            if !out.iter().any(|o| o.user_id == m.user_id && o.same_keys(m)) {
+                out.push(m.clone());
+            }
+        }
+        out
+    }
+}
+
+/// A post-quantum key pair a log or an owner proof gave someone, with the
+/// account key it came with: `(user id, account key, keys)`.
+pub type PqBinding<'a> = (&'a str, &'a AccountPublic, &'a AccountPq);
+
+/// Check every post-quantum key pair a log or an owner proof gave people
+/// ([`LogState::pq_bindings`], [`ProvenOwner::bindings`]: also of people
+/// gone since, and its creator, whose keys checked its history) against
+/// what an app trusts: its own keys (`me`: its user id, account key and
+/// post-quantum keys), the account keys it pinned (`pins`, user → their
+/// fingerprint) and the post-quantum keys it pinned (`pq_pins`, user →
+/// [`AccountPq::pin`]). A pair that came with another account key than the
+/// one pinned for that person is left to the account key's own check (an
+/// account reset gives new keys). Someone with other keys than pinned is
+/// refused like a changed account key: `Err` names them, and nothing is
+/// pinned. Otherwise, keys that came with a pinned account key and had no
+/// pin yet are pinned; `Ok(true)`: `pq_pins` changed.
+pub fn check_pq_pins<'a>(
+    bindings: impl IntoIterator<Item = PqBinding<'a>>,
+    me: (&str, &AccountPublic, &AccountPq),
+    pins: &BTreeMap<String, String>,
+    pq_pins: &mut BTreeMap<String, String>,
+) -> Result<bool, String> {
+    let mut new = BTreeMap::new();
+    for (user, account, pq) in bindings {
+        if user == me.0 {
+            if account == me.1 && pq != me.2 {
+                return Err(user.to_string());
+            }
+            continue;
+        }
+        let pinned_account = pins.get(user);
+        if pinned_account.is_some_and(|fp| *fp != account.fingerprint()) {
+            continue;
+        }
+        let pin = pq.pin();
+        match pq_pins.get(user).or(new.get(user)) {
+            Some(p) if *p != pin => return Err(user.to_string()),
+            Some(_) => {}
+            None if pinned_account.is_some() => {
+                new.insert(user.to_string(), pin);
+            }
+            None => {}
+        }
+    }
+    let changed = !new.is_empty();
+    pq_pins.extend(new);
+    Ok(changed)
+}
+
+impl LogState {
     pub fn member(&self, user_id: &str) -> Option<&LogMember> {
         self.members.get(user_id)
     }
@@ -2417,5 +2918,820 @@ mod tests {
         let back: Vec<LogEntry> = serde_json::from_str(&j).unwrap();
         assert_eq!(back, log);
         assert!(LogState::verify(V, &alice.secret.public(), &back).is_ok());
+    }
+
+    // ------------------------------------------------ post-quantum keys (#79)
+
+    /// A log written by release 1.2.0, before post-quantum keys: it must
+    /// read, verify and hash exactly as it did, and write back unchanged.
+    #[test]
+    fn a_log_from_before_post_quantum_keys_verifies_byte_for_byte() {
+        let json = include_str!("../tests/fixtures/member-log-1.2.0.json");
+        let log: Vec<LogEntry> = serde_json::from_str(json).unwrap();
+        let hex = |b: &[u8]| data_encoding::HEXLOWER.encode(b);
+        let (creator_id, key) = creator(&log).unwrap();
+        assert_eq!(creator_id, "alice");
+        let s = LogState::verify("vault-fixture", &key, &log).unwrap();
+        assert_eq!(
+            hex(&s.head_hash),
+            "5cc34e8ae13aed97f0b4f2606b625f1a7ae680f546fb0579dc285286d7dfc9af"
+        );
+        assert_eq!(
+            hex(&log[0].hash()),
+            "b44c6ea2efc1f2061c5043688d1aa070ac94c2a60e61f0b20e0cb6416dd252ca"
+        );
+        assert_eq!(serde_json::to_string_pretty(&log).unwrap() + "\n", json);
+        assert!(log.iter().all(|e| e.pq_signature.is_none()));
+        assert!(s.members.values().all(|m| m.pq.is_none()));
+        // An owner proof from it still checks out.
+        let proof = owner_proof(&log, "bob");
+        assert!(check_owner_proof("vault-fixture", Some("alice"), &proof, "bob").is_ok());
+        // And it goes on with post-quantum keys: Bob, its owner now
+        // (`secret(0x50)` in the fixture's maker), writes down his own.
+        let mut b = vec![1u8];
+        b.extend_from_slice(&[0x50; 32]);
+        b.extend_from_slice(&[0x51; 32]);
+        b.extend_from_slice(&[0x52; 32]);
+        let bob = AccountSecret::from_bytes(&b).unwrap();
+        let mut s = s;
+        let own = LogEntry::sign_hybrid(
+            &bob,
+            "bob",
+            "vault-fixture",
+            log.last(),
+            LogBody::PqKeys {
+                member: LogMember::new("bob", Role::Owner, &bob.public())
+                    .with_pq(Some(bob.pq_public())),
+            },
+            3,
+        );
+        s.apply(&own).unwrap();
+        let next = LogEntry::sign(
+            &bob,
+            "bob",
+            "vault-fixture",
+            Some(&own),
+            LogBody::RequireSigned { from_seq: 1 },
+            4,
+        );
+        assert_eq!(s.clone().apply(&next), Err(LogError::BadSignature(14)));
+    }
+
+    fn with_pq(p: &Person, role: Role) -> LogMember {
+        member(p, role).with_pq(Some(p.secret.pq_public()))
+    }
+
+    /// A vault made with post-quantum keys: `Create` carries the creator's,
+    /// signed with both halves.
+    fn created_pq(owner: &Person) -> Vec<LogEntry> {
+        vec![LogEntry::sign_hybrid(
+            &owner.secret,
+            &owner.id,
+            V,
+            None,
+            LogBody::Create {
+                owner: with_pq(owner, Role::Owner),
+                key_commit: key_commitment(V, 1, &VaultKey::generate()),
+            },
+            1,
+        )]
+    }
+
+    fn append_pq(log: &mut Vec<LogEntry>, by: &Person, body: LogBody) {
+        let e = LogEntry::sign_hybrid(&by.secret, &by.id, V, log.last(), body, 2);
+        log.push(e);
+    }
+
+    /// A vault from before #79: a checkpoint, with Ed25519 alone.
+    fn checkpointed(owner: &Person, others: &[(&Person, Role)]) -> Vec<LogEntry> {
+        let mut members = vec![member(owner, Role::Owner)];
+        members.extend(others.iter().map(|(p, r)| member(p, r.clone())));
+        vec![LogEntry::sign(
+            &owner.secret,
+            &owner.id,
+            V,
+            None,
+            LogBody::Checkpoint {
+                members,
+                epoch: 1,
+                key_commit: key_commitment(V, 1, &VaultKey::generate()),
+            },
+            1,
+        )]
+    }
+
+    fn pq_keys(p: &Person, role: Role) -> LogBody {
+        LogBody::PqKeys {
+            member: with_pq(p, role),
+        }
+    }
+
+    #[test]
+    fn hybrid_signatures_need_both_halves_where_the_key_is_known() {
+        let a = AccountSecret::generate();
+        let pq = a.pq_public();
+        let sig = a.sign_hybrid(b"statement");
+        let check = |ml_dsa: Option<&[u8]>, sig: &[u8], pq_sig: Option<&[u8]>| {
+            keys::verify_hybrid(&a.public(), ml_dsa, b"statement", sig, pq_sig)
+        };
+        let ml_dsa = Some(pq.ml_dsa_public.as_slice());
+        assert!(check(ml_dsa, &sig.signature, Some(&sig.pq_signature)).is_ok());
+        // Known key: the second half is required, and must be theirs.
+        assert!(check(ml_dsa, &sig.signature, None).is_err());
+        let other = AccountSecret::generate().sign_hybrid(b"statement");
+        assert!(check(ml_dsa, &sig.signature, Some(&other.pq_signature)).is_err());
+        let mut bad = sig.pq_signature.clone();
+        bad[7] ^= 1;
+        assert!(check(ml_dsa, &sig.signature, Some(&bad)).is_err());
+        // Each half on its own counts for nothing.
+        assert!(check(ml_dsa, &other.signature, Some(&sig.pq_signature)).is_err());
+        // Unknown key: Ed25519 alone, as before.
+        assert!(check(None, &sig.signature, None).is_ok());
+        assert!(check(None, &other.signature, None).is_err());
+        // Over another statement, neither.
+        assert!(
+            keys::verify_hybrid(
+                &a.public(),
+                ml_dsa,
+                b"statemenT",
+                &sig.signature,
+                Some(&sig.pq_signature)
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_vault_made_with_post_quantum_keys_signs_with_both_halves() {
+        let (alice, bob, carol) = (person("alice"), person("bob"), person("carol"));
+        let anchor = alice.secret.public();
+        let mut log = created_pq(&alice);
+        append_pq(&mut log, &alice, LogBody::RequireSigned { from_seq: 0 });
+        append_pq(
+            &mut log,
+            &alice,
+            LogBody::Add {
+                member: with_pq(&bob, Role::Editor),
+            },
+        );
+        let s = LogState::verify(V, &anchor, &log).unwrap();
+        assert_eq!(s.pq("alice"), Some(&alice.secret.pq_public()));
+        assert_eq!(s.pq("bob"), Some(&bob.secret.pq_public()));
+        let add_carol = LogBody::Add {
+            member: with_pq(&carol, Role::Viewer),
+        };
+        assert!(s.signs_hybrid("alice", &add_carol));
+
+        // Ed25519 alone, once the log has the signer's keys: refused.
+        let mut ed_only = log.clone();
+        append(&mut ed_only, &alice, add_carol.clone());
+        assert_eq!(
+            LogState::verify(V, &anchor, &ed_only).err(),
+            Some(LogError::BadSignature(3))
+        );
+        // The second half by another key, or taken off: refused.
+        let mut other = log.clone();
+        append_pq(&mut other, &alice, add_carol.clone());
+        let mut ok = other.clone();
+        LogState::verify(V, &anchor, &ok).unwrap();
+        let mallory = person("mallory");
+        other[3].pq_signature = Some(crypto::ml_dsa_sign(
+            &mallory.secret.ml_dsa_seed().0,
+            &other[3].statement(V),
+        ));
+        assert_eq!(
+            LogState::verify(V, &anchor, &other).err(),
+            Some(LogError::BadSignature(3))
+        );
+        ok[3].pq_signature = None;
+        assert!(LogState::verify(V, &anchor, &ok).is_err());
+        // The first entry too: `Create` with keys, Ed25519 alone.
+        let mut first = created_pq(&alice);
+        first[0].pq_signature = None;
+        assert!(LogState::verify(V, &anchor, &first).is_err());
+        // Signed by another ML-DSA key than the one it gives (rule 2).
+        let mut first = created_pq(&alice);
+        first[0].pq_signature = Some(crypto::ml_dsa_sign(
+            &mallory.secret.ml_dsa_seed().0,
+            &first[0].statement(V),
+        ));
+        assert_eq!(
+            LogState::verify(V, &anchor, &first).err(),
+            Some(LogError::BadSignature(0))
+        );
+        // The second half is covered by the hash: changed, the next entry
+        // no longer continues the log.
+        let mut swapped = log.clone();
+        let again = LogEntry::sign_hybrid(
+            &alice.secret,
+            "alice",
+            V,
+            Some(&log[0]),
+            LogBody::RequireSigned { from_seq: 0 },
+            2,
+        );
+        assert_ne!(again.pq_signature, swapped[1].pq_signature);
+        swapped[1] = again;
+        assert_eq!(
+            LogState::verify(V, &anchor, &swapped).err(),
+            Some(LogError::Fork(2))
+        );
+        // A member with keys leaves with both halves too.
+        let mut left = log.clone();
+        append(
+            &mut left,
+            &bob,
+            LogBody::Leave {
+                user_id: "bob".into(),
+            },
+        );
+        assert!(LogState::verify(V, &anchor, &left).is_err());
+        let mut left = log.clone();
+        append_pq(
+            &mut left,
+            &bob,
+            LogBody::Leave {
+                user_id: "bob".into(),
+            },
+        );
+        assert!(LogState::verify(V, &anchor, &left).is_ok());
+        // And entries survive JSON, keys and second halves included.
+        let back: Vec<LogEntry> =
+            serde_json::from_str(&serde_json::to_string(&log).unwrap()).unwrap();
+        assert_eq!(back, log);
+    }
+
+    /// Rule 5: a second half from someone without keys in the log is
+    /// refused, not ignored; so a vault from before starts as before.
+    #[test]
+    fn a_second_half_without_keys_in_the_log_is_refused() {
+        let alice = person("alice");
+        let anchor = alice.secret.public();
+        // Plain `Create`, signed with both halves.
+        let e = LogEntry::sign_hybrid(
+            &alice.secret,
+            "alice",
+            V,
+            None,
+            LogBody::Create {
+                owner: member(&alice, Role::Owner),
+                key_commit: key_commitment(V, 1, &VaultKey::generate()),
+            },
+            1,
+        );
+        assert!(matches!(
+            LogState::verify(V, &anchor, &[e]),
+            Err(LogError::Invalid(0, _))
+        ));
+        let mut log = checkpointed(&alice, &[]);
+        let mut hybrid = log.clone();
+        append_pq(&mut hybrid, &alice, LogBody::RequireSigned { from_seq: 0 });
+        assert!(matches!(
+            LogState::verify(V, &anchor, &hybrid),
+            Err(LogError::Invalid(1, _))
+        ));
+        append(&mut log, &alice, LogBody::RequireSigned { from_seq: 0 });
+        let s = LogState::verify(V, &anchor, &log).unwrap();
+        assert!(!s.signs_hybrid("alice", &LogBody::RequireSigned { from_seq: 1 }));
+        // A checkpoint never carries keys, nor a second half.
+        let with_keys = LogEntry::sign(
+            &alice.secret,
+            "alice",
+            V,
+            None,
+            LogBody::Checkpoint {
+                members: vec![with_pq(&alice, Role::Owner)],
+                epoch: 1,
+                key_commit: key_commitment(V, 1, &VaultKey::generate()),
+            },
+            1,
+        );
+        assert!(LogState::verify(V, &anchor, std::slice::from_ref(&with_keys)).is_err());
+        let mut both = with_keys;
+        if let LogBody::Checkpoint { members, .. } = &mut both.body {
+            members[0].pq = None;
+        }
+        let both = LogEntry::sign_hybrid(&alice.secret, "alice", V, None, both.body, 1);
+        assert!(LogState::verify(V, &anchor, &[both]).is_err());
+    }
+
+    /// A vault from before #79: its owner's app writes down their own keys
+    /// (rule 2), then everyone's; from each person's entry on, what they
+    /// sign needs both halves.
+    #[test]
+    fn pq_keys_bring_a_vault_from_before_over() {
+        let (alice, bob, dave, rita) = (
+            person("alice"),
+            person("bob"),
+            person("dave"),
+            person("rita"),
+        );
+        let anchor = alice.secret.public();
+        let mut log = checkpointed(&alice, &[(&bob, Role::Editor), (&dave, Role::Viewer)]);
+        append(
+            &mut log,
+            &alice,
+            LogBody::MakeOwner {
+                user_id: "bob".into(),
+            },
+        );
+        append(
+            &mut log,
+            &bob,
+            LogBody::Share {
+                object_id: "n1".into(),
+                member: member(&rita, Role::Editor),
+            },
+        );
+        append(
+            &mut log,
+            &bob,
+            LogBody::Share {
+                object_id: "n2".into(),
+                member: member(&rita, Role::Viewer),
+            },
+        );
+        LogState::verify(V, &anchor, &log).unwrap();
+
+        // Her own keys, with Ed25519 alone or by another key: refused.
+        let mut own = log.clone();
+        append(&mut own, &alice, pq_keys(&alice, Role::Owner));
+        assert!(LogState::verify(V, &anchor, &own).is_err());
+        let mut own = log.clone();
+        let mut body = pq_keys(&alice, Role::Owner);
+        if let LogBody::PqKeys { member } = &mut body {
+            member.pq = Some(person("mallory").secret.pq_public());
+        }
+        append_pq(&mut own, &alice, body);
+        assert_eq!(
+            LogState::verify(V, &anchor, &own).err(),
+            Some(LogError::BadSignature(4))
+        );
+        // As it's done.
+        append_pq(&mut log, &alice, pq_keys(&alice, Role::Owner));
+        let s = LogState::verify(V, &anchor, &log).unwrap();
+        assert_eq!(s.pq("alice"), Some(&alice.secret.pq_public()));
+        assert!(s.signs_hybrid("alice", &LogBody::RequireSigned { from_seq: 0 }));
+        // Bob has none yet: his entries are as before, until his.
+        assert!(!s.signs_hybrid("bob", &LogBody::RequireSigned { from_seq: 0 }));
+        let mut by_bob = log.clone();
+        append(&mut by_bob, &bob, LogBody::RequireSigned { from_seq: 0 });
+        assert!(LogState::verify(V, &anchor, &by_bob).is_ok());
+        // Alice writes down Bob's, Dave's and Rita's (on both of her notes).
+        append_pq(&mut log, &alice, pq_keys(&bob, Role::Owner));
+        append_pq(&mut log, &alice, pq_keys(&dave, Role::Viewer));
+        append_pq(&mut log, &alice, pq_keys(&rita, Role::Viewer));
+        let s = LogState::verify(V, &anchor, &log).unwrap();
+        assert_eq!(s.pq("bob"), Some(&bob.secret.pq_public()));
+        assert_eq!(s.pq("dave"), Some(&dave.secret.pq_public()));
+        for n in ["n1", "n2"] {
+            let shared = &s.shares[&(n.to_string(), "rita".to_string())];
+            assert_eq!(shared.pq, Some(rita.secret.pq_public()), "{n}");
+        }
+        // Now Bob's need both halves.
+        let mut by_bob = log.clone();
+        append(&mut by_bob, &bob, LogBody::RequireSigned { from_seq: 0 });
+        assert!(LogState::verify(V, &anchor, &by_bob).is_err());
+        let mut by_bob = log.clone();
+        append_pq(&mut by_bob, &bob, LogBody::RequireSigned { from_seq: 0 });
+        assert!(LogState::verify(V, &anchor, &by_bob).is_ok());
+
+        let refused = |body: LogBody| {
+            let mut l = log.clone();
+            append_pq(&mut l, &alice, body);
+            LogState::verify(V, &anchor, &l).is_err()
+        };
+        // A second time, the same keys or others.
+        assert!(refused(pq_keys(&dave, Role::Viewer)), "a second pq_keys");
+        let mut other = pq_keys(&dave, Role::Viewer);
+        if let LogBody::PqKeys { member } = &mut other {
+            member.pq = Some(person("x").secret.pq_public());
+        }
+        assert!(refused(other));
+        // Not as the log has them: another account key, nobody it has, no
+        // keys at all, keys without an account key, malformed keys.
+        let carol = person("carol");
+        let dave2 = Person {
+            id: "dave".into(),
+            secret: AccountSecret::generate(),
+        };
+        let mut fresh = checkpointed(&alice, &[(&dave, Role::Viewer)]);
+        append(
+            &mut fresh,
+            &alice,
+            LogBody::Share {
+                object_id: "n1".into(),
+                member: member(&rita, Role::Editor),
+            },
+        );
+        append_pq(&mut fresh, &alice, pq_keys(&alice, Role::Owner));
+        let refused_in_fresh = |body: LogBody| {
+            let mut l = fresh.clone();
+            append_pq(&mut l, &alice, body);
+            LogState::verify(V, &anchor, &l).is_err()
+        };
+        assert!(!refused_in_fresh(pq_keys(&dave, Role::Viewer)));
+        assert!(refused_in_fresh(pq_keys(&dave, Role::Editor)), "a role");
+        assert!(refused_in_fresh(pq_keys(&rita, Role::Viewer)), "a role");
+        assert!(!refused_in_fresh(pq_keys(&rita, Role::Editor)));
+        assert!(refused_in_fresh(pq_keys(&dave2, Role::Viewer)), "a key");
+        assert!(refused_in_fresh(pq_keys(&carol, Role::Viewer)), "nobody");
+        assert!(refused_in_fresh(LogBody::PqKeys {
+            member: member(&dave, Role::Viewer)
+        }));
+        assert!(refused_in_fresh(LogBody::PqKeys {
+            member: LogMember::pending("dave", Role::Viewer).with_pq(Some(dave.secret.pq_public()))
+        }));
+        let malformed = AccountPq {
+            ml_dsa_public: vec![0; 5],
+            ..dave.secret.pq_public()
+        };
+        assert!(refused_in_fresh(LogBody::PqKeys {
+            member: member(&dave, Role::Viewer).with_pq(Some(malformed))
+        }));
+        let other_suite = AccountPq {
+            kem_suite: 0x0050,
+            ..dave.secret.pq_public()
+        };
+        assert!(refused_in_fresh(LogBody::PqKeys {
+            member: member(&dave, Role::Viewer).with_pq(Some(other_suite))
+        }));
+    }
+
+    /// Rules 3 and 4: keys never change nor go, and once every owner has
+    /// keys, every new owner has them too.
+    #[test]
+    fn keys_never_change_and_owners_keep_them() {
+        let (alice, bob, carol) = (person("alice"), person("bob"), person("carol"));
+        let anchor = alice.secret.public();
+        let mut log = created_pq(&alice);
+        append_pq(
+            &mut log,
+            &alice,
+            LogBody::Add {
+                member: with_pq(&bob, Role::Editor),
+            },
+        );
+        append_pq(
+            &mut log,
+            &alice,
+            LogBody::Add {
+                member: member(&carol, Role::Editor),
+            },
+        );
+        let s = LogState::verify(V, &anchor, &log).unwrap();
+        assert_eq!(s.pq("carol"), None);
+        let refused = |log: &[LogEntry], body: LogBody| {
+            let mut l = log.to_vec();
+            append_pq(&mut l, &alice, body);
+            LogState::verify(V, &anchor, &l).is_err()
+        };
+        // Rule 4: Carol, without keys, can't be made an owner by Alice.
+        let make_carol = LogBody::MakeOwner {
+            user_id: "carol".into(),
+        };
+        assert!(refused(&log, make_carol.clone()));
+        let mut with_carols = log.clone();
+        append_pq(&mut with_carols, &alice, pq_keys(&carol, Role::Editor));
+        assert!(!refused(&with_carols, make_carol));
+        // Rule 3: Bob removed, then back with other keys, or none.
+        let mut gone = log.clone();
+        append_pq(
+            &mut gone,
+            &alice,
+            LogBody::Remove {
+                user_id: "bob".into(),
+            },
+        );
+        let mut changed = with_pq(&bob, Role::Viewer);
+        changed.pq = Some(person("x").secret.pq_public());
+        assert!(refused(&gone, LogBody::Add { member: changed }));
+        assert!(refused(
+            &gone,
+            LogBody::Add {
+                member: member(&bob, Role::Viewer)
+            }
+        ));
+        assert!(!refused(
+            &gone,
+            LogBody::Add {
+                member: with_pq(&bob, Role::Viewer)
+            }
+        ));
+        // A new account key comes with its own post-quantum keys, never
+        // without.
+        let bob2 = Person {
+            id: "bob".into(),
+            secret: AccountSecret::generate(),
+        };
+        assert!(refused(
+            &log,
+            LogBody::Rekey {
+                member: member(&bob2, Role::Editor)
+            }
+        ));
+        assert!(!refused(
+            &log,
+            LogBody::Rekey {
+                member: with_pq(&bob2, Role::Editor)
+            }
+        ));
+        // In a vault from before, an owner without keys still makes owners
+        // as before.
+        let mut old = checkpointed(&alice, &[(&carol, Role::Editor)]);
+        append(
+            &mut old,
+            &alice,
+            LogBody::MakeOwner {
+                user_id: "carol".into(),
+            },
+        );
+        assert!(LogState::verify(V, &anchor, &old).is_ok());
+    }
+
+    /// Someone a note was shared with (their keys written down) who becomes
+    /// a member keeps their keys: the entry that adds them carries them.
+    #[test]
+    fn someone_a_note_was_shared_with_keeps_their_keys_as_a_member() {
+        let (alice, rita) = (person("alice"), person("rita"));
+        let anchor = alice.secret.public();
+        let mut log = created_pq(&alice);
+        append_pq(
+            &mut log,
+            &alice,
+            LogBody::Share {
+                object_id: "n1".into(),
+                member: member(&rita, Role::Viewer),
+            },
+        );
+        append_pq(&mut log, &alice, pq_keys(&rita, Role::Viewer));
+        // Shared another note: with them.
+        let mut other = log.clone();
+        append_pq(
+            &mut other,
+            &alice,
+            LogBody::Share {
+                object_id: "n2".into(),
+                member: member(&rita, Role::Editor),
+            },
+        );
+        assert!(LogState::verify(V, &anchor, &other).is_err());
+        let mut without = log.clone();
+        append_pq(
+            &mut without,
+            &alice,
+            LogBody::Add {
+                member: member(&rita, Role::Viewer),
+            },
+        );
+        assert!(LogState::verify(V, &anchor, &without).is_err());
+        append_pq(
+            &mut log,
+            &alice,
+            LogBody::Add {
+                member: with_pq(&rita, Role::Viewer),
+            },
+        );
+        let s = LogState::verify(V, &anchor, &log).unwrap();
+        assert_eq!(s.pq("rita"), Some(&rita.secret.pq_public()));
+        assert!(s.shares.is_empty());
+    }
+
+    /// People a single note is shared with: the proof carries the keys of
+    /// the owners on the way, and their entries are checked with them.
+    #[test]
+    fn an_owner_proof_carries_the_owners_keys() {
+        let (alice, bob, carol, dave) = (
+            person("alice"),
+            person("bob"),
+            person("carol"),
+            person("dave"),
+        );
+        // A vault from before: keys in `PqKeys` entries.
+        let mut log = checkpointed(&alice, &[(&bob, Role::Editor), (&dave, Role::Editor)]);
+        append_pq(&mut log, &alice, pq_keys(&alice, Role::Owner));
+        append_pq(&mut log, &alice, pq_keys(&dave, Role::Editor));
+        append_pq(&mut log, &alice, pq_keys(&bob, Role::Editor));
+        append_pq(
+            &mut log,
+            &alice,
+            LogBody::MakeOwner {
+                user_id: "bob".into(),
+            },
+        );
+        append_pq(
+            &mut log,
+            &bob,
+            LogBody::Add {
+                member: with_pq(&carol, Role::Editor),
+            },
+        );
+        append_pq(
+            &mut log,
+            &bob,
+            LogBody::MakeOwner {
+                user_id: "carol".into(),
+            },
+        );
+        LogState::verify(V, &alice.secret.public(), &log).unwrap();
+        let proof = owner_proof(&log, "carol");
+        let seqs: Vec<u64> = proof.iter().map(|e| e.seq).collect();
+        // Not Dave's keys: he's no owner on the way.
+        assert_eq!(seqs, vec![0, 1, 3, 4, 5, 6]);
+        let ok = check_owner_proof(V, Some("alice"), &proof, "carol").unwrap();
+        assert_eq!(ok.pq, Some(carol.secret.pq_public()));
+        let ok = check_owner_proof(V, Some("alice"), &owner_proof(&log, "bob"), "bob").unwrap();
+        assert_eq!(ok.pq, Some(bob.secret.pq_public()));
+        // A second half taken off where the proof gives the keys: refused.
+        let mut stripped = proof.clone();
+        stripped[4].pq_signature = None;
+        assert!(check_owner_proof(V, Some("alice"), &stripped, "carol").is_err());
+        // A `PqKeys` for someone with another key than the proof pinned.
+        let mut forged = proof.clone();
+        if let LogBody::PqKeys { member } = &mut forged[2].body {
+            member.enc_public = vec![9; 32];
+        }
+        assert!(check_owner_proof(V, Some("alice"), &forged, "carol").is_err());
+
+        // What a vault from before can't stop: the `PqKeys` entries left
+        // out, and the second halves taken off with them, the proof passes
+        // without keys (docs/security.md).
+        let mut short: Vec<LogEntry> = proof
+            .iter()
+            .filter(|e| !matches!(e.body, LogBody::PqKeys { .. }))
+            .cloned()
+            .collect();
+        for e in &mut short {
+            e.pq_signature = None;
+        }
+        let ok = check_owner_proof(V, Some("alice"), &short, "carol");
+        // Carol's own keys are in the entry that added her: her
+        // signatures then still need both halves; Bob's no longer show.
+        assert_eq!(ok.unwrap().pq, Some(carol.secret.pq_public()));
+
+        // A vault made with keys: they're in the entries that make
+        // someone a member and an owner, which a proof can't leave out.
+        let mut log = created_pq(&alice);
+        append_pq(
+            &mut log,
+            &alice,
+            LogBody::Add {
+                member: with_pq(&bob, Role::Editor),
+            },
+        );
+        append_pq(
+            &mut log,
+            &alice,
+            LogBody::MakeOwner {
+                user_id: "bob".into(),
+            },
+        );
+        append_pq(
+            &mut log,
+            &bob,
+            LogBody::Add {
+                member: with_pq(&carol, Role::Editor),
+            },
+        );
+        append_pq(
+            &mut log,
+            &bob,
+            LogBody::MakeOwner {
+                user_id: "carol".into(),
+            },
+        );
+        let proof = owner_proof(&log, "carol");
+        assert_eq!(proof.len(), 5);
+        assert!(check_owner_proof(V, Some("alice"), &proof, "carol").is_ok());
+        let mut stripped = proof.clone();
+        for e in &mut stripped {
+            e.pq_signature = None;
+        }
+        assert!(check_owner_proof(V, Some("alice"), &stripped, "carol").is_err());
+    }
+
+    /// Apps check the keys a log gives people against their own and their
+    /// pins, as they do account keys; they pin whoever is new, and nothing
+    /// from a log they refuse.
+    #[test]
+    fn post_quantum_keys_in_a_log_are_checked_against_pins() {
+        let (alice, bob, rita) = (person("alice"), person("bob"), person("rita"));
+        let anchor = alice.secret.public();
+        let mut log = created_pq(&alice);
+        append_pq(
+            &mut log,
+            &alice,
+            LogBody::Add {
+                member: with_pq(&bob, Role::Editor),
+            },
+        );
+        append_pq(
+            &mut log,
+            &alice,
+            LogBody::Share {
+                object_id: "n1".into(),
+                member: with_pq(&rita, Role::Viewer),
+            },
+        );
+        let s = LogState::verify(V, &anchor, &log).unwrap();
+        let mut listed: Vec<&str> = s.pq_listed().map(|(u, _)| u).collect();
+        listed.sort();
+        assert_eq!(listed, vec!["alice", "bob", "rita"]);
+        let fp = |p: &Person| p.secret.public().fingerprint();
+        let account_pins = BTreeMap::from([
+            ("alice".to_string(), fp(&alice)),
+            ("rita".to_string(), fp(&rita)),
+        ]);
+        // Bob's app: its own keys match, Alice and Rita are pinned.
+        let bob_pq = bob.secret.pq_public();
+        let me = ("bob", &bob.secret.public(), &bob_pq);
+        let mut pins = BTreeMap::new();
+        assert_eq!(
+            check_pq_pins(s.pq_bindings(), me, &account_pins, &mut pins),
+            Ok(true)
+        );
+        assert_eq!(pins.len(), 2);
+        assert!(!pins.contains_key("bob"));
+        assert_eq!(
+            check_pq_pins(s.pq_bindings(), me, &account_pins, &mut pins),
+            Ok(false)
+        );
+        // Nobody's account key pinned: checked where pinned, nothing new.
+        let mut none = BTreeMap::new();
+        assert_eq!(
+            check_pq_pins(s.pq_bindings(), me, &BTreeMap::new(), &mut none),
+            Ok(false)
+        );
+        // An app whose own keys the log doesn't give: refused.
+        let other = person("bob").secret.pq_public();
+        let mut fresh = BTreeMap::new();
+        assert_eq!(
+            check_pq_pins(
+                s.pq_bindings(),
+                ("bob", &bob.secret.public(), &other),
+                &account_pins,
+                &mut fresh
+            ),
+            Err("bob".to_string())
+        );
+        assert!(fresh.is_empty(), "nothing pinned from a log refused");
+        // Pinned otherwise: refused like a changed key.
+        let mut pins = BTreeMap::from([("rita".to_string(), other.pin())]);
+        assert_eq!(
+            check_pq_pins(s.pq_bindings(), me, &account_pins, &mut pins),
+            Err("rita".to_string())
+        );
+        assert_eq!(pins.len(), 1);
+        // Keys that came with another account key than pinned are the
+        // account key's own check (an account reset).
+        let rita2 = Person {
+            id: "rita".into(),
+            secret: AccountSecret::generate(),
+        };
+        let reset = BTreeMap::from([("rita".to_string(), fp(&rita2))]);
+        let mut pins = BTreeMap::from([("rita".to_string(), rita2.secret.pq_public().pin())]);
+        assert_eq!(
+            check_pq_pins(s.pq_bindings(), me, &reset, &mut pins),
+            Ok(false)
+        );
+
+        // Someone gone since is checked too: Alice, who made the vault,
+        // removed by Bob, whom she made an owner.
+        let mut gone = log.clone();
+        append_pq(
+            &mut gone,
+            &alice,
+            LogBody::MakeOwner {
+                user_id: "bob".into(),
+            },
+        );
+        append_pq(
+            &mut gone,
+            &bob,
+            LogBody::Remove {
+                user_id: "alice".into(),
+            },
+        );
+        let s = LogState::verify(V, &anchor, &gone).unwrap();
+        assert!(s.pq_listed().all(|(u, _)| u != "alice"));
+        let mut pins = BTreeMap::from([("alice".to_string(), other.pin())]);
+        assert_eq!(
+            check_pq_pins(s.pq_bindings(), me, &account_pins, &mut pins),
+            Err("alice".to_string())
+        );
+        // In an owner proof too: the root's keys, not only the signer's.
+        let proof = owner_proof(&gone, "bob");
+        let proven = check_owner_proof(V, Some("alice"), &proof, "bob").unwrap();
+        let carol = person("carol");
+        let mut pins = BTreeMap::from([("alice".to_string(), other.pin())]);
+        assert_eq!(
+            check_pq_pins(
+                proven.pq_bindings(),
+                ("carol", &carol.secret.public(), &carol.secret.pq_public()),
+                &account_pins,
+                &mut pins
+            ),
+            Err("alice".to_string())
+        );
     }
 }

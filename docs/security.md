@@ -195,7 +195,11 @@ primitives. Formats:
 * **Signatures**: Ed25519 with strict verification over length-prefixed,
   domain-separated statements (account key self-signature, device approval,
   recovery-key rotation). Accounts also have an ML-DSA-87 key, which with
-  the Ed25519 key signs the account's KEM key.
+  the Ed25519 key signs the account's KEM key. Where a signature decides
+  who gets a key — the membership log so far — it is hybrid once the
+  verifier knows the signer's ML-DSA key: ML-DSA-87 over the same statement
+  beside the Ed25519 signature, and it counts only if both verify
+  (protocol.md §4.1).
 * **Recovery key**: 256 random bits plus a 16-bit checksum (typo detection),
   base32. No password-derived keys exist anywhere, so there is nothing to
   brute-force offline.
@@ -249,7 +253,19 @@ primitives. Formats:
   signed and allowed nothing beyond reading (protocol.md §11), so it can't
   make an older app accept anyone's writing. A log entry of a kind an older
   app doesn't know stops it from opening the vault (it says to update), so
-  a server can't slip a change past it that way.
+  a server can't slip a change past it that way. Nor once Ed25519 can be
+  forged: the log carries people's post-quantum keys (in the entries that
+  add them, or written down by an owner's app, its own first), and from
+  the entry that gives a signer's keys on, what they sign needs an ML-DSA-87
+  signature too; an owner with keys makes owners only of members with
+  keys. So once every owner of a vault has keys in its log — at once for a
+  vault made from 1.3.0 on, the first time an owner opens it with an app
+  from 1.3.0 on for one from before (servers from 1.3.0 refuse older apps;
+  a server that lies about that can't be stopped from fooling an older
+  app) — nobody can continue its log by forging Ed25519. The server runs
+  the same rules before it stores an entry, so a log it stored still
+  verifies; apps check the keys a log gives people against the ones they
+  pinned (residual risks, 5).
 * **Adds someone by inventing an invitation, or accepts one for them?**
   Sharing is by invitation (protocol.md §5.6): an owner's app adds someone
   only for an invitation signed by someone the verified log has as an owner
@@ -838,19 +854,19 @@ browser. What it adds to the above:
    can't be swapped).
 3. Metadata visible to the server (sizes, timing, social graph).
 4. Browser key storage relies on the browser profile's security.
-5. Post-quantum: keys are sealed with a hybrid KEM (above), but signatures
-   are Ed25519 alone. Someone who could forge them, with the server, could
-   show apps that haven't pinned a person's post-quantum keys yet a KEM
-   key of their own, and forge the membership log, grants and content —
-   adding a member, say, whom an owner's app then hands the vault key. So
-   the hybrid keys protect what a copy of the server's data holds, not
-   against a server that can forge signatures. Nor, today, against one that
-   hides a person's post-quantum keys from an app that hasn't seen them
-   yet: it seals to them with X25519, a box the server can keep to open
-   once that's broken (there's nothing signed yet that says they have
-   them). Planned: hybrid signatures
-   with the accounts' ML-DSA-87 keys
-   ([#79](https://github.com/coolapso/notekpr/issues/79)).
+5. Post-quantum: keys are sealed with a hybrid KEM (above), and the
+   membership log is signed with hybrid signatures once it has the
+   signers' post-quantum keys (above), which apps then seal to: a server
+   can no longer hide them from an app that hasn't seen them. What's left
+   to someone who can forge Ed25519, with the server: a vault whose owner
+   never opens notekpr again and has no post-quantum keys (entries forged
+   in their name still verify, until they're removed or demoted); a log
+   shown for the first time (a new member trusts whoever made the vault, as
+   in 1); grants, invitations and device approvals, still signed with
+   Ed25519 alone; and who wrote what — updates, snapshots, comments and
+   public links stay Ed25519, so someone who holds a key but may not write
+   could, with the server, pass off writing as a writer's. The hybrid
+   signatures protect who gets keys, not who wrote what.
 6. Someone who leaves on their own still knows the key until the owners'
    apps renew it (above): content written in between is readable to them
    with the server's help.

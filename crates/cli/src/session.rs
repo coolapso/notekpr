@@ -50,6 +50,9 @@ pub struct Session {
     /// Where the person's apps last saw each vault's membership log (the
     /// synced preferences), read once per session.
     synced_heads: std::sync::Mutex<Option<notekpr_sync::members::LogHeads>>,
+    /// Vaults whose log we last tried to write post-quantum keys into: the
+    /// log's head then, and when (`Session::write_pq_keys`).
+    pq_written: std::sync::Mutex<std::collections::HashMap<String, (Vec<u8>, i64)>>,
 }
 
 /// What happened during a push.
@@ -151,6 +154,7 @@ impl Session {
             limits: std::sync::Mutex::new(limits),
             renewing: Default::default(),
             synced_heads: Default::default(),
+            pq_written: Default::default(),
         })
     }
 
@@ -441,10 +445,18 @@ impl Session {
             {
                 tracing::warn!(vault = %id, "could not start the membership log: {e:#}");
             }
+            // Our own keys first (#79): then what we sign needs both halves.
+            if let Err(e) = self.write_pq_keys(v).await {
+                tracing::warn!(vault = %id, "could not write down post-quantum keys: {e:#}");
+            }
             if v.log.needs_signatures()
                 && let Err(e) = self.require_signatures(v).await
             {
                 tracing::warn!(vault = %id, "could not require signed changes: {e:#}");
+            }
+            // And those of whom that signed in.
+            if let Err(e) = self.write_pq_keys(v).await {
+                tracing::warn!(vault = %id, "could not write down post-quantum keys: {e:#}");
             }
             if let Err(e) = self.sign_missing_grants(v).await {
                 tracing::warn!(vault = %id, "could not sign note keys: {e:#}");
@@ -500,6 +512,7 @@ impl Session {
                     )
                 })?;
             }
+            self.check_log_pq(&log, v.name()).await?;
             match log.check_keyring(ring) {
                 Ok(()) => {
                     v.log_seen = log.head();
@@ -560,9 +573,200 @@ impl Session {
         }
     }
 
+    /// The post-quantum keys a verified log gives people (#79), every pair
+    /// it ever gave, against ours and our pins: other keys are refused like
+    /// a changed key; whoever had no pin yet is pinned.
+    async fn check_log_pq(&self, log: &MemberLog, vault: &str) -> Result<()> {
+        let Some(state) = &log.state else {
+            return Ok(());
+        };
+        self.check_pq_bindings(state.pq_bindings()).await.map_err(|who| {
+            anyhow!(
+                "SECURITY: the membership history of vault '{vault}' gives {who} other post-quantum \
+                 keys than the ones known for them. The server may have been tampered with; nothing \
+                 was changed. Tell the vault's owner and your administrator"
+            )
+        })
+    }
+
+    /// Key pairs a log or an owner proof gives people against ours and our
+    /// pins (`memberlog::check_pq_pins`), keeping the new pins. `Err`: who
+    /// has other keys than pinned.
+    pub async fn check_pq_bindings<'a>(
+        &self,
+        bindings: impl IntoIterator<Item = memberlog::PqBinding<'a>>,
+    ) -> std::result::Result<(), String> {
+        let (account_pins, mut pq_pins) = self
+            .profiles
+            .update(|p| {
+                let mut pins = p.synced_trust.pins.clone();
+                members::keep_known(&mut pins, &p.pins);
+                let mut pq = p.synced_trust.pq_pins.clone();
+                members::keep_known(&mut pq, &p.pq_pins);
+                (pins, pq)
+            })
+            .map_err(|e| e.to_string())?;
+        let before = pq_pins.clone();
+        let me = (
+            self.user_id.as_str(),
+            &self.account.public(),
+            &self.account.pq_public(),
+        );
+        memberlog::check_pq_pins(bindings, me, &account_pins, &mut pq_pins)?;
+        let new: Vec<(String, String)> = pq_pins
+            .into_iter()
+            .filter(|(k, _)| !before.contains_key(k))
+            .collect();
+        if !new.is_empty() {
+            self.profiles
+                .update(|p| {
+                    for (k, v) in new {
+                        p.pq_pins.entry(k).or_insert(v);
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+            if let Err(e) = self.share_pq_trust().await {
+                tracing::warn!("could not save the pins in your settings: {e:#}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether what failed a check (an owner proof, a grant) may be a server
+    /// from before hybrid signatures still answering during an update: it
+    /// rebuilds proofs without what it doesn't know (#79). Asks `/info`
+    /// again; such a server doesn't list them, though one of our apps saw
+    /// them listed. Wait and try again then, rather than raise an alarm.
+    pub async fn draining_older_server(&self) -> bool {
+        self.forget_server_info();
+        let seen = self
+            .profiles
+            .update(|p| p.hybrid_seen || p.synced_trust.hybrid_seen)
+            .unwrap_or(false);
+        match self.server_info().await {
+            Ok(info) => seen && !info.takes_hybrid(),
+            Err(_) => false,
+        }
+    }
+
+    /// Owner: write into the vault's log the post-quantum keys of whoever it
+    /// lists without (#79): ours first, then other owners', members' and
+    /// those of people notes are shared with, as the server shows them,
+    /// checked against the account keys the log has and our pins. Once a
+    /// try at a log's head, or an hour later (someone may have keys now).
+    async fn write_pq_keys(&self, v: &mut Vault) -> Result<()> {
+        if !v.log.lacks_pq() || v.role() != Role::Owner || !self.hybrid().await? {
+            return Ok(());
+        }
+        let id = v.id().to_string();
+        let head = v.log.head().map(|(_, h)| h).unwrap_or_default();
+        let now = notekpr_core::now_ms();
+        {
+            let mut tried = self.pq_written.lock().unwrap();
+            if tried
+                .get(&id)
+                .is_some_and(|(h, at)| *h == head && now - at < 3_600_000)
+            {
+                return Ok(());
+            }
+            tried.insert(id.clone(), (head, now));
+        }
+        let state = v.log.state.clone().expect("a log lacking keys");
+        let lacking = state.lacking_pq();
+        // Our own keys must be on the server before an entry gives them.
+        if lacking.iter().any(|m| m.user_id == self.user_id) {
+            self.publish_pq_keys().await?;
+        }
+        let mut shown = std::collections::BTreeMap::new();
+        let others = lacking.iter().filter(|m| m.user_id != self.user_id);
+        if others.clone().any(|m| state.member(&m.user_id).is_some()) {
+            let all: Vec<AccountPqKeys> = self
+                .api
+                .get(&format!("/vaults/{id}/pq-keys"))
+                .await
+                .context("fetching the vault's members' post-quantum keys")?;
+            shown.extend(all.into_iter().map(|k| (k.user_id.clone(), k)));
+        }
+        for m in others.filter(|m| state.member(&m.user_id).is_none()) {
+            if let Some(k) = self.shown_pq_keys(&m.user_id).await? {
+                shown.insert(m.user_id.clone(), k);
+            }
+        }
+        let mut pins = self.pq_pins()?;
+        let before = pins.clone();
+        let (bodies, refused) = notekpr_sync::pq::pq_keys_entries(
+            &state,
+            &self.user_id,
+            &self.account,
+            &shown,
+            &mut pins,
+        );
+        // Nothing is sealed to keys that don't check out either, and someone
+        // who reset their account shows keys the log's account key doesn't
+        // vouch for until an owner pins their new one: not alarmed.
+        for (who, why) in &refused {
+            tracing::warn!(vault = %id, "not writing down the post-quantum keys of {who}: {why:?}");
+        }
+        let new_pins = pins
+            .into_iter()
+            .filter(|(k, _)| !before.contains_key(k))
+            .collect();
+        self.keep_kem_pins(&KemCheck {
+            new_pins,
+            ..KemCheck::default()
+        })
+        .await?;
+        for body in bodies {
+            self.append_log(v, body).await?;
+        }
+        // Tried at the head that leaves us: whoever still lacks keys has
+        // none to write down yet.
+        if let Some((_, h)) = v.log.head() {
+            self.pq_written.lock().unwrap().insert(id, (h, now));
+        }
+        Ok(())
+    }
+
+    /// [`Session::write_pq_keys`] now, whenever it last tried (before
+    /// making someone an owner, who must have keys in the log once we do).
+    pub async fn write_pq_keys_now(&self, v: &mut Vault) -> Result<()> {
+        self.pq_written.lock().unwrap().remove(v.id());
+        self.write_pq_keys(v).await
+    }
+
+    /// After accepting someone's changed account key (they reset their
+    /// account): pin their new post-quantum keys too, as the server shows
+    /// them and their new account key vouches for them. The pin made with
+    /// their old account would refuse them otherwise.
+    pub async fn repin_pq(&self, user: &PublicUser) -> Result<()> {
+        let Some(key) = user
+            .account_key
+            .as_ref()
+            .filter(|k| k.user_id == user.id)
+            .and_then(|k| k.verify().ok())
+        else {
+            return Ok(());
+        };
+        let Some(pq) = self
+            .shown_pq_keys(&user.id)
+            .await?
+            .filter(|k| k.user_id == user.id)
+            .and_then(|k| k.verify(&key).ok())
+        else {
+            return Ok(());
+        };
+        self.profiles
+            .update(|p| p.pq_pins.insert(user.id.clone(), pq.pin()))?;
+        if let Err(e) = self.share_pq_trust().await {
+            tracing::warn!("could not save the pins in your settings: {e:#}");
+        }
+        Ok(())
+    }
+
     /// Owner: sign `body` into the vault's log (`POST /vaults/{v}/log`).
     async fn append_log(&self, v: &mut Vault, body: LogBody) -> Result<()> {
         let id = v.id().to_string();
+        self.log_sendable(&v.log).await?;
         let entry = v
             .log
             .next(
@@ -639,8 +843,23 @@ impl Session {
                 }
                 let key = sh.user.account_key.as_ref().expect("verified").verify()?;
                 if !v.log.has_share(&oid, &sh.user.id, &sh.role, &key) {
-                    self.append_log(v, members::share(&oid, &sh.user.id, sh.role.clone(), &key))
-                        .await?;
+                    // With the post-quantum keys the log has for them, if
+                    // any; others are written down after (`write_pq_keys`).
+                    let member = v.log.listing(
+                        &sh.user.id,
+                        sh.role.clone(),
+                        Some(&key),
+                        &engine::KemKeys::none(),
+                        false,
+                    );
+                    self.append_log(
+                        v,
+                        LogBody::Share {
+                            object_id: oid.clone(),
+                            member,
+                        },
+                    )
+                    .await?;
                 }
             }
         }
@@ -736,10 +955,16 @@ impl Session {
         role: Role,
         key: &AccountPublic,
     ) -> Result<()> {
-        let body = LogBody::Rekey {
-            member: members::log_member(user_id, role, Some(key)),
-        };
-        let Some(entry) = self.log_entry(vault, body).await else {
+        let (kem, _) = self
+            .kem_keys(None, None, &[], &[(user_id.to_string(), key.clone())])
+            .await?;
+        let hybrid = self.hybrid().await?;
+        let member = vault
+            .lock()
+            .await
+            .log
+            .listing(user_id, role, Some(key), &kem, hybrid);
+        let Some(entry) = self.log_entry(vault, LogBody::Rekey { member }).await else {
             return Ok(());
         };
         let id = vault.lock().await.id().to_string();
@@ -749,10 +974,28 @@ impl Session {
         self.reload_member_log(vault).await.map(|_| ())
     }
 
+    /// Whether an entry for `log` may go to the server now (#79): a log with
+    /// post-quantum keys or signatures, only to one that takes hybrid
+    /// signatures (`MemberLog::sendable`).
+    async fn log_sendable(&self, log: &MemberLog) -> Result<()> {
+        if !log.has_pq() || self.hybrid().await? {
+            return Ok(());
+        }
+        bail!(
+            "the server doesn't take post-quantum signatures, which this vault's membership history \
+             has: nothing is changed in it until it does again"
+        )
+    }
+
     /// Sign `body` as the vault's next membership log entry (`None`: the
-    /// vault has no log yet, older servers).
+    /// vault has no log yet, older servers; or one that can't take it,
+    /// [`Session::log_sendable`]: a request without it is refused).
     pub async fn log_entry(&self, vault: &SharedVault, body: LogBody) -> Option<LogEntry> {
         let v = vault.lock().await;
+        if let Err(e) = self.log_sendable(&v.log).await {
+            tracing::warn!("{e:#}");
+            return None;
+        }
         v.log.next(
             &self.account,
             &self.user_id,
@@ -1364,6 +1607,39 @@ impl Session {
         Ok(on)
     }
 
+    /// Whether to sign with both halves and put post-quantum keys into
+    /// membership logs with this server (#79): its `/info` lists hybrid
+    /// signatures. Once one of the person's apps saw them listed, a server
+    /// that stops is refused (`notekpr_sync::pq::server_takes_hybrid`): an
+    /// older one would store entries without their second half.
+    pub async fn hybrid(&self) -> Result<bool> {
+        // Our post-quantum keys are published only once it takes our KEM,
+        // and an entry with them is taken only once they are.
+        let kem = self.pq().await?;
+        let listed = self
+            .server_info()
+            .await
+            .map_err(|e| anyhow!(e).context("asking the server what it takes"))?
+            .takes_hybrid();
+        let (mut seen, was) = self.profiles.update(|p| {
+            let seen = p.hybrid_seen || p.synced_trust.hybrid_seen;
+            (seen, p.hybrid_seen)
+        })?;
+        let on = notekpr_sync::pq::server_takes_hybrid(&mut seen, listed).map_err(|e| {
+            anyhow!(
+                "SECURITY: {e}. Nothing is shared or changed in vaults until it does again; tell your \
+                 administrator"
+            )
+        })?;
+        if seen && !was {
+            self.profiles.update(|p| p.hybrid_seen = true)?;
+            if let Err(e) = self.share_pq_trust().await {
+                tracing::warn!("could not save that in your settings: {e:#}");
+            }
+        }
+        Ok(on && kem)
+    }
+
     /// The KEM keys to seal keys to these people with
     /// (`notekpr_sync::pq::kem_keys`): `members` of `vault_id` (their keys
     /// in one request) and `others` (one each), with their account keys,
@@ -1374,20 +1650,24 @@ impl Session {
     pub async fn kem_keys(
         &self,
         vault_id: Option<&str>,
+        log: Option<&MemberLog>,
         members: &[(String, AccountPublic)],
         others: &[(String, AccountPublic)],
     ) -> Result<(engine::KemKeys, Vec<(String, notekpr_sync::pq::Refusal)>)> {
-        let checked = self.check_kem_keys(vault_id, members, others).await?;
+        let checked = self.check_kem_keys(vault_id, log, members, others).await?;
         self.keep_kem_pins(&checked).await?;
         Ok((checked.kem, checked.refused))
     }
 
     /// [`Session::kem_keys`] without keeping the pins made: for when what
     /// they're for is still to be checked ([`Session::keep_kem_pins`] once
-    /// it is).
+    /// it is). With the vault's membership log (`log`), keys are sealed to
+    /// the post-quantum keys it has for someone, which the server must show
+    /// too (#79, `notekpr_sync::pq::check_with_log`).
     pub async fn check_kem_keys(
         &self,
         vault_id: Option<&str>,
+        log: Option<&MemberLog>,
         members: &[(String, AccountPublic)],
         others: &[(String, AccountPublic)],
     ) -> Result<KemCheck> {
@@ -1417,7 +1697,10 @@ impl Session {
         let before = pins.clone();
         let (mut kem, refused) = notekpr_sync::pq::kem_keys(
             &mut pins,
-            people.iter().map(|(id, a)| (id.as_str(), a, shown.get(id))),
+            people.iter().map(|(id, a)| {
+                let logged = log.and_then(|l| l.pq_of(id, a));
+                (id.as_str(), a, shown.get(id), logged)
+            }),
         );
         let new_pins = pins
             .into_iter()
@@ -1464,10 +1747,16 @@ impl Session {
     /// keys, into the person's synced settings, where their other apps keep
     /// them too (`members::keep_known`; `kem_seen` never unset).
     async fn share_pq_trust(&self) -> Result<()> {
-        let (pins, seen) = self.profiles.update(|p| (p.pq_pins.clone(), p.kem_seen))?;
+        let (pins, seen, hybrid) = self
+            .profiles
+            .update(|p| (p.pq_pins.clone(), p.kem_seen, p.hybrid_seen))?;
         let synced = self.profiles.update(|p| p.synced_trust.clone())?;
+        // Ours over theirs: a pin replaced here (an account reset accepted)
+        // replaces theirs too, as one added does.
         let mut merged = synced.pq_pins.clone();
-        if !members::keep_known(&mut merged, &pins) && (!seen || synced.kem_seen) {
+        members::keep_known(&mut merged, &pins);
+        if merged == synced.pq_pins && (!seen || synced.kem_seen) && (!hybrid || synced.hybrid_seen)
+        {
             return Ok(());
         }
         crate::prefs::update(self, |prefs| {
@@ -1475,13 +1764,19 @@ impl Session {
                 .get("pq_pins")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
-            let mut changed = members::keep_known(&mut theirs, &pins);
+            let before = theirs.clone();
+            members::keep_known(&mut theirs, &pins);
+            let mut changed = theirs != before;
             prefs.insert(
                 "pq_pins".into(),
                 serde_json::to_value(&theirs).unwrap_or_default(),
             );
             if seen && prefs.get("kem_seen").and_then(|v| v.as_bool()) != Some(true) {
                 prefs.insert("kem_seen".into(), true.into());
+                changed = true;
+            }
+            if hybrid && prefs.get("hybrid_seen").and_then(|v| v.as_bool()) != Some(true) {
+                prefs.insert("hybrid_seen".into(), true.into());
                 changed = true;
             }
             changed
@@ -1493,6 +1788,7 @@ impl Session {
     pub async fn kem_keys_for_users(
         &self,
         vault_id: Option<&str>,
+        log: Option<&MemberLog>,
         members: &[PublicUser],
         others: &[PublicUser],
     ) -> Result<(engine::KemKeys, Vec<(String, notekpr_sync::pq::Refusal)>)> {
@@ -1505,7 +1801,7 @@ impl Session {
                 })
                 .collect()
         };
-        self.kem_keys(vault_id, &keyed(members), &keyed(others))
+        self.kem_keys(vault_id, log, &keyed(members), &keyed(others))
             .await
     }
 
@@ -1688,7 +1984,7 @@ impl Session {
                 people.push((id, key));
             }
         }
-        self.kem_keys(None, &[], &people).await?;
+        self.kem_keys(None, None, &[], &people).await?;
         Ok(())
     }
 
@@ -1791,7 +2087,10 @@ impl Session {
             }
         }
         let users: Vec<PublicUser> = ok.iter().map(|m| m.user.clone()).collect();
-        let (kem, _) = self.kem_keys_for_users(Some(&id), &users, &[]).await?;
+        let log = vault.lock().await.log.clone();
+        let (kem, _) = self
+            .kem_keys_for_users(Some(&id), Some(&log), &users, &[])
+            .await?;
         let envelopes = engine::missing_grants(&ring, &ok, &kem);
         if envelopes.is_empty() {
             return Ok(vec![]);
@@ -2014,13 +2313,15 @@ impl Session {
             );
             recipients.insert(oid.clone(), users);
         }
-        // Their post-quantum keys (#77): anyone refused (keys changed or
-        // missing since pinned) is left out, as for a changed account key.
+        // Their post-quantum keys (#77; the log's, #79): anyone refused
+        // (keys changed or missing since pinned) is left out, as for a
+        // changed account key.
+        let log = vault.lock().await.log.clone();
         let member_users: Vec<PublicUser> = members.iter().map(|m| m.user.clone()).collect();
         let mut others: Vec<PublicUser> = recipients.values().flatten().cloned().collect();
         others.retain(|u| !member_users.iter().any(|m| m.id == u.id));
         let (kem, refused) = self
-            .kem_keys_for_users(Some(&id), &member_users, &others)
+            .kem_keys_for_users(Some(&id), Some(&log), &member_users, &others)
             .await?;
         let refuses = |uid: &str| refused.iter().any(|(r, _)| r == uid);
         let (fine, out): (Vec<MemberInfo>, Vec<MemberInfo>) =
@@ -2080,6 +2381,7 @@ impl Session {
                 );
             }
         }
+        self.log_sendable(&v.log).await?;
         let now = notekpr_core::now_ms();
         let removal = removing.and_then(|u| {
             v.log.next(

@@ -414,6 +414,10 @@ pub struct Profile {
     /// (`notekpr_sync::pq::server_takes_kem`). Never unset.
     #[serde(default)]
     pub kem_seen: bool,
+    /// This server listed hybrid signatures once (#79): one that stops is
+    /// refused (`notekpr_sync::pq::server_takes_hybrid`). Never unset.
+    #[serde(default)]
+    pub hybrid_seen: bool,
     /// When the post-quantum upgrade was last checked through (ms;
     /// `Session::upgrade_pq`, at most once a day).
     #[serde(default)]
@@ -440,6 +444,9 @@ pub struct SyncedTrust {
     /// One of the person's apps saw the server list the KEM suite.
     #[serde(default)]
     pub kem_seen: bool,
+    /// One of the person's apps saw the server list hybrid signatures.
+    #[serde(default)]
+    pub hybrid_seen: bool,
 }
 
 impl Profile {
@@ -464,6 +471,7 @@ impl Profile {
             synced_trust: SyncedTrust::default(),
             pq_pins: BTreeMap::new(),
             kem_seen: false,
+            hybrid_seen: false,
             pq_checked_at: 0,
         }
     }

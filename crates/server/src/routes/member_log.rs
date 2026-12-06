@@ -3,14 +3,17 @@
 //!
 //! The server can't be trusted with the log — clients verify it themselves —
 //! but it keeps honest logs consistent: an entry must continue the log, be
-//! signed by the caller with their stored account key, and say exactly what
-//! the request does. Once a vault has a log, changes without an entry are
-//! refused (leaving excepted: it only reduces access).
+//! signed by the caller, and say exactly what the request does; and it must
+//! pass the very rules apps verify the log with (`LogState`, post-quantum
+//! signatures included, #79): an entry they'd refuse must never get into a
+//! log, since nothing after it could mend it. Once a vault has a log,
+//! changes without an entry are refused (leaving excepted: it only reduces
+//! access).
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use notekpr_core::memberlog::{LogBody, LogEntry, LogMember};
+use notekpr_core::memberlog::{self, LogBody, LogEntry, LogMember, LogState};
 use notekpr_core::protocol::{AppendLogRequest, Role, VaultEventKind};
 use serde::Deserialize;
 use sqlx::Sqlite;
@@ -54,8 +57,8 @@ pub(crate) enum Expect<'a> {
         user_id: &'a str,
     },
     /// `POST /vaults/{v}/log`: `Checkpoint`, `Rekey`, `Share` of a note
-    /// already shared (when the log starts), `RequireSigned`, or `Remove` of
-    /// someone who is no longer a member.
+    /// already shared (when the log starts), `RequireSigned`, `PqKeys`, or
+    /// `Remove` of someone who is no longer a member.
     Standalone,
 }
 
@@ -106,8 +109,8 @@ pub(crate) async fn check_and_append(
         .ok_or_else(|| conflict("set up account keys first"))?
         .verify()
         .map_err(|e| AppError::Internal(anyhow::anyhow!("stored account key: {e}")))?;
-    e.verify_signature(vault_id, &public)
-        .map_err(|_| bad("invalid membership log signature"))?;
+    let head_hash = head.as_ref().map(|(_, h)| h.as_slice());
+    follows_the_rules(tx, vault_id, &public, head_hash, e).await?;
     let commit_ok = |c: &[u8]| c.len() == 32;
     let matches = match (&expect, &e.body) {
         (Expect::Create, LogBody::Create { owner, key_commit }) => {
@@ -115,6 +118,7 @@ pub(crate) async fn check_and_append(
                 && owner.role == Role::Owner
                 && owner.enc_public == public.enc_public
                 && owner.sign_public == public.sign_public
+                && keys_match(tx, owner).await?
                 && commit_ok(key_commit)
         }
         (Expect::Add { user_id, role }, LogBody::Add { member }) => {
@@ -200,6 +204,11 @@ pub(crate) async fn check_and_append(
                 repo::vaults::head_and_signed_from(&mut **tx, vault_id).await?;
             head.is_some() && signed.is_none() && (0..=head_seq).contains(from_seq)
         }
+        // Someone's post-quantum keys, as the server has them (#79); the
+        // log's rules said they're listed as the log has them.
+        (Expect::Standalone, LogBody::PqKeys { member }) => {
+            member.pq.is_some() && keys_match(tx, member).await?
+        }
         (Expect::Standalone, LogBody::Remove { user_id }) => {
             *user_id != who.user_id
                 && access::member_role_opt(&mut **tx, vault_id, user_id)
@@ -217,15 +226,96 @@ pub(crate) async fn check_and_append(
     repo::member_log::append(&mut **tx, vault_id, e, now).await
 }
 
+/// `e` passes the log's rules after the vault's log as stored (`head`: the
+/// stored log's last hash; `None`: `e` starts the log, anchored to the
+/// signer's stored key `public`).
+async fn follows_the_rules(
+    tx: &mut sqlx::Transaction<'static, Sqlite>,
+    vault_id: &str,
+    public: &notekpr_core::keys::AccountPublic,
+    head: Option<&[u8]>,
+    e: &LogEntry,
+) -> AppResult<()> {
+    let broken = |err: memberlog::LogError| bad(format!("invalid membership log entry: {err}"));
+    let Some(head) = head else {
+        LogState::verify(vault_id, public, std::slice::from_ref(e)).map_err(broken)?;
+        return Ok(());
+    };
+    let mut state = match verified::get(vault_id, head) {
+        Some(s) => s,
+        None => {
+            let entries = repo::member_log::entries(&mut **tx, vault_id).await?;
+            let state = memberlog::creator(&entries)
+                .and_then(|(_, key)| LogState::verify(vault_id, &key, &entries).ok())
+                .ok_or_else(|| {
+                    conflict(
+                        "this vault's membership log doesn't verify; nothing more can be added to it",
+                    )
+                })?;
+            verified::put(vault_id, &state);
+            state
+        }
+    };
+    state.apply(e).map_err(broken)?;
+    // Kept by its new head: should this entry not be stored after all, no
+    // stored log ever has that head.
+    verified::put(vault_id, &state);
+    Ok(())
+}
+
+/// Logs as last verified, by vault: checking a whole log again for every
+/// entry costs tens of milliseconds once it's long, under the write lock,
+/// also for an entry that's then refused. Kept with the hash of their last
+/// entry, which fixes everything before it (a hash chain): a stored log
+/// with that head is that log, whoever wrote it and whatever happened
+/// since, so nothing needs forgetting but room.
+mod verified {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use notekpr_core::memberlog::LogState;
+
+    /// More vaults than this, and it starts again.
+    const MAX: usize = 1024;
+
+    static LOGS: Mutex<Option<HashMap<String, LogState>>> = Mutex::new(None);
+
+    pub(super) fn get(vault_id: &str, head: &[u8]) -> Option<LogState> {
+        let logs = LOGS.lock().unwrap_or_else(|e| e.into_inner());
+        logs.as_ref()?
+            .get(vault_id)
+            .filter(|s| s.head_hash.as_slice() == head)
+            .cloned()
+    }
+
+    pub(super) fn put(vault_id: &str, state: &LogState) {
+        let mut logs = LOGS.lock().unwrap_or_else(|e| e.into_inner());
+        let logs = logs.get_or_insert_with(HashMap::new);
+        if logs.len() >= MAX && !logs.contains_key(vault_id) {
+            logs.clear();
+        }
+        logs.insert(vault_id.to_string(), state.clone());
+    }
+}
+
 /// A member's keys in an entry are the ones the server has for them (empty
-/// if they have none yet).
+/// if they have none yet), post-quantum keys too where it gives them.
 async fn keys_match(tx: &mut sqlx::Transaction<'static, Sqlite>, m: &LogMember) -> AppResult<bool> {
-    Ok(
-        match repo::users::account_key(&mut **tx, &m.user_id).await? {
-            None => m.enc_public.is_empty() && m.sign_public.is_empty(),
-            Some(k) => k.enc_public == m.enc_public && k.sign_public == m.sign_public,
-        },
-    )
+    let account = match repo::users::account_key(&mut **tx, &m.user_id).await? {
+        None => m.enc_public.is_empty() && m.sign_public.is_empty(),
+        Some(k) => k.enc_public == m.enc_public && k.sign_public == m.sign_public,
+    };
+    let Some(pq) = &m.pq else {
+        return Ok(account);
+    };
+    Ok(account
+        && repo::users::pq_keys(&mut **tx, &m.user_id)
+            .await?
+            .is_some_and(|k| {
+                k.kem_suite == pq.kem_suite
+                    && k.kem_public == pq.kem_public
+                    && k.ml_dsa_public == pq.ml_dsa_public
+            }))
 }
 
 /// A checkpoint lists exactly the vault's members, with their roles and keys.
@@ -298,6 +388,7 @@ pub async fn append(
         LogBody::Rekey { .. } => "member_log.rekey",
         LogBody::Share { .. } => "member_log.share",
         LogBody::RequireSigned { .. } => "member_log.require_signed",
+        LogBody::PqKeys { .. } => "member_log.pq_keys",
         _ => "member_log.remove",
     };
     db::audit(

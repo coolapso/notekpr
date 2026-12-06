@@ -49,6 +49,9 @@ pub struct Known {
     /// Where each vault's log stood when our apps last verified it.
     #[serde(default)]
     pub log_heads: LogHeads,
+    /// User id → their post-quantum keys' pin (`AccountPq::pin`).
+    #[serde(default)]
+    pub pq_pins: BTreeMap<String, String>,
 }
 
 impl Known {
@@ -264,6 +267,18 @@ fn checked_log(
     }
     let state = LogState::verify(&v.vault_id, &key, &v.member_log)
         .map_err(|e| format!("its membership history doesn't check out ({e})"))?;
+    let mut pins = known.pq_pins.clone();
+    memberlog::check_pq_pins(
+        state.pq_bindings(),
+        (user_id, &account.public(), &account.pq_public()),
+        &known.pins,
+        &mut pins,
+    )
+    .map_err(|who| {
+        format!(
+            "its membership history gives {who} post-quantum keys other than the ones your apps know"
+        )
+    })?;
     if known
         .log_heads
         .get(&v.vault_id)
@@ -523,6 +538,7 @@ pub fn vault_files(
 /// (signed by the root our apps pinned, if any), their keys as our apps
 /// pinned them. `Err`: why the note's key can't be checked.
 fn proven_signer(
+    account: &AccountSecret,
     user_id: &str,
     n: &ExportedSharedNote,
     known: &Known,
@@ -549,7 +565,15 @@ fn proven_signer(
                 .get(who)
                 .is_some_and(|fp| *fp != key.fingerprint())
         });
-    if pinned_else {
+    let mut pq_pins = known.pq_pins.clone();
+    let pq_pinned_else = memberlog::check_pq_pins(
+        proven.pq_bindings(),
+        (user_id, &account.public(), &account.pq_public()),
+        &known.pins,
+        &mut pq_pins,
+    )
+    .is_err();
+    if pinned_else || pq_pinned_else {
         return Err("its vault's owners have keys other than the ones your apps know".into());
     }
     Ok(proven.key)
@@ -567,7 +591,7 @@ fn decrypt_shared_note(
     let keyring = |owner: Option<&AccountPublic>| {
         engine::object_keyring_for_recipient(account, user_id, &n.vault_id, &n.keys, owner)
     };
-    let checked = proven_signer(user_id, n, known).and_then(|key| {
+    let checked = proven_signer(account, user_id, n, known).and_then(|key| {
         keyring(Some(&key))
             .map_err(|_| "its key isn't one the owner signed giving it to you".to_string())
     });
@@ -638,8 +662,15 @@ mod tests {
     fn saved_shapes_are_recovered_as_a_library_file() {
         let alice = AccountSecret::generate();
         let meta = VaultMeta::named(crate::quick::NAME);
-        let (_, ring) =
-            new_vault(&alice, "alice", &meta, 1, &crate::engine::KemKeys::none()).unwrap();
+        let (_, ring) = new_vault(
+            &alice,
+            "alice",
+            &meta,
+            1,
+            &crate::engine::KemKeys::none(),
+            false,
+        )
+        .unwrap();
         let vid = ring.vault_id().to_string();
         let mut r = VaultReplica::new(&vid, Role::Owner, ring, meta);
         let shapes = notekpr_draw::file::read_library(
@@ -681,6 +712,7 @@ mod tests {
             &VaultMeta::named("Family"),
             1,
             &crate::engine::KemKeys::none(),
+            false,
         )
         .unwrap();
         let vid = ring.vault_id().to_string();

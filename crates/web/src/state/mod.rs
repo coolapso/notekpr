@@ -600,6 +600,11 @@ pub struct Prefs {
     /// unset.
     #[serde(default)]
     pub kem_seen: bool,
+    /// One of the person's apps saw the server take hybrid signatures
+    /// (#79): one that stops is refused
+    /// (`notekpr_sync::pq::server_takes_hybrid`). Never unset.
+    #[serde(default)]
+    pub hybrid_seen: bool,
     /// Goes up with every save. Inside the encryption, so the server can't
     /// change it: an older copy it hands out (e.g. one without a pin) is
     /// noticed and not used [W-M10].
@@ -668,6 +673,9 @@ pub struct Core {
     /// would append and the second be refused. A vault this app makes is in
     /// it from when it is added, so nothing else signs it from a later point.
     pub signing_logs: BTreeSet<String>,
+    /// Vaults whose log this app last tried to write post-quantum keys
+    /// into (#79): the log's head then, and when (`members::write_pq_keys`).
+    pub pq_written: HashMap<String, (Vec<u8>, f64)>,
     /// Vault owners' account keys, checked against our pins this session.
     pub owner_keys: HashMap<String, notekpr_core::keys::AccountPublic>,
     pub prefs: Prefs,
@@ -789,7 +797,7 @@ pub use comments::*;
 pub use invitations::*;
 pub use members::{
     fresh_log, log_entry, log_entry_after, member_log, pin_member_key, reload_log, sign_made_vault,
-    sign_vault, vouched, vouched_share,
+    sign_vault, vouched, vouched_share, write_pq_keys_now,
 };
 pub use mentions::*;
 pub use nav::*;

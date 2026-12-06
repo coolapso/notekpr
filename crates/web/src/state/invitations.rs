@@ -14,14 +14,86 @@ const COMPLETING: &str = "\0invitations";
 
 /// Reload the invitations, and add whoever accepted one.
 pub async fn refresh_invitations() {
-    let Ok(list) = api::get::<InvitationsResponse>("/invitations").await else {
+    let Ok(mut list) = api::get::<InvitationsResponse>("/invitations").await else {
         return;
     };
+    match add_pq_halves(&list).await {
+        Ok(true) => {
+            if let Ok(l) = api::get::<InvitationsResponse>("/invitations").await {
+                list = l;
+            }
+        }
+        Ok(false) => {}
+        Err(e) => util::warn(&format!("invitations' second halves not added: {e}")),
+    }
     let accepted = list.sent.iter().any(|i| i.accepted.is_some());
     ui().invitations.set(list);
     if accepted {
         complete_invitations().await;
     }
+}
+
+/// The second halves (#79) of our own invitations and acceptances from
+/// before, added (`PUT /invitations/{id}/pq-signature`): an owner's app
+/// requires both once the log has the inviter's keys, and of every
+/// acceptance. Once the server takes hybrid signatures; `true`: some were.
+///
+/// Only for invitations made before one of the person's apps first saw the
+/// server take hybrid signatures (`hybrid_seen_at`, or this browser's own
+/// note of it if earlier), before 2027-03-01 whatever those say, and still
+/// fresh (`members::backfills`).
+pub(crate) async fn add_pq_halves(list: &InvitationsResponse) -> Result<bool, String> {
+    if !step(super::pq::takes_hybrid)? {
+        return Ok(false);
+    }
+    let halves: Vec<(String, Vec<u8>)> = step(|c| {
+        let Some(a) = c.account.as_ref() else {
+            return vec![];
+        };
+        let since = super::pq::hybrid_seen_at(c);
+        let now = js_sys::Date::now() as i64;
+        let backfills = |created_at| notekpr_sync::members::backfills(since, now, created_at);
+        let me = a.public();
+        let sent = list
+            .sent
+            .iter()
+            .filter(|i| {
+                i.invited_by == c.user_id
+                    && i.pq_signature.is_none()
+                    && backfills(i.created_at)
+                    && i.terms().is_some_and(|t| {
+                        notekpr_core::invitation::verify(&me, None, &t, &i.signature, None)
+                    })
+            })
+            .filter_map(|i| {
+                Some((
+                    i.id.clone(),
+                    notekpr_sync::members::invitation_pq_signature(a, i)?,
+                ))
+            });
+        let received = list
+            .received
+            .iter()
+            .filter(|i| i.accepted && !i.acceptance_pq && backfills(i.created_at))
+            .filter_map(|i| {
+                Some((
+                    i.id.clone(),
+                    notekpr_sync::members::acceptance_pq_signature(a, &c.user_id, i)?,
+                ))
+            });
+        sent.chain(received).collect()
+    });
+    for (id, pq_signature) in &halves {
+        api::put::<_, ()>(
+            &format!("/invitations/{id}/pq-signature"),
+            &InvitationPqSignature {
+                pq_signature: pq_signature.clone(),
+            },
+        )
+        .await
+        .map_err(|e| e.message)?;
+    }
+    Ok(!halves.is_empty())
 }
 
 /// Add whoever accepted an invitation to a vault this person owns (or to

@@ -3212,6 +3212,10 @@ async fn invitations_cmd(ctx: &Ctx, c: InvitationsCmd) -> Result<()> {
     match c {
         InvitationsCmd::List => {
             let mut list = invitations::list(&s).await?;
+            // Our invitations' and acceptances' second halves (#79).
+            if invitations::add_pq_halves(&s, &list).await? {
+                list = invitations::list(&s).await?;
+            }
             if complete_invitations(ctx, &list).await? {
                 list = invitations::list(&s).await?;
             }

@@ -1181,8 +1181,11 @@ pub fn completion(
     if !log.sendable(hybrid) {
         return Err(NotCompleted::NoPqKeys);
     }
-    let (user, key) = notekpr_core::invitation::check_accepted(state, inv, now, pinned)
-        .map_err(NotCompleted::Refused)?;
+    // Their acceptance, both halves, with the keys `kem` checked for them.
+    let accepter_pq = inv.accepted.as_ref().and_then(|a| kem.pq(&a.user.id));
+    let (user, key) =
+        notekpr_core::invitation::check_accepted(state, inv, now, pinned, accepter_pq)
+            .map_err(NotCompleted::Refused)?;
     let user = user.clone();
     let entry = |body| {
         log.next(account, signer, &inv.vault_id, body, now)
@@ -1238,7 +1241,8 @@ pub fn completion(
 
 /// A new invitation to vault `vault_id` (or its note `object_id`, with its
 /// comments so far if `with_comments`) for `to`, signed by `inviter` (`me`)
-/// at `now` — the request, its id chosen here. An address is kept as
+/// at `now` — with both halves when `hybrid` (#79) — the request, its id
+/// chosen here. An address is kept as
 /// [`notekpr_core::invitation::normalize_email`] makes it; `None` if `to`
 /// names nobody valid.
 #[allow(clippy::too_many_arguments)]
@@ -1251,6 +1255,7 @@ pub fn invitation(
     role: Role,
     with_comments: bool,
     now: i64,
+    hybrid: bool,
 ) -> Option<notekpr_core::protocol::CreateInvitationRequest> {
     let with_comments = with_comments && object_id.is_some();
     use notekpr_core::invitation::{self, Invitee, Terms};
@@ -1264,19 +1269,22 @@ pub fn invitation(
         (_, Some(e)) => Invitee::Email(e),
         _ => return None,
     };
-    let signature = invitation::sign(
-        inviter,
-        &Terms {
-            id: &id,
-            vault_id,
-            object_id,
-            invited_by: me,
-            invitee,
-            role: &role,
-            created_at: now,
-            with_comments,
-        },
-    );
+    let terms = Terms {
+        id: &id,
+        vault_id,
+        object_id,
+        invited_by: me,
+        invitee,
+        role: &role,
+        created_at: now,
+        with_comments,
+    };
+    let (signature, pq_signature) = if hybrid {
+        let s = invitation::sign_hybrid(inviter, &terms);
+        (s.signature, Some(s.pq_signature))
+    } else {
+        (invitation::sign(inviter, &terms), None)
+    };
     Some(notekpr_core::protocol::CreateInvitationRequest {
         id,
         object_id: object_id.map(Into::into),
@@ -1286,25 +1294,78 @@ pub fn invitation(
         created_at: now,
         signature,
         with_comments,
+        pq_signature,
     })
 }
 
-/// The signature accepting `inv` as `me`, if it is really from whom it
-/// says (its inviter's self-signed key, and the one `pinned` for them, if
-/// any): `None` otherwise, and the app doesn't offer to accept it.
+/// The signature accepting `inv` as `me` — and its second half when
+/// `hybrid` (#79) —, if it is really from whom it says (its inviter's
+/// self-signed key, and the one `pinned` for them, if any; with their
+/// post-quantum keys as the app pinned them, `inviter_pq`, a second half
+/// the invitation carries must verify): `None` otherwise, and the app
+/// doesn't offer to accept it.
 pub fn acceptance(
     account: &AccountSecret,
     me: &str,
     inv: &notekpr_core::protocol::ReceivedInvitation,
     pinned: Option<&str>,
-) -> Option<Vec<u8>> {
-    let key = inv.verified_inviter()?;
+    inviter_pq: Option<&AccountPq>,
+    hybrid: bool,
+) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+    let key = inv.verified_inviter(inviter_pq)?;
     if pinned.is_some_and(|p| p != key.fingerprint()) {
         return None;
     }
-    Some(notekpr_core::invitation::sign_acceptance(
-        account,
-        &inv.terms()?,
-        me,
-    ))
+    let terms = inv.terms()?;
+    Some(if hybrid {
+        let s = notekpr_core::invitation::sign_acceptance_hybrid(account, &terms, me);
+        (s.signature, Some(s.pq_signature))
+    } else {
+        (
+            notekpr_core::invitation::sign_acceptance(account, &terms, me),
+            None,
+        )
+    })
+}
+
+/// The last moment an invitation or acceptance from before #79 gets its
+/// second half from its maker's app: 2027-03-01 UTC (ms). Whatever the
+/// person's settings say, the backfill ends with it — a server can hide the
+/// settings that say when their apps first saw hybrid signatures, and then
+/// "first" would be now. Invitations are completed at most
+/// [`invitation::MAX_AGE_MS`](notekpr_core::invitation::MAX_AGE_MS) after
+/// they were made: from 2027-05-30, nothing it signed is any use.
+pub const BACKFILL_UNTIL: i64 = 1_803_859_200_000;
+
+/// Whether one's own invitation or acceptance made at `created_at` and
+/// lacking a second half is taken as one's own from before #79, to add it:
+/// made before one of the person's apps first saw the server take hybrid
+/// signatures (`hybrid_seen_at`, 0: none has) and before
+/// [`BACKFILL_UNTIL`], and still fresh enough to be completed at `now`
+/// ([`invitation::in_time`](notekpr_core::invitation::in_time)), so none is
+/// from 2027-05-30. What's listed is the server's word, and one's own since
+/// have both halves already: one without from since isn't one's own, and
+/// signing it would complete someone else's forgery.
+pub fn backfills(hybrid_seen_at: i64, now: i64, created_at: i64) -> bool {
+    hybrid_seen_at > 0
+        && created_at < hybrid_seen_at.min(BACKFILL_UNTIL)
+        && notekpr_core::invitation::in_time(created_at, now)
+}
+
+/// The second half of one's own invitation (`inv` sent by `me`) or
+/// acceptance, made before #79, for `PUT /invitations/{id}/pq-signature`.
+pub fn invitation_pq_signature(
+    account: &AccountSecret,
+    inv: &notekpr_core::protocol::SentInvitation,
+) -> Option<Vec<u8>> {
+    Some(notekpr_core::invitation::sign_hybrid(account, &inv.terms()?).pq_signature)
+}
+
+/// [`invitation_pq_signature`] for one's acceptance of `inv` as `me`.
+pub fn acceptance_pq_signature(
+    account: &AccountSecret,
+    me: &str,
+    inv: &notekpr_core::protocol::ReceivedInvitation,
+) -> Option<Vec<u8>> {
+    Some(notekpr_core::invitation::sign_acceptance_hybrid(account, &inv.terms()?, me).pq_signature)
 }

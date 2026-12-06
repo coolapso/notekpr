@@ -48,6 +48,7 @@ fn trust_of(prefs: &Map<String, Value>) -> SyncedTrust {
         pq_pins: field(prefs, "pq_pins"),
         kem_seen: field(prefs, "kem_seen"),
         hybrid_seen: field(prefs, "hybrid_seen"),
+        hybrid_seen_at: field(prefs, "hybrid_seen_at"),
     }
 }
 
@@ -68,6 +69,7 @@ fn keep_trust(prefs: &mut Map<String, Value>, seen: &SyncedTrust) -> SyncedTrust
     members::keep_known(&mut t.pq_pins, &seen.pq_pins);
     t.kem_seen |= seen.kem_seen;
     t.hybrid_seen |= seen.hybrid_seen;
+    t.hybrid_seen_at = earliest(t.hybrid_seen_at, seen.hybrid_seen_at);
     for id in &seen.public_links_off {
         if !t.public_links_off.contains(id) {
             t.public_links_off.push(id.clone());
@@ -89,12 +91,21 @@ fn keep_trust(prefs: &mut Map<String, Value>, seen: &SyncedTrust) -> SyncedTrust
         ("pq_pins", serde_json::to_value(&t.pq_pins)),
         ("kem_seen", serde_json::to_value(t.kem_seen)),
         ("hybrid_seen", serde_json::to_value(t.hybrid_seen)),
+        ("hybrid_seen_at", serde_json::to_value(t.hybrid_seen_at)),
     ] {
         if let Ok(v) = v {
             set(prefs, name, v);
         }
     }
     t
+}
+
+/// The earlier of two times, 0 being none.
+pub fn earliest(a: i64, b: i64) -> i64 {
+    match (a, b) {
+        (0, x) | (x, 0) => x,
+        (a, b) => a.min(b),
+    }
 }
 
 /// Change the preferences with `change` (which says whether it changed

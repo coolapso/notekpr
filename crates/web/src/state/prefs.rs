@@ -169,9 +169,16 @@ pub(super) fn keep_trust(theirs: &mut Prefs, mine: &Prefs) -> bool {
     let roots = keep_known(&mut theirs.share_roots, &mine.share_roots);
     let heads = keep_heads(&mut theirs.log_heads, &mine.log_heads);
     let pq = keep_known(&mut theirs.pq_pins, &mine.pq_pins);
-    let seen = (mine.kem_seen && !theirs.kem_seen) || (mine.hybrid_seen && !theirs.hybrid_seen);
+    let at = match (mine.hybrid_seen_at, theirs.hybrid_seen_at) {
+        (0, x) | (x, 0) => x,
+        (a, b) => a.min(b),
+    };
+    let seen = (mine.kem_seen && !theirs.kem_seen)
+        || (mine.hybrid_seen && !theirs.hybrid_seen)
+        || at != theirs.hybrid_seen_at;
     theirs.kem_seen |= mine.kem_seen;
     theirs.hybrid_seen |= mine.hybrid_seen;
+    theirs.hybrid_seen_at = at;
     let mut off = false;
     for id in &mine.public_links_off {
         if !theirs.public_links_off.contains(id) {

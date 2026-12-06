@@ -723,6 +723,15 @@ impl Session {
         // current (another app may have shared one meanwhile).
         let (owners, mut bodies) = notekpr_sync::pq::owners_keys_apart(&state, bodies);
         if !owners.is_empty() {
+            // Our own invitations' second halves too, before our keys are in
+            // the log (an owner's app then needs both to add anyone by them).
+            let halves = async {
+                let list: InvitationsResponse = self.api.get("/invitations").await?;
+                crate::invitations::add_pq_halves(self, &list).await
+            };
+            if let Err(e) = halves.await {
+                tracing::warn!("adding the second halves of invitations: {e:#}");
+            }
             let repaired = async {
                 let keys = self.verified_keys(v).await?;
                 v.set_keys(keys);
@@ -752,6 +761,27 @@ impl Session {
     pub async fn write_pq_keys_now(&self, v: &mut Vault) -> Result<()> {
         self.pq_written.lock().unwrap().remove(v.id());
         self.write_pq_keys(v).await
+    }
+
+    /// Someone's post-quantum keys as the server shows them, if they check
+    /// out with their account key (as shown, self-signed) and are the ones
+    /// pinned for them (#79): what a second half of their signature is
+    /// checked with. `None`: not pinned, not shown, or not those.
+    pub async fn pinned_pq_keys(&self, user: &PublicUser) -> Option<notekpr_core::keys::AccountPq> {
+        let pin = self.pq_pins().ok()?.get(&user.id).cloned()?;
+        let key = user
+            .account_key
+            .as_ref()
+            .filter(|k| k.user_id == user.id)?
+            .verify()
+            .ok()?;
+        let pq = self
+            .shown_pq_keys(&user.id)
+            .await
+            .ok()??
+            .verify(&key)
+            .ok()?;
+        (pq.pin() == pin).then_some(pq)
     }
 
     /// After accepting someone's changed account key (they reset their
@@ -1662,12 +1692,30 @@ impl Session {
             )
         })?;
         if seen && !was {
-            self.profiles.update(|p| p.hybrid_seen = true)?;
+            let now = notekpr_core::now_ms();
+            self.profiles.update(|p| {
+                p.hybrid_seen = true;
+                p.hybrid_seen_at =
+                    crate::prefs::earliest(p.hybrid_seen_at, p.synced_trust.hybrid_seen_at);
+                if p.hybrid_seen_at == 0 {
+                    p.hybrid_seen_at = now;
+                }
+            })?;
             if let Err(e) = self.share_pq_trust().await {
                 tracing::warn!("could not save that in your settings: {e:#}");
             }
         }
         Ok(on && kem)
+    }
+
+    /// When one of the person's apps first saw the server take hybrid
+    /// signatures (ms; `None`: none did yet).
+    pub fn hybrid_seen_at(&self) -> Option<i64> {
+        let at = self
+            .profiles
+            .update(|p| crate::prefs::earliest(p.hybrid_seen_at, p.synced_trust.hybrid_seen_at))
+            .unwrap_or(0);
+        (at > 0).then_some(at)
     }
 
     /// The KEM keys to seal keys to these people with
@@ -1777,15 +1825,23 @@ impl Session {
     /// keys, into the person's synced settings, where their other apps keep
     /// them too (`members::keep_known`; `kem_seen` never unset).
     async fn share_pq_trust(&self) -> Result<()> {
-        let (pins, seen, hybrid) = self
-            .profiles
-            .update(|p| (p.pq_pins.clone(), p.kem_seen, p.hybrid_seen))?;
+        let (pins, seen, hybrid, hybrid_at) = self.profiles.update(|p| {
+            (
+                p.pq_pins.clone(),
+                p.kem_seen,
+                p.hybrid_seen,
+                p.hybrid_seen_at,
+            )
+        })?;
         let synced = self.profiles.update(|p| p.synced_trust.clone())?;
         // Ours over theirs: a pin replaced here (an account reset accepted)
         // replaces theirs too, as one added does.
         let mut merged = synced.pq_pins.clone();
         members::keep_known(&mut merged, &pins);
-        if merged == synced.pq_pins && (!seen || synced.kem_seen) && (!hybrid || synced.hybrid_seen)
+        if merged == synced.pq_pins
+            && (!seen || synced.kem_seen)
+            && (!hybrid || synced.hybrid_seen)
+            && crate::prefs::earliest(hybrid_at, synced.hybrid_seen_at) == synced.hybrid_seen_at
         {
             return Ok(());
         }
@@ -1807,6 +1863,15 @@ impl Session {
             }
             if hybrid && prefs.get("hybrid_seen").and_then(|v| v.as_bool()) != Some(true) {
                 prefs.insert("hybrid_seen".into(), true.into());
+                changed = true;
+            }
+            let theirs_at = prefs
+                .get("hybrid_seen_at")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let at = crate::prefs::earliest(hybrid_at, theirs_at);
+            if at != theirs_at {
+                prefs.insert("hybrid_seen_at".into(), at.into());
                 changed = true;
             }
             changed
@@ -1920,7 +1985,7 @@ impl Session {
         Ok(())
     }
 
-    async fn publish_pq_keys(&self) -> Result<()> {
+    pub async fn publish_pq_keys(&self) -> Result<()> {
         let ours = self.account.pq_public();
         match self.shown_pq_keys(&self.user_id).await? {
             Some(k) => {

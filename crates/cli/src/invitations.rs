@@ -9,8 +9,8 @@ use anyhow::{Result, anyhow, bail};
 use notekpr_core::engine::{self, PinStatus};
 use notekpr_core::invitation::{Invitee, NotAdded};
 use notekpr_core::protocol::{
-    AcceptInvitationRequest, InvitationsResponse, MemberInfo, ObjectShareInfo, PublicUser,
-    ReceivedInvitation, Role, SentInvitation,
+    AcceptInvitationRequest, InvitationPqSignature, InvitationsResponse, MemberInfo,
+    ObjectShareInfo, PublicUser, ReceivedInvitation, Role, SentInvitation,
 };
 use notekpr_sync::members::{self, Completion, NotCompleted};
 
@@ -62,6 +62,7 @@ pub async fn invite(
         To::User(u) => Invitee::User(&u.id),
         To::Email(a) => Invitee::Email(a),
     };
+    let hybrid = session.hybrid().await?;
     let req = members::invitation(
         session.account(),
         &session.user_id,
@@ -71,6 +72,7 @@ pub async fn invite(
         role,
         with_comments,
         notekpr_core::now_ms(),
+        hybrid,
     )
     .ok_or_else(|| anyhow!("'{}' isn't an e-mail address", to.label()))?;
     Ok(session
@@ -103,22 +105,32 @@ fn pinned(session: &Session, user_id: &str) -> Result<Option<String>> {
 /// Accept an invitation to us, signed with our key; its inviter's key is
 /// pinned from now on (as when sharing with someone the first time).
 pub async fn accept(session: &Session, reference: &str) -> Result<ReceivedInvitation> {
-    let all = list(session).await?.received;
-    let inv = pick(&all, |i| &i.id, reference)?.clone();
+    let listed = list(session).await?;
+    let inv = pick(&listed.received, |i| &i.id, reference)?.clone();
     if inv.accepted {
+        // One accepted before #79: its second half, if it lacks it.
+        add_pq_halves(session, &listed).await?;
         return Ok(inv);
     }
-    let key = inv.verified_inviter().ok_or_else(|| {
+    let inviter_pq = session.pinned_pq_keys(&inv.from).await;
+    let key = inv.verified_inviter(inviter_pq.as_ref()).ok_or_else(|| {
         anyhow!(
             "this invitation isn't signed with {}'s own key: it can't be accepted",
             inv.from.display_name
         )
     })?;
-    let signature = members::acceptance(
+    let hybrid = session.hybrid().await?;
+    if hybrid {
+        // Ours on the server before an acceptance with a second half.
+        session.publish_pq_keys().await?;
+    }
+    let (signature, pq_signature) = members::acceptance(
         session.account(),
         &session.user_id,
         &inv,
         pinned(session, &inv.from.id)?.as_deref(),
+        inviter_pq.as_ref(),
+        hybrid,
     )
     .ok_or_else(|| {
         anyhow!(
@@ -135,7 +147,10 @@ pub async fn accept(session: &Session, reference: &str) -> Result<ReceivedInvita
         .api
         .post::<_, ()>(
             &format!("/invitations/{}/accept", inv.id),
-            &AcceptInvitationRequest { signature },
+            &AcceptInvitationRequest {
+                signature,
+                pq_signature,
+            },
         )
         .await?;
     Ok(inv)
@@ -359,16 +374,83 @@ async fn complete_once(
     Ok(raced)
 }
 
+/// The second halves (#79) of our own invitations and acceptances from
+/// before, added (`PUT /invitations/{id}/pq-signature`): an owner's app
+/// requires both once the log has the inviter's keys, and of every
+/// acceptance. Once the server takes hybrid signatures; `list` again after
+/// if this added any.
+///
+/// Only for invitations made before one of the person's apps first saw the
+/// server take hybrid signatures (`Session::hybrid_seen_at`), before
+/// 2027-03-01 whatever that says, and still fresh (`members::backfills`).
+pub async fn add_pq_halves(session: &Session, list: &InvitationsResponse) -> Result<bool> {
+    if !session.hybrid().await? {
+        return Ok(false);
+    }
+    let since = session.hybrid_seen_at().unwrap_or(0);
+    let now = notekpr_core::now_ms();
+    let backfills = |created_at| members::backfills(since, now, created_at);
+    let me = session.account().public();
+    let mut added = false;
+    for inv in list.sent.iter().filter(|i| {
+        i.invited_by == session.user_id
+            && i.pq_signature.is_none()
+            && backfills(i.created_at)
+            && i.terms().is_some_and(|t| {
+                notekpr_core::invitation::verify(&me, None, &t, &i.signature, None)
+            })
+    }) {
+        if let Some(pq_signature) = members::invitation_pq_signature(session.account(), inv) {
+            session
+                .api
+                .put::<_, ()>(
+                    &format!("/invitations/{}/pq-signature", inv.id),
+                    &InvitationPqSignature { pq_signature },
+                )
+                .await?;
+            added = true;
+        }
+    }
+    for inv in list
+        .received
+        .iter()
+        .filter(|i| i.accepted && !i.acceptance_pq && backfills(i.created_at))
+    {
+        if let Some(pq_signature) =
+            members::acceptance_pq_signature(session.account(), &session.user_id, inv)
+        {
+            session
+                .api
+                .put::<_, ()>(
+                    &format!("/invitations/{}/pq-signature", inv.id),
+                    &InvitationPqSignature { pq_signature },
+                )
+                .await?;
+            added = true;
+        }
+    }
+    Ok(added)
+}
+
 /// What the sync daemon does when it connects, and whenever invitations
 /// change: say who invites us, and add whoever accepted.
 pub async fn on_change(hub: &Hub) {
-    let list = match list(&hub.session).await {
+    let mut list = match list(&hub.session).await {
         Ok(l) => l,
         Err(e) => {
             tracing::warn!("listing invitations: {e:#}");
             return;
         }
     };
+    match add_pq_halves(&hub.session, &list).await {
+        Ok(true) => {
+            if let Ok(l) = self::list(&hub.session).await {
+                list = l;
+            }
+        }
+        Ok(false) => {}
+        Err(e) => tracing::warn!("adding the second halves of invitations: {e:#}"),
+    }
     for r in list.received.iter().filter(|r| !r.accepted) {
         crate::ui::status(&format!(
             "{} invites you to {}: `notekpr invitations accept {}`",

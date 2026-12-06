@@ -16,10 +16,15 @@
 //! by that very account (one invited by account) with a key that verifies
 //! and that the app hasn't pinned differently.
 //!
+//! Both signatures are hybrid (#79): an ML-DSA-87 half over the same
+//! statement beside the Ed25519 one. An owner's app requires both halves of
+//! the invitation where the log has the inviter's post-quantum keys, and of
+//! the acceptance with the person's own (which then go into the log).
+//!
 //! The signed bytes are `crypto::statement`s, never JSON.
 
 use crate::crypto;
-use crate::keys::{AccountPublic, AccountSecret};
+use crate::keys::{self, AccountPq, AccountPublic, AccountSecret, HybridSignature};
 use crate::memberlog::LogState;
 use crate::protocol::{PublicUser, ReceivedInvitation, Role, SentInvitation};
 
@@ -134,8 +139,22 @@ pub fn sign(inviter: &AccountSecret, terms: &Terms) -> Vec<u8> {
     inviter.sign(&terms.statement()).to_vec()
 }
 
-pub fn verify(inviter: &AccountPublic, terms: &Terms, signature: &[u8]) -> bool {
-    crypto::ed25519_verify(&inviter.sign_public, &terms.statement(), signature).is_ok()
+/// [`sign`] with both halves (#79).
+pub fn sign_hybrid(inviter: &AccountSecret, terms: &Terms) -> HybridSignature {
+    inviter.sign_hybrid(&terms.statement())
+}
+
+/// Check the inviter's signature with their account key and, where the
+/// verifier knows it, their ML-DSA key (`ml_dsa`): then both halves are
+/// required (`keys::verify_hybrid`).
+pub fn verify(
+    inviter: &AccountPublic,
+    ml_dsa: Option<&[u8]>,
+    terms: &Terms,
+    signature: &[u8],
+    pq_signature: Option<&[u8]>,
+) -> bool {
+    keys::verify_hybrid(inviter, ml_dsa, &terms.statement(), signature, pq_signature).is_ok()
 }
 
 /// The invited person's signature on accepting, as `user_id`.
@@ -143,13 +162,32 @@ pub fn sign_acceptance(account: &AccountSecret, terms: &Terms, user_id: &str) ->
     account.sign(&terms.acceptance(user_id)).to_vec()
 }
 
+/// [`sign_acceptance`] with both halves (#79).
+pub fn sign_acceptance_hybrid(
+    account: &AccountSecret,
+    terms: &Terms,
+    user_id: &str,
+) -> HybridSignature {
+    account.sign_hybrid(&terms.acceptance(user_id))
+}
+
+/// Check an acceptance as [`verify`] checks an invitation.
 pub fn verify_acceptance(
     account: &AccountPublic,
+    ml_dsa: Option<&[u8]>,
     terms: &Terms,
     user_id: &str,
     signature: &[u8],
+    pq_signature: Option<&[u8]>,
 ) -> bool {
-    crypto::ed25519_verify(&account.sign_public, &terms.acceptance(user_id), signature).is_ok()
+    keys::verify_hybrid(
+        account,
+        ml_dsa,
+        &terms.acceptance(user_id),
+        signature,
+        pq_signature,
+    )
+    .is_ok()
 }
 
 impl SentInvitation {
@@ -188,14 +226,28 @@ impl ReceivedInvitation {
 
     /// The inviter's key, if their invitation verifies with it (their
     /// self-signed account key). Apps also check it against the key they
-    /// pinned for them, if any.
-    pub fn verified_inviter(&self) -> Option<AccountPublic> {
+    /// pinned for them, if any. With the inviter's post-quantum keys
+    /// (`pq`: as the app pinned them, #79), a second half the invitation
+    /// carries must verify with them; one it lacks is still accepted (an
+    /// invitation from before; refused once #84 is done).
+    pub fn verified_inviter(&self, pq: Option<&AccountPq>) -> Option<AccountPublic> {
         let key = self.from.account_key.as_ref()?;
         if key.user_id != self.from.id {
             return None;
         }
         let key = key.verify().ok()?;
-        verify(&key, &self.terms()?, &self.signature).then_some(key)
+        let ml_dsa = pq
+            .filter(|_| self.pq_signature.is_some())
+            .map(|p| p.ml_dsa_public.as_slice());
+        let terms = self.terms()?;
+        verify(
+            &key,
+            ml_dsa,
+            &terms,
+            &self.signature,
+            self.pq_signature.as_deref(),
+        )
+        .then_some(key)
     }
 }
 
@@ -255,15 +307,27 @@ impl std::fmt::Display for NotAdded {
     }
 }
 
+/// Whether an invitation made at `created_at` (signed, but whatever its
+/// signer chose) may still be completed at `now`: at most [`MAX_AGE_MS`]
+/// old, and not from the future. Without overflowing for any time.
+pub fn in_time(created_at: i64, now: i64) -> bool {
+    created_at <= now.saturating_add(CLOCK_SKEW_MS) && now.saturating_sub(created_at) <= MAX_AGE_MS
+}
+
 /// May an owner's app add whoever accepted `inv`, on the vault's log as
 /// verified just now, at `now` (ms)? `pinned`: the fingerprint the app
-/// pinned for the person who accepted, if any. Gives who accepted and the
-/// key to wrap to (to pin, if nothing was).
+/// pinned for the person who accepted, if any; `accepter_pq`: their
+/// post-quantum keys, as the app checked them (#79: the log's for them, or
+/// the server's checked with their account key and pin). Both halves of
+/// the invitation are required where the log has its inviter's
+/// post-quantum keys, and of the acceptance with `accepter_pq`. Gives who
+/// accepted and the key to wrap to (to pin, if nothing was).
 pub fn check_accepted<'a>(
     log: &LogState,
     inv: &'a SentInvitation,
     now: i64,
     pinned: Option<&str>,
+    accepter_pq: Option<&AccountPq>,
 ) -> Result<(&'a PublicUser, AccountPublic), NotAdded> {
     let accepted = inv.accepted.as_ref().ok_or(NotAdded::NotAccepted)?;
     if inv.vault_id != log.vault_id {
@@ -282,10 +346,17 @@ pub fn check_accepted<'a>(
         .filter(|m| m.role == Role::Owner)
         .and_then(|m| m.public().ok().flatten())
         .ok_or(NotAdded::NotAnOwner)?;
-    if !verify(&inviter, &terms, &inv.signature) {
+    let inviter_ml_dsa = log.pq(&inv.invited_by).map(|p| p.ml_dsa_public.as_slice());
+    if !verify(
+        &inviter,
+        inviter_ml_dsa,
+        &terms,
+        &inv.signature,
+        inv.pq_signature.as_deref(),
+    ) {
         return Err(NotAdded::BadSignature);
     }
-    if inv.created_at > now + CLOCK_SKEW_MS || now - inv.created_at > MAX_AGE_MS {
+    if !in_time(inv.created_at, now) {
         return Err(NotAdded::TooOld);
     }
     let user = &accepted.user;
@@ -301,7 +372,14 @@ pub fn check_accepted<'a>(
         .ok_or(NotAdded::BadKey)?
         .verify()
         .map_err(|_| NotAdded::BadKey)?;
-    if !verify_acceptance(&key, &terms, &user.id, &accepted.signature) {
+    if !verify_acceptance(
+        &key,
+        accepter_pq.map(|p| p.ml_dsa_public.as_slice()),
+        &terms,
+        &user.id,
+        &accepted.signature,
+        accepted.pq_signature.as_deref(),
+    ) {
         return Err(NotAdded::BadAcceptance);
     }
     if pinned.is_some_and(|p| p != key.fingerprint()) {
@@ -409,6 +487,7 @@ mod tests {
             signature: vec![],
             accepted: None,
             with_comments: false,
+            pq_signature: None,
         };
         inv.signature = sign(&by.secret, &inv.terms().unwrap());
         inv
@@ -420,6 +499,7 @@ mod tests {
             user: who.user(),
             accepted_at: NOW,
             signature,
+            pq_signature: None,
         });
     }
 
@@ -449,16 +529,16 @@ mod tests {
         for to in [Invitee::Email("bob@example.com"), Invitee::User("bob")] {
             let mut inv = invite(&alice, to, Role::Editor, None);
             assert_eq!(
-                check_accepted(&log, &inv, NOW, None).unwrap_err(),
+                check_accepted(&log, &inv, NOW, None, None).unwrap_err(),
                 NotAdded::NotAccepted
             );
             accept(&mut inv, &bob);
-            let (user, key) = check_accepted(&log, &inv, NOW, None).unwrap();
+            let (user, key) = check_accepted(&log, &inv, NOW, None, None).unwrap();
             assert_eq!(user.id, "bob");
             assert_eq!(key, bob.secret.public());
             // Pinned already: the same key.
             let fp = bob.secret.public().fingerprint();
-            assert!(check_accepted(&log, &inv, NOW, Some(&fp)).is_ok());
+            assert!(check_accepted(&log, &inv, NOW, Some(&fp), None).is_ok());
             // The recipient's side checks the inviter's signature too.
             let received = ReceivedInvitation {
                 id: inv.id.clone(),
@@ -473,11 +553,13 @@ mod tests {
                 signature: inv.signature.clone(),
                 accepted: false,
                 with_comments: false,
+                pq_signature: None,
+                acceptance_pq: false,
             };
-            assert_eq!(received.verified_inviter(), Some(alice.secret.public()));
+            assert_eq!(received.verified_inviter(None), Some(alice.secret.public()));
             let mut other = received.clone();
             other.role = Role::Admin;
-            assert_eq!(other.verified_inviter(), None);
+            assert_eq!(other.verified_inviter(None), None);
         }
         // Any owner's app adds them, for an invitation by any owner.
         let carol = Person::new("carol");
@@ -489,11 +571,11 @@ mod tests {
             None,
         );
         accept(&mut inv, &bob);
-        assert!(check_accepted(&log, &inv, NOW, None).is_ok());
+        assert!(check_accepted(&log, &inv, NOW, None, None).is_ok());
         // A single note.
         let mut inv = invite(&alice, Invitee::User("bob"), Role::Viewer, Some("n1"));
         accept(&mut inv, &bob);
-        assert!(check_accepted(&log, &inv, NOW, None).is_ok());
+        assert!(check_accepted(&log, &inv, NOW, None, None).is_ok());
     }
 
     #[test]
@@ -510,7 +592,7 @@ mod tests {
             inv
         };
         let refused = |inv: &SentInvitation, why| {
-            assert_eq!(check_accepted(&log, inv, NOW, None).unwrap_err(), why);
+            assert_eq!(check_accepted(&log, inv, NOW, None, None).unwrap_err(), why);
         };
 
         // Signed by someone who isn't an owner (a member, or nobody the log knows).
@@ -544,14 +626,24 @@ mod tests {
         // Brought back long after: refused whatever its expiry says.
         let inv = fresh(Invitee::User("bob"));
         assert_eq!(
-            check_accepted(&log, &inv, NOW + MAX_AGE_MS + 1, None).unwrap_err(),
+            check_accepted(&log, &inv, NOW + MAX_AGE_MS + 1, None, None).unwrap_err(),
             NotAdded::TooOld
         );
-        assert!(check_accepted(&log, &inv, NOW + MAX_AGE_MS, None).is_ok());
+        assert!(check_accepted(&log, &inv, NOW + MAX_AGE_MS, None, None).is_ok());
         assert_eq!(
-            check_accepted(&log, &inv, NOW - CLOCK_SKEW_MS - 1, None).unwrap_err(),
+            check_accepted(&log, &inv, NOW - CLOCK_SKEW_MS - 1, None, None).unwrap_err(),
             NotAdded::TooOld
         );
+        // Dated at either end of time (by whoever could sign it): too old
+        // or from the future, never wrapped round to "just now".
+        for created_at in [i64::MIN, i64::MAX] {
+            let mut inv = invite(&alice, Invitee::User("bob"), Role::Editor, None);
+            inv.created_at = created_at;
+            inv.signature = sign(&alice.secret, &inv.terms().unwrap());
+            accept(&mut inv, &bob);
+            refused(&inv, NotAdded::TooOld);
+        }
+        assert!(in_time(NOW, NOW) && !in_time(NOW, i64::MIN) && !in_time(NOW, i64::MAX));
         // An invitation to bob's account, accepted by someone else.
         let mut inv = invite(&alice, Invitee::User("bob"), Role::Editor, None);
         accept(&mut inv, &mallory);
@@ -579,7 +671,7 @@ mod tests {
         let inv = fresh(Invitee::User("bob"));
         let fp = mallory.secret.public().fingerprint();
         assert_eq!(
-            check_accepted(&log, &inv, NOW, Some(&fp)).unwrap_err(),
+            check_accepted(&log, &inv, NOW, Some(&fp), None).unwrap_err(),
             NotAdded::KeyChanged
         );
         // Roles invitations don't give.
@@ -605,7 +697,7 @@ mod tests {
         let mut state = log(&alice, &[&carol]);
         let mut inv = invite(&carol, Invitee::User("bob"), Role::Editor, None);
         accept(&mut inv, &bob);
-        assert!(check_accepted(&state, &inv, NOW, None).is_ok());
+        assert!(check_accepted(&state, &inv, NOW, None, None).is_ok());
         let mut entries = entries(&alice, &[&carol]);
         let e = LogEntry::sign(
             &alice.secret,
@@ -621,8 +713,143 @@ mod tests {
         entries.push(e);
         state = LogState::verify("v1", &alice.secret.public(), &entries).unwrap();
         assert_eq!(
-            check_accepted(&state, &inv, NOW, None).unwrap_err(),
+            check_accepted(&state, &inv, NOW, None, None).unwrap_err(),
             NotAdded::NotAnOwner
         );
+    }
+
+    /// A vault whose log has its owners' post-quantum keys (#79).
+    fn log_pq(owner: &Person, others: &[&Person]) -> LogState {
+        let with_pq = |p: &Person, role| {
+            LogMember::new(p.id, role, &p.secret.public()).with_pq(Some(p.secret.pq_public()))
+        };
+        let first = LogEntry::sign_hybrid(
+            &owner.secret,
+            owner.id,
+            "v1",
+            None,
+            LogBody::Create {
+                owner: with_pq(owner, Role::Owner),
+                key_commit: vec![1; 32],
+            },
+            NOW,
+        );
+        let mut entries = vec![first];
+        for p in others {
+            for body in [
+                LogBody::Add {
+                    member: with_pq(p, Role::Editor),
+                },
+                LogBody::MakeOwner {
+                    user_id: p.id.into(),
+                },
+            ] {
+                let e =
+                    LogEntry::sign_hybrid(&owner.secret, owner.id, "v1", entries.last(), body, NOW);
+                entries.push(e);
+            }
+        }
+        LogState::verify("v1", &owner.secret.public(), &entries).unwrap()
+    }
+
+    /// Both halves of the invitation where the log has the inviter's keys,
+    /// both of the acceptance with the person's own: otherwise nobody is
+    /// added (the design review's first scenario).
+    #[test]
+    fn with_post_quantum_keys_both_halves_are_needed() {
+        let (alice, bob, mallory) = (
+            Person::new("alice"),
+            Person::new("bob"),
+            Person::new("mallory"),
+        );
+        let log = log_pq(&alice, &[]);
+        let bob_pq = bob.secret.pq_public();
+        let hybrid = |inv: &mut SentInvitation, by: &Person| {
+            let s = sign_hybrid(&by.secret, &inv.terms().unwrap());
+            inv.signature = s.signature;
+            inv.pq_signature = Some(s.pq_signature);
+        };
+        let accept_hybrid = |inv: &mut SentInvitation, who: &Person| {
+            let s = sign_acceptance_hybrid(&who.secret, &inv.terms().unwrap(), who.id);
+            inv.accepted = Some(InvitationAcceptance {
+                user: who.user(),
+                accepted_at: NOW,
+                signature: s.signature,
+                pq_signature: Some(s.pq_signature),
+            });
+        };
+        let mut inv = invite(
+            &alice,
+            Invitee::Email("bob@example.com"),
+            Role::Editor,
+            None,
+        );
+        hybrid(&mut inv, &alice);
+        accept_hybrid(&mut inv, &bob);
+        assert!(check_accepted(&log, &inv, NOW, None, Some(&bob_pq)).is_ok());
+
+        // An invitation "by Alice" with Ed25519 alone (a forgery, once
+        // Ed25519 can be), genuinely accepted: nobody is added.
+        let mut forged = inv.clone();
+        forged.pq_signature = None;
+        assert_eq!(
+            check_accepted(&log, &forged, NOW, None, Some(&bob_pq)).unwrap_err(),
+            NotAdded::BadSignature
+        );
+        // Its second half by someone else's key: nor.
+        let mut other = inv.clone();
+        other.pq_signature = Some(sign_hybrid(&mallory.secret, &inv.terms().unwrap()).pq_signature);
+        assert_eq!(
+            check_accepted(&log, &other, NOW, None, Some(&bob_pq)).unwrap_err(),
+            NotAdded::BadSignature
+        );
+        // The acceptance without its second half, or by other keys than
+        // the person's: nor.
+        let mut half = inv.clone();
+        half.accepted.as_mut().unwrap().pq_signature = None;
+        assert_eq!(
+            check_accepted(&log, &half, NOW, None, Some(&bob_pq)).unwrap_err(),
+            NotAdded::BadAcceptance
+        );
+        assert_eq!(
+            check_accepted(&log, &inv, NOW, None, Some(&mallory.secret.pq_public())).unwrap_err(),
+            NotAdded::BadAcceptance
+        );
+        // A vault whose log has no keys for its inviter: Ed25519 alone, as
+        // before.
+        let old = self::log(&alice, &[]);
+        assert!(check_accepted(&old, &forged, NOW, None, None).is_ok());
+
+        // The person invited: a second half the invitation carries checks
+        // out with the inviter's keys where pinned; one it lacks is taken
+        // still (until #84).
+        let received = ReceivedInvitation {
+            id: inv.id.clone(),
+            vault_id: inv.vault_id.clone(),
+            object_id: None,
+            from: alice.user(),
+            user_id: None,
+            email: inv.email.clone(),
+            role: inv.role.clone(),
+            created_at: inv.created_at,
+            expires_at: inv.expires_at,
+            signature: inv.signature.clone(),
+            accepted: false,
+            with_comments: false,
+            pq_signature: inv.pq_signature.clone(),
+            acceptance_pq: false,
+        };
+        let alice_pq = alice.secret.pq_public();
+        assert!(received.verified_inviter(Some(&alice_pq)).is_some());
+        let mut swapped = received.clone();
+        swapped.pq_signature = other.pq_signature.clone();
+        assert!(swapped.verified_inviter(Some(&alice_pq)).is_none());
+        assert!(
+            swapped.verified_inviter(None).is_some(),
+            "nothing to check it with"
+        );
+        let mut without = received.clone();
+        without.pq_signature = None;
+        assert!(without.verified_inviter(Some(&alice_pq)).is_some());
     }
 }

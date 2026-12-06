@@ -482,6 +482,13 @@ async fn write_pq_keys_held(vault_id: &str) -> Result<(), String> {
     // reloaded first, so the shared notes and their keys are current.
     let (owners, mut bodies) = notekpr_sync::pq::owners_keys_apart(&state, bodies);
     if !owners.is_empty() {
+        // Our own invitations' second halves too, before our keys are in
+        // the log (an owner's app then needs both to add anyone by them).
+        if let Ok(list) = api::get::<InvitationsResponse>("/invitations").await
+            && let Err(e) = super::invitations::add_pq_halves(&list).await
+        {
+            util::warn(&format!("invitations' second halves not added: {e}"));
+        }
         super::reload_vault_keys(vault_id.to_string()).await;
         match sign_missing_grants_now(vault_id).await {
             Ok(()) => bodies = owners.into_iter().chain(bodies).collect(),

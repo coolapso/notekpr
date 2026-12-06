@@ -1150,6 +1150,7 @@ pub async fn invite(
     if let Some(n) = note {
         ensure_note_key(vault, n).await?;
     }
+    let hybrid = step(state::pq::takes_hybrid)?;
     let req = step(|c| {
         let invitee = match to {
             InviteTo::User(u) => notekpr_core::invitation::Invitee::User(&u.id),
@@ -1164,6 +1165,7 @@ pub async fn invite(
             role,
             with_comments,
             util::now_ms(),
+            hybrid,
         )
     })
     .ok_or("That isn't an e-mail address.")?;
@@ -1190,14 +1192,31 @@ pub async fn cancel_invitation(vault: &str, id: &str) {
 /// give us the vault's (or the note's) key under. Its inviter's key is
 /// trusted from now on, as when sharing with someone the first time.
 pub async fn accept_invitation(inv: &ReceivedInvitation) {
+    let hybrid = match step(state::pq::takes_hybrid) {
+        Ok(h) => h,
+        Err(e) => {
+            error(e);
+            return;
+        }
+    };
+    // Ours on the server before an acceptance with a second half.
+    if hybrid && let Err(e) = state::pq::publish().await {
+        error(e);
+        return;
+    }
+    // The inviter's post-quantum keys, if pinned: a second half of their
+    // signature must check out with them (#79).
+    let inviter_pq = state::pq::pinned_keys(&inv.from).await;
     let signature = step(|c| {
-        let key = inv.verified_inviter()?;
+        let key = inv.verified_inviter(inviter_pq.as_ref())?;
         let pinned = c.prefs.pins.get(&inv.from.id).cloned();
         let sig = notekpr_sync::members::acceptance(
             c.account.as_ref()?,
             &c.user_id,
             inv,
             pinned.as_deref(),
+            inviter_pq.as_ref(),
+            hybrid,
         )?;
         if engine::check_pin(&mut c.prefs.pins, &inv.from.id, &key.fingerprint()) == PinStatus::New
         {
@@ -1205,7 +1224,7 @@ pub async fn accept_invitation(inv: &ReceivedInvitation) {
         }
         Some(sig)
     });
-    let Some(signature) = signature else {
+    let Some((signature, pq_signature)) = signature else {
         error(format!(
             "This invitation isn't signed with the key {} had before: it can't be accepted. Ask them, and tell your administrator.",
             inv.from.display_name
@@ -1214,7 +1233,10 @@ pub async fn accept_invitation(inv: &ReceivedInvitation) {
     };
     match api::post::<_, ()>(
         &format!("/invitations/{}/accept", inv.id),
-        &AcceptInvitationRequest { signature },
+        &AcceptInvitationRequest {
+            signature,
+            pq_signature,
+        },
     )
     .await
     {

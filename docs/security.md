@@ -196,7 +196,8 @@ primitives. Formats:
   domain-separated statements (account key self-signature, device approval,
   recovery-key rotation). Accounts also have an ML-DSA-87 key, which with
   the Ed25519 key signs the account's KEM key. Where a signature decides
-  who gets a key — the membership log, note-key grants — it is hybrid once the
+  who gets a key — the membership log, note-key grants, invitations and
+  their acceptances — it is hybrid once the
   verifier knows the signer's ML-DSA key: ML-DSA-87 over the same statement
   beside the Ed25519 signature, and it counts only if both verify
   (protocol.md §4.1).
@@ -284,7 +285,11 @@ primitives. Formats:
   address, so it shows. Nor does it learn more than before: it already
   knew who shares with whom. Apps of the person invited check the
   invitation's signature with the inviter's key, and pin that key on
-  accepting.
+  accepting. Both signatures are hybrid (#79): an owner's app requires both
+  halves of the invitation where the log has the inviter's post-quantum
+  keys, and of the acceptance with the person's own, which then go into the
+  log — so once Ed25519 can be forged, an invitation made up in an owner's
+  name, or an acceptance in someone else's, doesn't get anyone added.
 * **Shares someone's Personal storage (quick notes, saved shapes)?** The
   server refuses members and note shares there, and as with every vault it
   can't add anyone on its own: their owner's apps never sign anyone into
@@ -867,7 +872,18 @@ browser. What it adds to the above:
    shown for the first time (a new member trusts whoever made the vault, as
    in 1); a grant from an owner whose keys the proof doesn't show, in a
    vault from before (such a proof can leave them out, protocol.md §5.1);
-   invitations and device approvals, still signed with Ed25519 alone; and
+   device approvals and recovery updates, still signed with Ed25519 alone;
+   an invitation as the person invited sees it, when their apps never
+   pinned the inviter's post-quantum keys; for 90 days after an owner's
+   apps first see their server take hybrid signatures, an invitation made
+   up in that owner's name and dated before then (their app adds the second
+   half to the ones it made before, and can't tell those from a forgery) —
+   and in a new browser or on a new device, whose settings the server can
+   hand over from before, "first" can be when it signs in. No app adds a
+   second half to an invitation made after 2027-03-01, so from 2027-05-30,
+   when the last one it could still add one to expires, none of this is
+   left;
+   and
    who wrote what — updates, snapshots, comments and
    public links stay Ed25519, so someone who holds a key but may not write
    could, with the server, pass off writing as a writer's. The hybrid

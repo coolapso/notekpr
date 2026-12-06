@@ -379,8 +379,8 @@ opening.
 * **Hybrid signatures (#79).** Wherever a signature decides who gets a
   key, a second field may carry an ML-DSA-87 signature by the account's
   ML-DSA key over the same statement (`pq_signature`, 4,627 bytes; hedged,
-  empty context): the membership log (§5.2) and note-key grants (§5.1). One
-  rule: if the verifier
+  empty context): the membership log (§5.2), note-key grants (§5.1),
+  invitations and their acceptances (§5.6). One rule: if the verifier
   knows the signer's ML-DSA key, the signature counts only with both
   halves; if it doesn't, Ed25519 alone, as before. What changes from place
   to place is how the verifier knows the key: the vault's membership log
@@ -783,9 +783,10 @@ join without one (they're the person's).
 
 | Endpoint | Role |
 |---|---|
-| `POST /vaults/{v}/invitations` `CreateInvitationRequest {id, object_id?, user_id? \| email?, role, created_at, signature, with_comments?}` | owner; never in quick notes (`400`). `object_id`: to one of its notes, whose sharing has started (a fresh key, §5.1; `409` otherwise), as `editor` or `viewer`; else to the vault, as `admin`, `editor` or `viewer` (never `owner`: owners are made from members, `400`). Whom: `user_id`, someone the caller may look up (`GET /users/{id}`; anyone else `404`, one's own agents `400`: they join directly), or `email`, anyone's address (lowercased, trimmed). The answer is the same whether an address has an account or not; someone named by account who is in already is refused (`409`). `id` is the app's (`random_id`), `created_at` its time (ms, within a day of the server's), `signature` the caller's (below); `with_comments` (notes only): the note's comments so far go with it. An open invitation to the same vault or note for the same account or address is refused (`409`: cancel it first). At most `invitations_pending` of the caller's wait at once and `invitations_per_day` go out a day (§9; `403 limit_reached`). `201 SentInvitation` |
-| `GET /invitations` | `InvitationsResponse {received, sent}`: invitations to the caller (by account, or by their e-mail address) not answered yet, and those they accepted that wait to be done — `ReceivedInvitation {id, vault_id, object_id?, from, user_id? \| email?, role, created_at, expires_at, signature, accepted, with_comments}`, `from` being who invited them with their account key (without their address for a note) —; and those to the vaults the caller owns and their notes, by any owner — `SentInvitation {id, vault_id, object_id?, user? \| email?, role, invited_by, created_at, expires_at, signature, accepted?, with_comments}`, `accepted` (`{user, accepted_at, signature}`, with their account key) once they accepted. Agents get both empty |
-| `POST /invitations/{id}/accept {signature}` | the person it is for (`404` for anyone else): their signature on accepting (below), checked with their account key (`409` before they have one). It waits `invitation_days` again, for an owner's app. Someone who has access already just ends it |
+| `POST /vaults/{v}/invitations` `CreateInvitationRequest {id, object_id?, user_id? \| email?, role, created_at, signature, with_comments?, pq_signature?}` | owner; never in quick notes (`400`). `object_id`: to one of its notes, whose sharing has started (a fresh key, §5.1; `409` otherwise), as `editor` or `viewer`; else to the vault, as `admin`, `editor` or `viewer` (never `owner`: owners are made from members, `400`). Whom: `user_id`, someone the caller may look up (`GET /users/{id}`; anyone else `404`, one's own agents `400`: they join directly), or `email`, anyone's address (lowercased, trimmed). The answer is the same whether an address has an account or not; someone named by account who is in already is refused (`409`). `id` is the app's (`random_id`), `created_at` its time (ms, within a day of the server's), `signature` the caller's (below); `with_comments` (notes only): the note's comments so far go with it. An open invitation to the same vault or note for the same account or address is refused (`409`: cancel it first). At most `invitations_pending` of the caller's wait at once and `invitations_per_day` go out a day (§9; `403 limit_reached`). `201 SentInvitation` |
+| `GET /invitations` | `InvitationsResponse {received, sent}`: invitations to the caller (by account, or by their e-mail address) not answered yet, and those they accepted that wait to be done — `ReceivedInvitation {id, vault_id, object_id?, from, user_id? \| email?, role, created_at, expires_at, signature, accepted, with_comments, pq_signature?, acceptance_pq}`, `from` being who invited them with their account key (without their address for a note) —; and those to the vaults the caller owns and their notes, by any owner — `SentInvitation {id, vault_id, object_id?, user? \| email?, role, invited_by, created_at, expires_at, signature, accepted?, with_comments, pq_signature?}`, `accepted` (`{user, accepted_at, signature, pq_signature?}`, with their account key) once they accepted; `acceptance_pq`: the caller's acceptance has its second half. Agents get both empty |
+| `POST /invitations/{id}/accept {signature, pq_signature?}` | the person it is for (`404` for anyone else): their signature on accepting (below), checked with their account key (`409` before they have one). It waits `invitation_days` again, for an owner's app. Someone who has access already just ends it |
+| `PUT /invitations/{id}/pq-signature {pq_signature}` | the second half (#79) of the caller's own signature on one made before: its inviter's, while it is open; or the acceptance's, by whoever accepted it, while it waits for an owner's app (`404` for anyone else, or one ended or expired). Checked over the same statement with the caller's stored keys (`400` otherwise); a half it has already stays |
 | `POST /invitations/{id}/decline` | the person it is for: gone for them — and for the owners it looks unanswered, until it expires; they aren't told. Also takes back an acceptance |
 | `DELETE /vaults/{v}/invitations/{id}` | owner: cancel it |
 
@@ -798,17 +799,26 @@ of thing, as what.
 user_id | address, role, "with comments" | "", created_at:i64be])` with their
 account key; the person accepting signs `statement("notekpr/v1/sig/invitation-accept",
 [the same fields…, created_at:i64be, user_id])`, `user_id` being theirs
-(`crates/core/src/invitation.rs`). The server checks both with the keys it
-has, to keep out what can't be used. An owner's app adds someone who
+(`crates/core/src/invitation.rs`). Both may carry a second half,
+`pq_signature`: ML-DSA-87 by the signer's account key over the same
+statement (§4.1, #79), which apps add once the server takes hybrid
+signatures. The server checks each with the keys it has (a second half from
+someone who hasn't published their post-quantum keys is refused), to keep
+out what can't be used. An owner's app adds someone who
 accepted (`invitation::check_accepted`) only on the vault's log as fetched
 and verified just now, and only if:
 
 * the invitation is signed with the key the log pinned for its inviter,
-  who is an owner in it now;
+  who is an owner in it now — with both halves where the log has the
+  inviter's post-quantum keys;
 * it is at most 90 days old (`created_at`), whatever the server says of
   its expiry;
 * whoever accepted is the account it named (one invited by account), their
-  account key verifies, and so does their acceptance with it;
+  account key verifies, and so does their acceptance with it — with both
+  halves, checked with their post-quantum keys (the log's for them, or the
+  server's checked as before sealing, §4.1), which the entry that adds them
+  then lists; once the server takes hybrid signatures, nobody is added
+  without them;
 * that key is the one the app pinned for them, if it pinned one: otherwise
   the owner compares fingerprints first (the apps show it), and only then
   is it added.
@@ -823,7 +833,21 @@ with a grant signature, §5.1) to it and signs them into the membership log
 `with_comments`, it then carries the comments so far (§6.1). Apps of the
 person invited check an invitation's signature with its inviter's key (and
 the one they pinned for them, if any) before offering to accept it, and
-pin it on accepting.
+pin it on accepting; a second half it carries must verify with the
+inviter's post-quantum keys where they pinned them (one it lacks is still
+taken, #84). The apps of whoever signed an invitation or an acceptance
+from before add its second half (`PUT …/pq-signature`) once the server
+takes hybrid signatures — an inviter's before it writes its own keys into
+a log —, since owners' apps need both from then on: only to those made
+before one of the person's apps first saw the server take them
+(`hybrid_seen_at` in the synced settings, the earliest any copy says, and
+a browser's own note of it), and never to one made after 2027-03-01: a
+server can hide the settings that say when, and the backfill ends then
+whatever they say.
+Theirs from since have both halves already, so one without isn't theirs:
+signing it would complete someone else's forgery. Those from before are at
+most 90 days old, so this ends with them. Accepting with both halves, an
+app publishes its own post-quantum keys first.
 
 **Live.** `user_event invitations_changed` (§7) goes to the person an
 invitation is for (when it comes, is cancelled or done; for an address,

@@ -6105,12 +6105,15 @@ async fn sharing_is_by_invitation() {
     assert_eq!(r.from.id, alice.id);
     assert_eq!(r.from.email.as_deref(), Some("alice@example.com"));
     assert!(!r.accepted);
-    assert_eq!(r.verified_inviter(), Some(alice.account.public()));
+    assert_eq!(r.verified_inviter(None), Some(alice.account.public()));
     // Carol isn't invited: nothing, and she can't answer for Bob.
     assert!(list(&carol).await.received.is_empty());
     let sig = invitation::sign_acceptance(&carol.account, &r.terms().unwrap(), &carol.id);
     let accept_path = format!("/invitations/{}/accept", to_bob.id);
-    let body = AcceptInvitationRequest { signature: sig };
+    let body = AcceptInvitationRequest {
+        signature: sig,
+        pq_signature: None,
+    };
     assert_eq!(
         carol
             .api
@@ -6199,7 +6202,10 @@ async fn sharing_is_by_invitation() {
         invitation::sign_acceptance(&bob.account, &r.terms().unwrap(), &carol.id),
         vec![0; 64],
     ] {
-        let body = AcceptInvitationRequest { signature: forged };
+        let body = AcceptInvitationRequest {
+            signature: forged,
+            pq_signature: None,
+        };
         assert_eq!(bob.api.status(Method::POST, &path, Some(&body)).await, 400);
     }
     bob.accept(&inv.id).await.unwrap();
@@ -6216,9 +6222,11 @@ async fn sharing_is_by_invitation() {
     assert_eq!(key, bob.account.public());
     assert!(invitation::verify_acceptance(
         &key,
+        None,
         &accepted.terms().unwrap(),
         &bob.id,
-        &a.signature
+        &a.signature,
+        None,
     ));
     assert!(list(&bob).await.received[0].accepted);
     // Added as invited, by its id: not as another role, not someone else.
@@ -6281,6 +6289,7 @@ async fn sharing_is_by_invitation() {
             created_at,
             signature,
             with_comments: false,
+            pq_signature: None,
         }
     };
     let invitations = format!("/vaults/{v}/invitations");
@@ -6337,6 +6346,7 @@ async fn sharing_is_by_invitation() {
                     created_at,
                     signature,
                     with_comments: false,
+                    pq_signature: None,
                 }),
             )
             .await

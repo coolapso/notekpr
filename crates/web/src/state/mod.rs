@@ -605,6 +605,11 @@ pub struct Prefs {
     /// (`notekpr_sync::pq::server_takes_hybrid`). Never unset.
     #[serde(default)]
     pub hybrid_seen: bool,
+    /// When one of them first saw it (ms; 0: not yet): only invitations and
+    /// acceptances made before get their second half added
+    /// (`invitations::add_pq_halves`). The earliest any copy says.
+    #[serde(default)]
+    pub hybrid_seen_at: i64,
     /// Goes up with every save. Inside the encryption, so the server can't
     /// change it: an older copy it hands out (e.g. one without a pin) is
     /// noticed and not used [W-M10].

@@ -1105,6 +1105,9 @@ pub struct CreateInvitationRequest {
     /// that adds the person carries them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub with_comments: bool,
+    /// The signature's ML-DSA-87 half (#79, `invitation::sign_hybrid`).
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<Vec<u8>>,
 }
 
 /// Someone accepted an invitation: who, and their signature on accepting
@@ -1116,6 +1119,9 @@ pub struct InvitationAcceptance {
     pub accepted_at: i64,
     #[serde(with = "b64")]
     pub signature: Vec<u8>,
+    /// Its ML-DSA-87 half (#79), if it has one yet.
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<Vec<u8>>,
 }
 
 /// An invitation to a vault the caller owns (or to one of its notes), as
@@ -1145,6 +1151,11 @@ pub struct SentInvitation {
     /// As signed: the note's comments so far go with it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub with_comments: bool,
+    /// The invitation's ML-DSA-87 half (#79), if it has one yet: its
+    /// inviter's app adds it to one from before
+    /// (`PUT /invitations/{id}/pq-signature`).
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<Vec<u8>>,
 }
 
 /// An invitation to the caller. It can't name the vault or the note: their
@@ -1174,6 +1185,14 @@ pub struct ReceivedInvitation {
     /// As signed (the note's comments so far go with it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub with_comments: bool,
+    /// The invitation's ML-DSA-87 half (#79), if it has one.
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<Vec<u8>>,
+    /// Accepted, and the acceptance has its ML-DSA-87 half (#79): an
+    /// owner's app needs both, so the person's app adds it to one from
+    /// before (`PUT /invitations/{id}/pq-signature`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acceptance_pq: bool,
 }
 
 /// `GET /invitations`.
@@ -1192,6 +1211,18 @@ pub struct InvitationsResponse {
 pub struct AcceptInvitationRequest {
     #[serde(with = "b64")]
     pub signature: Vec<u8>,
+    /// Its ML-DSA-87 half (#79).
+    #[serde(default, with = "b64::opt", skip_serializing_if = "Option::is_none")]
+    pub pq_signature: Option<Vec<u8>>,
+}
+
+/// `PUT /invitations/{id}/pq-signature` (#79): the ML-DSA-87 half of one's
+/// own invitation (its inviter) or acceptance (who accepted it), made
+/// before: over the same statement, with the account's stored keys.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct InvitationPqSignature {
+    #[serde(with = "b64")]
+    pub pq_signature: Vec<u8>,
 }
 
 // ---------------------------------------------------------------- public links

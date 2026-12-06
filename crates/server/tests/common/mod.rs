@@ -531,6 +531,7 @@ impl User {
                     created_at,
                     signature,
                     with_comments: false,
+                    pq_signature: None,
                 }),
             )
             .await
@@ -982,7 +983,10 @@ pub async fn accept_as(
     api.call(
         reqwest::Method::POST,
         &format!("/invitations/{id}/accept"),
-        Some(&AcceptInvitationRequest { signature }),
+        Some(&AcceptInvitationRequest {
+            signature,
+            pq_signature: None,
+        }),
     )
     .await
 }

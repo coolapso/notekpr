@@ -31,6 +31,10 @@ pub struct Invitation {
     pub accepted_at: Option<i64>,
     pub acceptance: Option<Vec<u8>>,
     pub with_comments: bool,
+    /// The invitation's ML-DSA-87 half (#79).
+    pub pq_signature: Option<Vec<u8>>,
+    /// The acceptance's ML-DSA-87 half (#79).
+    pub pq_acceptance: Option<Vec<u8>>,
 }
 
 fn row(r: &sqlx::sqlite::SqliteRow) -> Invitation {
@@ -51,6 +55,8 @@ fn row(r: &sqlx::sqlite::SqliteRow) -> Invitation {
         accepted_at: r.get("accepted_at"),
         acceptance: r.get("acceptance"),
         with_comments: r.get("with_comments"),
+        pq_signature: r.get("pq_signature"),
+        pq_acceptance: r.get("pq_acceptance"),
     }
 }
 
@@ -58,8 +64,8 @@ fn row(r: &sqlx::sqlite::SqliteRow) -> Invitation {
 pub async fn insert(db: impl SqliteExecutor<'_>, i: &Invitation) -> AppResult<bool> {
     let done = sqlx::query(
         "INSERT INTO invitations (id, vault_id, object_id, invited_by, user_id, email, role,
-             created_at, signature, sent_at, expires_at, with_comments)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
+             created_at, signature, sent_at, expires_at, with_comments, pq_signature)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
     )
     .bind(&i.id)
     .bind(&i.vault_id)
@@ -73,6 +79,7 @@ pub async fn insert(db: impl SqliteExecutor<'_>, i: &Invitation) -> AppResult<bo
     .bind(i.sent_at)
     .bind(i.expires_at)
     .bind(i.with_comments)
+    .bind(&i.pq_signature)
     .execute(db)
     .await?;
     Ok(done.rows_affected() == 1)
@@ -82,7 +89,7 @@ pub async fn get(db: impl SqliteExecutor<'_>, id: &str) -> AppResult<Option<Invi
     Ok(sqlx::query(
         "SELECT id, vault_id, object_id, invited_by, user_id, email, role, created_at,
                 signature, sent_at, expires_at, state, accepted_by, accepted_at, acceptance,
-                with_comments
+                with_comments, pq_signature, pq_acceptance
          FROM invitations WHERE id = ?",
     )
     .bind(id)
@@ -147,7 +154,7 @@ pub async fn received(
     Ok(sqlx::query(
         "SELECT id, vault_id, object_id, invited_by, user_id, email, role, created_at,
                 signature, sent_at, expires_at, state, accepted_by, accepted_at, acceptance,
-                with_comments
+                with_comments, pq_signature, pq_acceptance
          FROM invitations
          WHERE expires_at > ?3 AND (
              (state = 'pending' AND (user_id = ?1 OR (user_id IS NULL AND ?2 IS NOT NULL AND email = ?2)))
@@ -173,7 +180,7 @@ pub async fn sent(
     Ok(sqlx::query(
         "SELECT id, vault_id, object_id, invited_by, user_id, email, role, created_at,
                 signature, sent_at, expires_at, state, accepted_by, accepted_at, acceptance,
-                with_comments
+                with_comments, pq_signature, pq_acceptance
          FROM invitations
          WHERE state <> 'ended' AND expires_at > ?2
            AND vault_id IN (SELECT vault_id FROM vault_members WHERE user_id = ?1 AND role = 'owner')
@@ -190,17 +197,19 @@ pub async fn sent(
 
 /// Someone accepted (`signature`: theirs); it now waits `until` for an
 /// owner's app.
+#[allow(clippy::too_many_arguments)]
 pub async fn accept(
     db: impl SqliteExecutor<'_>,
     id: &str,
     user_id: &str,
     signature: &[u8],
+    pq_signature: Option<&[u8]>,
     now: i64,
     until: i64,
 ) -> AppResult<u64> {
     Ok(sqlx::query(
         "UPDATE invitations SET state = 'accepted', accepted_by = ?2, accepted_at = ?3,
-             acceptance = ?4, expires_at = ?5
+             acceptance = ?4, expires_at = ?5, pq_acceptance = ?6
          WHERE id = ?1 AND state = 'pending'",
     )
     .bind(id)
@@ -208,9 +217,50 @@ pub async fn accept(
     .bind(now)
     .bind(signature)
     .bind(until)
+    .bind(pq_signature)
     .execute(db)
     .await?
     .rows_affected())
+}
+
+/// Add the ML-DSA-87 half of an open invitation's signature (#79), if it
+/// has none. Whether it was added.
+pub async fn set_pq_signature(
+    db: impl SqliteExecutor<'_>,
+    id: &str,
+    pq_signature: &[u8],
+) -> AppResult<bool> {
+    Ok(sqlx::query(
+        "UPDATE invitations SET pq_signature = ?2
+         WHERE id = ?1 AND state <> 'ended' AND pq_signature IS NULL",
+    )
+    .bind(id)
+    .bind(pq_signature)
+    .execute(db)
+    .await?
+    .rows_affected()
+        == 1)
+}
+
+/// Add the ML-DSA-87 half of an acceptance by `user_id` (#79), if it has
+/// none. Whether it was added.
+pub async fn set_pq_acceptance(
+    db: impl SqliteExecutor<'_>,
+    id: &str,
+    user_id: &str,
+    pq_signature: &[u8],
+) -> AppResult<bool> {
+    Ok(sqlx::query(
+        "UPDATE invitations SET pq_acceptance = ?3
+         WHERE id = ?1 AND state = 'accepted' AND accepted_by = ?2 AND pq_acceptance IS NULL",
+    )
+    .bind(id)
+    .bind(user_id)
+    .bind(pq_signature)
+    .execute(db)
+    .await?
+    .rows_affected()
+        == 1)
 }
 
 /// Declined (or an acceptance taken back): it looks unanswered to the
@@ -218,7 +268,7 @@ pub async fn accept(
 pub async fn decline(db: impl SqliteExecutor<'_>, id: &str) -> AppResult<u64> {
     Ok(sqlx::query(
         "UPDATE invitations SET state = 'declined', accepted_by = NULL, accepted_at = NULL,
-             acceptance = NULL
+             acceptance = NULL, pq_acceptance = NULL
          WHERE id = ? AND state IN ('pending', 'accepted')",
     )
     .bind(id)
@@ -230,7 +280,7 @@ pub async fn decline(db: impl SqliteExecutor<'_>, id: &str) -> AppResult<u64> {
 /// Cancelled or done: its address is forgotten.
 pub async fn end(db: impl SqliteExecutor<'_>, id: &str) -> AppResult<u64> {
     Ok(sqlx::query(
-        "UPDATE invitations SET state = 'ended', email = NULL, acceptance = NULL
+        "UPDATE invitations SET state = 'ended', email = NULL, acceptance = NULL, pq_acceptance = NULL
          WHERE id = ? AND state <> 'ended'",
     )
     .bind(id)
@@ -295,7 +345,7 @@ pub async fn end_by(
     inviter: &str,
 ) -> AppResult<Vec<(Option<String>, Option<String>)>> {
     let rows = sqlx::query(
-        "UPDATE invitations SET state = 'ended', email = NULL, acceptance = NULL
+        "UPDATE invitations SET state = 'ended', email = NULL, acceptance = NULL, pq_acceptance = NULL
          WHERE vault_id = ? AND invited_by = ? AND state <> 'ended'
          RETURNING user_id, accepted_by",
     )
@@ -313,7 +363,7 @@ pub async fn end_by(
 /// daily limit counts any more.
 pub async fn expire(db: &crate::db::Db, now: i64) -> AppResult<u64> {
     sqlx::query(
-        "UPDATE invitations SET state = 'ended', email = NULL, acceptance = NULL
+        "UPDATE invitations SET state = 'ended', email = NULL, acceptance = NULL, pq_acceptance = NULL
          WHERE expires_at <= ? AND state <> 'ended'",
     )
     .bind(now)

@@ -188,7 +188,7 @@ fn InvitationBanners() -> impl IntoView {
                 // them, if any): otherwise it can only be declined.
                 let genuine = step(|c| {
                     let pinned = c.prefs.pins.get(&inv.from.id).cloned();
-                    inv.verified_inviter()
+                    inv.verified_inviter(None)
                         .is_some_and(|k| pinned.is_none_or(|p| p == k.fingerprint()))
                 });
                 let mail = inv

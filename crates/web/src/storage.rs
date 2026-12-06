@@ -313,6 +313,20 @@ pub fn set_new_keys(user_id: &str, vault_id: &str, keys: &[NewKey], adopted: &[S
 
 /// Delete everything stored for a user in this browser: device key, unsent
 /// changes, sync positions, last location (and the session token).
+/// When this browser first saw the user's server take hybrid signatures
+/// (#79, ms), kept beside the synced settings (`state::pq::hybrid_seen_at`).
+pub fn hybrid_seen_at(user_id: &str) -> Option<i64> {
+    get(local(), &hybrid_seen_key(user_id))?.parse().ok()
+}
+
+pub fn set_hybrid_seen_at(user_id: &str, at: i64) {
+    set(local(), &hybrid_seen_key(user_id), &at.to_string());
+}
+
+fn hybrid_seen_key(user_id: &str) -> String {
+    format!("notekpr.hybrid_seen.{user_id}")
+}
+
 pub fn forget_user(user_id: &str) {
     clear_token();
     clear_pending_recovery(user_id);
@@ -323,6 +337,7 @@ pub fn forget_user(user_id: &str) {
         format!("notekpr.last.{user_id}"),
         offline_flag(user_id),
         offline_data_key(user_id),
+        hybrid_seen_key(user_id),
     ];
     let prefixes = [
         format!("notekpr.pending.{user_id}."),

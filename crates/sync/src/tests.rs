@@ -685,6 +685,34 @@ mod invitations {
     use notekpr_core::invitation::{Invitee, NotAdded};
     use notekpr_core::keys::AccountSecret;
 
+    /// One's own invitations from before get their second half only if
+    /// made before one's apps first saw hybrid signatures, never if after
+    /// the fixed day, whatever the settings (which a server can hide) say,
+    /// and only while still fresh: none from 2027-05-30 (#79).
+    #[test]
+    fn the_backfill_ends_on_a_fixed_day() {
+        use members::{BACKFILL_UNTIL, backfills};
+        use notekpr_core::invitation::MAX_AGE_MS;
+        let day = 24 * 3600 * 1000;
+        let seen = BACKFILL_UNTIL - 30 * day;
+        let now = seen + day;
+        assert!(backfills(seen, now, seen - 1));
+        assert!(!backfills(seen, now, seen), "made since: not ours");
+        assert!(!backfills(0, now, seen - 1), "no app saw them: nothing");
+        assert!(!backfills(seen, now, now - MAX_AGE_MS - 1), "too old");
+        assert!(!backfills(seen, now, i64::MIN), "from the dawn of time");
+        // Settings saying "first" is later can't move the fixed day.
+        let later = BACKFILL_UNTIL + 10 * day;
+        assert!(backfills(later, later, BACKFILL_UNTIL - 1));
+        assert!(!backfills(later, later, BACKFILL_UNTIL));
+        // From 2027-05-30, nothing at all.
+        let end = BACKFILL_UNTIL + MAX_AGE_MS;
+        assert_eq!(end, 1_811_635_200_000, "2027-05-30");
+        for created_at in [i64::MIN, 0, BACKFILL_UNTIL - 1] {
+            assert!(!backfills(i64::MAX, end + 1, created_at));
+        }
+    }
+
     fn public(id: &str, a: &AccountSecret) -> PublicUser {
         PublicUser {
             id: id.into(),
@@ -700,17 +728,23 @@ mod invitations {
         }
     }
 
-    /// Alice's new vault, its log verified; an invitation to Bob by
-    /// address, accepted by him as his app does.
-    fn setup(
-        object: Option<&str>,
-    ) -> (
+    type Setup = (
         AccountSecret,
         AccountSecret,
         VaultKeyring,
         MemberLog,
         SentInvitation,
-    ) {
+    );
+
+    /// Alice's new vault, its log verified; an invitation to Bob by
+    /// address, accepted by him as his app does.
+    fn setup(object: Option<&str>) -> Setup {
+        setup_with(object, false)
+    }
+
+    /// [`setup`], with both halves everywhere when `hybrid` (#79): Alice's
+    /// keys in the log, the invitation's and the acceptance's second halves.
+    fn setup_with(object: Option<&str>, hybrid: bool) -> Setup {
         let (alice, bob) = (AccountSecret::generate(), AccountSecret::generate());
         let (req, ring) = notekpr_core::engine::new_vault(
             &alice,
@@ -718,7 +752,7 @@ mod invitations {
             &notekpr_core::engine::VaultMeta::named("Family"),
             1,
             &notekpr_core::engine::KemKeys::none(),
-            false,
+            hybrid,
         )
         .unwrap();
         let entries = vec![req.log_entry.unwrap(), req.signed_from_start.unwrap()];
@@ -732,6 +766,7 @@ mod invitations {
             Role::Editor,
             object.is_some(),
             notekpr_core::now_ms(),
+            hybrid,
         )
         .unwrap();
         assert_eq!(sent.email.as_deref(), Some("bob@example.com"));
@@ -749,11 +784,14 @@ mod invitations {
             signature: sent.signature.clone(),
             accepted: false,
             with_comments: sent.with_comments,
+            pq_signature: sent.pq_signature.clone(),
+            acceptance_pq: false,
         };
         // A pinned key other than the inviter's: not offered.
         let other = AccountSecret::generate().public().fingerprint();
-        assert!(members::acceptance(&bob, "bob", &received, Some(&other)).is_none());
-        let signature = members::acceptance(&bob, "bob", &received, None).unwrap();
+        assert!(members::acceptance(&bob, "bob", &received, Some(&other), None, hybrid).is_none());
+        let (signature, pq_signature) =
+            members::acceptance(&bob, "bob", &received, None, None, hybrid).unwrap();
         let inv = SentInvitation {
             id: sent.id,
             vault_id: req.id.clone(),
@@ -769,8 +807,10 @@ mod invitations {
                 user: public("bob", &bob),
                 accepted_at: sent.created_at,
                 signature,
+                pq_signature,
             }),
             with_comments: sent.with_comments,
+            pq_signature: sent.pq_signature,
         };
         (alice, bob, ring, log, inv)
     }
@@ -860,7 +900,7 @@ mod invitations {
     fn whoever_the_log_has_keys_for_is_added_only_with_those() {
         use notekpr_core::engine::KemKeys;
         use notekpr_core::memberlog::{LogBody, LogMember};
-        let (alice, bob, ring, mut log, inv) = setup(None);
+        let (alice, bob, ring, mut log, inv) = setup_with(None, true);
         let share = log
             .next(
                 &alice,
@@ -885,9 +925,11 @@ mod invitations {
             complete(&KemKeys::none()).unwrap_err(),
             NotCompleted::NoPqKeys
         );
+        // Others: their acceptance doesn't check out with them, nor would
+        // they be the ones listed.
         let mut others = KemKeys::none();
         others.insert_pq("bob", AccountSecret::generate().pq_public());
-        assert_eq!(complete(&others).unwrap_err(), NotCompleted::NoPqKeys);
+        assert!(complete(&others).is_err());
         let mut theirs = KemKeys::none();
         theirs.insert_pq("bob", bob.pq_public());
         let (done, ..) = complete(&theirs).unwrap();
@@ -909,22 +951,9 @@ mod invitations {
     #[test]
     fn a_log_with_keys_gets_nothing_for_a_server_without_hybrid_signatures() {
         use notekpr_core::engine::KemKeys;
-        use notekpr_core::memberlog::{LogBody, LogMember};
-        let (alice, bob, ring, mut log, inv) = setup(None);
-        assert!(!log.has_pq() && log.sendable(false));
-        let own = log
-            .next(
-                &alice,
-                "alice",
-                &inv.vault_id,
-                LogBody::PqKeys {
-                    member: LogMember::new("alice", Role::Owner, &alice.public())
-                        .with_pq(Some(alice.pq_public())),
-                },
-                2,
-            )
-            .unwrap();
-        log.accept(own).unwrap();
+        let (_, _, _, old, _) = setup(None);
+        assert!(!old.has_pq() && old.sendable(false));
+        let (alice, bob, ring, log, inv) = setup_with(None, true);
         assert!(log.has_pq());
         assert!(!log.sendable(false) && log.sendable(true));
         let mut theirs = KemKeys::none();
@@ -937,6 +966,72 @@ mod invitations {
         };
         assert_eq!(complete(false).unwrap_err(), NotCompleted::NoPqKeys);
         assert!(complete(true).is_ok());
+    }
+
+    /// With both halves (#79): whoever accepted is added with their keys,
+    /// the invitation and the acceptance checked whole; an acceptance from
+    /// before, without its second half, waits for it.
+    #[test]
+    fn an_invitation_with_both_halves_is_completed_with_the_persons_keys() {
+        use notekpr_core::engine::KemKeys;
+        use notekpr_core::memberlog::LogBody;
+        let (alice, bob, ring, log, inv) = setup_with(None, true);
+        assert!(inv.pq_signature.is_some());
+        assert!(inv.accepted.as_ref().unwrap().pq_signature.is_some());
+        let mut kem = KemKeys::none();
+        kem.insert_pq("bob", bob.pq_public());
+        let now = notekpr_core::now_ms();
+        let complete = |inv: &SentInvitation| {
+            members::completion(
+                &log, &alice, "alice", &ring, None, inv, None, &kem, true, now,
+            )
+        };
+        let (done, ..) = complete(&inv).unwrap();
+        let Completion::Member(req) = done else {
+            panic!("a member")
+        };
+        let entry = req.log_entry.unwrap();
+        assert!(entry.pq_signature.is_some());
+        match entry.body {
+            LogBody::Add { member } => assert_eq!(member.pq, Some(bob.pq_public())),
+            other => panic!("expected add, got {other:?}"),
+        }
+        let mut before = inv.clone();
+        before.accepted.as_mut().unwrap().pq_signature = None;
+        assert_eq!(
+            complete(&before).unwrap_err(),
+            NotCompleted::Refused(NotAdded::BadAcceptance)
+        );
+        // Its second half added (`acceptance_pq_signature`): completed.
+        let received = ReceivedInvitation {
+            id: inv.id.clone(),
+            vault_id: inv.vault_id.clone(),
+            object_id: None,
+            from: public("alice", &alice),
+            user_id: None,
+            email: inv.email.clone(),
+            role: inv.role.clone(),
+            created_at: inv.created_at,
+            expires_at: inv.expires_at,
+            signature: inv.signature.clone(),
+            accepted: true,
+            with_comments: false,
+            pq_signature: inv.pq_signature.clone(),
+            acceptance_pq: false,
+        };
+        before.accepted.as_mut().unwrap().pq_signature =
+            members::acceptance_pq_signature(&bob, "bob", &received);
+        assert!(complete(&before).is_ok());
+        // And an invitation from before, without its second half: once its
+        // inviter's app adds it.
+        let mut old = inv.clone();
+        old.pq_signature = None;
+        assert_eq!(
+            complete(&old).unwrap_err(),
+            NotCompleted::Refused(NotAdded::BadSignature)
+        );
+        old.pq_signature = members::invitation_pq_signature(&alice, &old);
+        assert!(complete(&old).is_ok());
     }
 
     #[test]

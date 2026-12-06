@@ -454,6 +454,7 @@ pub async fn invited_and_accepted(
         role,
         false,
         notekpr_core::now_ms(),
+        false,
     )
     .unwrap();
     let sent: SentInvitation = owner

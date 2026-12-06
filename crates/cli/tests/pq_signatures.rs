@@ -139,7 +139,51 @@ async fn a_member_without_keys_is_made_an_owner_only_once_they_have_them() {
     req.signed_from_start = None;
     let info: VaultInfo = alice.api.post("/vaults", &req).await.unwrap();
     let vid = info.id.clone();
-    let (invited, bob_user) = invited_and_accepted(&alice, &vid, None, &bob, Role::Editor).await;
+    // Invited, and accepted as Bob's app from before does: Ed25519 alone.
+    let address = format!("bob@{DEV_EMAIL_DOMAIN}");
+    let req = notekpr_sync::members::invitation(
+        alice.account(),
+        &alice.user_id,
+        &vid,
+        None,
+        notekpr_core::invitation::Invitee::Email(&address),
+        Role::Editor,
+        false,
+        notekpr_core::now_ms(),
+        false,
+    )
+    .unwrap();
+    let sent: SentInvitation = alice
+        .api
+        .post(&format!("/vaults/{vid}/invitations"), &req)
+        .await
+        .unwrap();
+    let list: InvitationsResponse = bob.api.get("/invitations").await.unwrap();
+    let received = list.received.iter().find(|i| i.id == sent.id).unwrap();
+    let signature = notekpr_core::invitation::sign_acceptance(
+        &b.account,
+        &received.terms().unwrap(),
+        &bob.user_id,
+    );
+    bob.api
+        .post::<_, ()>(
+            &format!("/invitations/{}/accept", sent.id),
+            &AcceptInvitationRequest {
+                signature,
+                pq_signature: None,
+            },
+        )
+        .await
+        .unwrap();
+    let list: InvitationsResponse = alice.api.get("/invitations").await.unwrap();
+    let bob_user = list
+        .sent
+        .iter()
+        .find(|i| i.id == sent.id)
+        .and_then(|i| i.accepted.clone())
+        .unwrap()
+        .user;
+    let invited = sent.id.clone();
     let _: MemberInfo = alice
         .api
         .post(
@@ -271,4 +315,64 @@ async fn a_shared_notes_proof_with_other_keys_than_pinned_is_refused() {
     assert!(note_shares::read_shared(&rita, "Trip").await.is_err());
     let list = note_shares::shared_with_me(&rita).await.unwrap();
     assert_eq!(list[0].title, "(key not available yet)");
+}
+
+/// Our invitations' second halves are added only to those made before one
+/// of our apps first saw the server take hybrid signatures: one without its
+/// second half from since isn't ours (the server's word, once it can forge
+/// Ed25519), and signing it would complete the forgery.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_invitations_from_before_get_their_second_half() {
+    use notekpr_cli::invitations;
+    let srv = start().await;
+    let alice = login(&srv, "alice").await;
+    login(&srv, "bob").await;
+    let v = manage::create_vault(&alice, "Family").await.unwrap();
+    let vid = v.replica.id.clone();
+    // An invitation signed with Ed25519 alone (as a forgery would be).
+    let address = format!("bob@{DEV_EMAIL_DOMAIN}");
+    let req = notekpr_sync::members::invitation(
+        alice.account(),
+        &alice.user_id,
+        &vid,
+        None,
+        notekpr_core::invitation::Invitee::Email(&address),
+        Role::Editor,
+        false,
+        notekpr_core::now_ms(),
+        false,
+    )
+    .unwrap();
+    let sent: SentInvitation = alice
+        .api
+        .post(&format!("/vaults/{vid}/invitations"), &req)
+        .await
+        .unwrap();
+    let seen_at = |at: i64| {
+        alice
+            .profiles
+            .update(|p| {
+                p.hybrid_seen_at = at;
+                p.synced_trust.hybrid_seen_at = at;
+            })
+            .unwrap();
+    };
+    let half = || async {
+        let list: InvitationsResponse = alice.api.get("/invitations").await.unwrap();
+        list.sent
+            .iter()
+            .find(|i| i.id == sent.id)
+            .unwrap()
+            .pq_signature
+            .clone()
+    };
+    // Made after our apps saw them: left alone.
+    seen_at(sent.created_at - 1);
+    let list = invitations::list(&alice).await.unwrap();
+    assert!(!invitations::add_pq_halves(&alice, &list).await.unwrap());
+    assert!(half().await.is_none());
+    // Made before: ours, signed.
+    seen_at(sent.created_at + 1);
+    assert!(invitations::add_pq_halves(&alice, &list).await.unwrap());
+    assert!(half().await.is_some());
 }

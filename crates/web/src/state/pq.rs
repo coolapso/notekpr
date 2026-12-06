@@ -64,9 +64,31 @@ pub(crate) fn takes_hybrid(c: &mut Core) -> Result<bool, String> {
     })?;
     if seen && !c.prefs.hybrid_seen {
         c.prefs.hybrid_seen = true;
+        if c.prefs.hybrid_seen_at == 0 {
+            c.prefs.hybrid_seen_at = js_sys::Date::now() as i64;
+        }
         save_prefs(c);
     }
+    // Noted in this browser too, at once: a save the server refuses, or
+    // older settings it hands over, mustn't make "first" later.
+    if seen {
+        let at = hybrid_seen_at(c);
+        if at > 0 && storage::hybrid_seen_at(&c.user_id) != Some(at) {
+            storage::set_hybrid_seen_at(&c.user_id, at);
+        }
+    }
     Ok(on && kem)
+}
+
+/// When one of the person's apps first saw the server take hybrid
+/// signatures (#79; ms, 0: none has): the earlier of what the synced
+/// settings say and this browser's own note of it.
+pub(crate) fn hybrid_seen_at(c: &Core) -> i64 {
+    let synced = c.prefs.hybrid_seen_at;
+    match storage::hybrid_seen_at(&c.user_id) {
+        Some(here) if here > 0 && (synced == 0 || here < synced) => here,
+        _ => synced,
+    }
 }
 
 /// What checking people's post-quantum keys gave ([`check`]).
@@ -229,6 +251,22 @@ pub(crate) async fn draining_older_server() -> bool {
         Ok(info) => seen && !info.takes_hybrid(),
         Err(_) => false,
     }
+}
+
+/// Someone's post-quantum keys as the server shows them, if they check out
+/// with their account key (as shown, self-signed) and are the ones pinned
+/// for them (#79): what a second half of their signature is checked with.
+/// `None`: not pinned, not shown, or not those.
+pub(crate) async fn pinned_keys(user: &PublicUser) -> Option<notekpr_core::keys::AccountPq> {
+    let pin = step(|c| c.prefs.pq_pins.get(&user.id).cloned())?;
+    let key = user
+        .account_key
+        .as_ref()
+        .filter(|k| k.user_id == user.id)?
+        .verify()
+        .ok()?;
+    let pq = shown_keys(&user.id).await.ok()??.verify(&key).ok()?;
+    (pq.pin() == pin).then_some(pq)
 }
 
 /// After accepting someone's changed account key (they reset their

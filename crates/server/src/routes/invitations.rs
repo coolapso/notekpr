@@ -17,8 +17,8 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use notekpr_core::invitation::{self, CLOCK_SKEW_MS, Invitee, Terms};
 use notekpr_core::protocol::{
-    AcceptInvitationRequest, CreateInvitationRequest, InvitationAcceptance, InvitationsResponse,
-    ReceivedInvitation, Role, SentInvitation, UserDirectory, UserEventKind,
+    AcceptInvitationRequest, CreateInvitationRequest, InvitationAcceptance, InvitationPqSignature,
+    InvitationsResponse, ReceivedInvitation, Role, SentInvitation, UserDirectory, UserEventKind,
 };
 
 use crate::access;
@@ -33,6 +33,16 @@ use crate::routes::users::public_user;
 use crate::state::AppState;
 
 const MAX_SIGNATURE_BYTES: usize = 64;
+
+/// The caller's ML-DSA key as stored, to check the second half of their
+/// signature with (#79): one they send without having published their
+/// post-quantum keys is refused.
+async fn stored_ml_dsa(state: &AppState, user_id: &str) -> AppResult<Vec<u8>> {
+    Ok(repo::users::pq_keys(&state.db, user_id)
+        .await?
+        .ok_or_else(|| bad("publish your post-quantum keys first"))?
+        .ml_dsa_public)
+}
 
 fn terms(i: &Invitation) -> Option<Terms<'_>> {
     Some(Terms {
@@ -90,6 +100,7 @@ async fn sent_view(state: &AppState, i: Invitation) -> AppResult<SentInvitation>
                 user: u,
                 accepted_at: i.accepted_at.unwrap_or_default(),
                 signature: sig.clone(),
+                pq_signature: i.pq_acceptance.clone(),
             })
         }
         _ => None,
@@ -107,6 +118,7 @@ async fn sent_view(state: &AppState, i: Invitation) -> AppResult<SentInvitation>
         signature: i.signature,
         accepted,
         with_comments: i.with_comments,
+        pq_signature: i.pq_signature,
     })
 }
 
@@ -131,6 +143,8 @@ async fn received_view(state: &AppState, i: Invitation) -> AppResult<ReceivedInv
         signature: i.signature,
         accepted: i.state == "accepted",
         with_comments: i.with_comments,
+        acceptance_pq: i.state == "accepted" && i.pq_acceptance.is_some(),
+        pq_signature: i.pq_signature,
     })
 }
 
@@ -231,6 +245,8 @@ pub async fn create(
         accepted_at: None,
         acceptance: None,
         with_comments: req.with_comments,
+        pq_signature: req.pq_signature.clone(),
+        pq_acceptance: None,
     };
     // Signed by the caller, with the key the server has for them (their
     // apps check it again: this only keeps out what can't be used).
@@ -239,8 +255,18 @@ pub async fn create(
         .ok_or_else(|| conflict("set up encryption first"))?
         .verify()
         .map_err(|_| conflict("your account key doesn't verify"))?;
+    let ml_dsa = match &req.pq_signature {
+        Some(_) => Some(stored_ml_dsa(&state, &who.user_id).await?),
+        None => None,
+    };
     if req.signature.len() != MAX_SIGNATURE_BYTES
-        || !invitation::verify(&key, &terms(&row).expect("one of them"), &req.signature)
+        || !invitation::verify(
+            &key,
+            ml_dsa.as_deref(),
+            &terms(&row).expect("one of them"),
+            &req.signature,
+            req.pq_signature.as_deref(),
+        )
     {
         return Err(bad("the invitation's signature doesn't verify"));
     }
@@ -421,8 +447,19 @@ pub async fn accept(
         .verify()
         .map_err(|_| conflict("your account key doesn't verify"))?;
     let t = terms(&i).ok_or_else(|| bad("malformed invitation"))?;
+    let ml_dsa = match &req.pq_signature {
+        Some(_) => Some(stored_ml_dsa(&state, &who.user_id).await?),
+        None => None,
+    };
     if req.signature.len() != MAX_SIGNATURE_BYTES
-        || !invitation::verify_acceptance(&key, &t, &who.user_id, &req.signature)
+        || !invitation::verify_acceptance(
+            &key,
+            ml_dsa.as_deref(),
+            &t,
+            &who.user_id,
+            &req.signature,
+            req.pq_signature.as_deref(),
+        )
     {
         return Err(bad("the acceptance's signature doesn't verify"));
     }
@@ -438,6 +475,7 @@ pub async fn accept(
             &id,
             &who.user_id,
             &req.signature,
+            req.pq_signature.as_deref(),
             now,
             now + state.instance.settings().invitation_ms(),
         )
@@ -459,6 +497,80 @@ pub async fn accept(
     )
     .await;
     notify(&state, &i.vault_id, &[Some(who.user_id.clone())], None).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PUT /invitations/{id}/pq-signature` (#79): the ML-DSA-87 half of the
+/// caller's own signature on an invitation made before — its inviter's, on
+/// one still open; or the acceptance's, by whoever accepted it, while it
+/// waits for an owner's app. Checked over the same statement with the
+/// caller's stored keys; a half it has already stays.
+pub async fn set_pq_signature(
+    State(state): State<AppState>,
+    who: Principal,
+    Path(id): Path<String>,
+    Json(req): Json<InvitationPqSignature>,
+) -> AppResult<StatusCode> {
+    who.require_human()?;
+    let i = repo::invitations::get(&state.db, &id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let now = db::now();
+    if i.state == "ended" || i.expires_at <= now {
+        return Err(AppError::NotFound);
+    }
+    let inviter = i.invited_by == who.user_id;
+    let accepter = i.state == "accepted" && i.accepted_by.as_deref() == Some(who.user_id.as_str());
+    if !inviter && !accepter {
+        return Err(AppError::NotFound);
+    }
+    let key = repo::users::account_key(&state.db, &who.user_id)
+        .await?
+        .ok_or_else(|| conflict("set up encryption first"))?
+        .verify()
+        .map_err(|_| conflict("your account key doesn't verify"))?;
+    let ml_dsa = stored_ml_dsa(&state, &who.user_id).await?;
+    let t = terms(&i).ok_or_else(|| bad("malformed invitation"))?;
+    let ok = if inviter {
+        invitation::verify(
+            &key,
+            Some(&ml_dsa),
+            &t,
+            &i.signature,
+            Some(&req.pq_signature),
+        )
+    } else {
+        let acceptance = i.acceptance.as_deref().unwrap_or_default();
+        invitation::verify_acceptance(
+            &key,
+            Some(&ml_dsa),
+            &t,
+            &who.user_id,
+            acceptance,
+            Some(&req.pq_signature),
+        )
+    };
+    if !ok {
+        return Err(bad("the signature's second half doesn't verify"));
+    }
+    {
+        let _w = state.write_lock.lock().await?;
+        let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+        if inviter {
+            repo::invitations::set_pq_signature(&mut *tx, &id, &req.pq_signature).await?;
+        } else {
+            repo::invitations::set_pq_acceptance(&mut *tx, &id, &who.user_id, &req.pq_signature)
+                .await?;
+        }
+        tx.commit().await?;
+    }
+    notify(
+        &state,
+        &i.vault_id,
+        &[i.user_id.clone(), i.accepted_by.clone()],
+        None,
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -271,6 +271,10 @@ pub(crate) fn routes(state: AppState, mount: Mount) -> Router {
         .route("/vaults/{v}/invitations/{id}", delete(invitations::cancel))
         .route("/invitations", get(invitations::list))
         .route("/invitations/{id}/accept", post(invitations::accept))
+        .route(
+            "/invitations/{id}/pq-signature",
+            put(invitations::set_pq_signature),
+        )
         .route("/invitations/{id}/decline", post(invitations::decline))
         .route("/vaults/{v}/changes", get(sync::changes))
         .route(

@@ -407,3 +407,184 @@ async fn grants_keep_their_second_half() {
         .is_err()
     );
 }
+
+/// Invitations' second halves (#79): checked against the signer's stored
+/// keys as they come, shown to the owners and the person invited, and added
+/// later to ones from before only by whoever signed them.
+#[tokio::test]
+async fn invitations_carry_their_second_halves() {
+    use notekpr_core::invitation::{self, Invitee};
+    use notekpr_core::random_id;
+    let srv = start().await;
+    let mut alice = new_user(&srv.base, "alice").await;
+    let bob = new_user(&srv.base, "bob").await;
+    let carol = new_user(&srv.base, "carol").await;
+    let v = alice.create_vault("Team").await;
+    let address = format!("bob@{DEV_EMAIL_DOMAIN}");
+    let made = |id: &str| {
+        let created_at = notekpr_core::now_ms();
+        let terms = invitation_terms(
+            id,
+            &v,
+            None,
+            &alice.id,
+            Invitee::Email(&address),
+            &Role::Editor,
+            created_at,
+        );
+        (created_at, invitation::sign_hybrid(&alice.account, &terms))
+    };
+    let request = |id: &str, created_at, sig: &notekpr_core::keys::HybridSignature, pq| {
+        CreateInvitationRequest {
+            id: id.to_string(),
+            object_id: None,
+            user_id: None,
+            email: Some(address.clone()),
+            role: Role::Editor,
+            created_at,
+            signature: sig.signature.clone(),
+            with_comments: false,
+            pq_signature: pq,
+        }
+    };
+    let invitations = format!("/vaults/{v}/invitations");
+    // A second half before Alice published her keys: refused.
+    let id = random_id();
+    let (at, sig) = made(&id);
+    let req = request(&id, at, &sig, Some(sig.pq_signature.clone()));
+    assert_eq!(
+        alice
+            .api
+            .status(Method::POST, &invitations, Some(&req))
+            .await,
+        400
+    );
+    publish(&alice).await;
+    publish(&bob).await;
+    // One that doesn't verify: refused; the real one: kept and shown.
+    let mut bad = req.clone();
+    bad.pq_signature.as_mut().unwrap()[9] ^= 1;
+    assert_eq!(
+        alice
+            .api
+            .status(Method::POST, &invitations, Some(&bad))
+            .await,
+        400
+    );
+    let sent: SentInvitation = alice.api.post(&invitations, &req).await;
+    assert_eq!(sent.pq_signature, Some(sig.pq_signature.clone()));
+    let list: InvitationsResponse = bob.api.get("/invitations").await;
+    let received = list.received.iter().find(|i| i.id == id).unwrap();
+    assert_eq!(received.pq_signature, Some(sig.pq_signature.clone()));
+    assert!(
+        received
+            .verified_inviter(Some(&alice.account.pq_public()))
+            .is_some()
+    );
+    // Bob accepts with both halves.
+    let terms = received.terms().unwrap();
+    let acc = invitation::sign_acceptance_hybrid(&bob.account, &terms, &bob.id);
+    let accept = format!("/invitations/{id}/accept");
+    let mut wrong = AcceptInvitationRequest {
+        signature: acc.signature.clone(),
+        pq_signature: Some(sig.pq_signature.clone()),
+    };
+    assert_eq!(
+        bob.api.status(Method::POST, &accept, Some(&wrong)).await,
+        400
+    );
+    wrong.pq_signature = Some(acc.pq_signature.clone());
+    let _: () = bob.api.post(&accept, &wrong).await;
+    let list: InvitationsResponse = alice.api.get("/invitations").await;
+    let a = list.sent.iter().find(|i| i.id == id).unwrap();
+    assert_eq!(
+        a.accepted.as_ref().unwrap().pq_signature,
+        Some(acc.pq_signature.clone())
+    );
+    let list: InvitationsResponse = bob.api.get("/invitations").await;
+    assert!(list.received.iter().any(|i| i.id == id && i.acceptance_pq));
+
+    // One from before (Ed25519 alone), to Carol, accepted the same way:
+    // the second halves added later, each only by whoever signed it, and
+    // checked.
+    publish(&carol).await;
+    let dave = new_user(&srv.base, "dave").await;
+    let id2 = random_id();
+    let carols = format!("carol@{DEV_EMAIL_DOMAIN}");
+    let at2 = notekpr_core::now_ms();
+    let terms2 = invitation_terms(
+        &id2,
+        &v,
+        None,
+        &alice.id,
+        Invitee::Email(&carols),
+        &Role::Editor,
+        at2,
+    );
+    let sig2 = invitation::sign_hybrid(&alice.account, &terms2);
+    let _: SentInvitation = alice
+        .api
+        .post(
+            &invitations,
+            &CreateInvitationRequest {
+                id: id2.clone(),
+                object_id: None,
+                user_id: None,
+                email: Some(carols.clone()),
+                role: Role::Editor,
+                created_at: at2,
+                signature: sig2.signature.clone(),
+                with_comments: false,
+                pq_signature: None,
+            },
+        )
+        .await;
+    let list: InvitationsResponse = carol.api.get("/invitations").await;
+    let r2 = list.received.iter().find(|i| i.id == id2).unwrap().clone();
+    assert!(r2.pq_signature.is_none());
+    let t2 = r2.terms().unwrap();
+    let _: () = carol
+        .api
+        .post(
+            &format!("/invitations/{id2}/accept"),
+            &AcceptInvitationRequest {
+                signature: invitation::sign_acceptance(&carol.account, &t2, &carol.id),
+                pq_signature: None,
+            },
+        )
+        .await;
+    let path = format!("/invitations/{id2}/pq-signature");
+    let half = |pq: Vec<u8>| InvitationPqSignature { pq_signature: pq };
+    // Not Dave's to add; not a half over something else.
+    assert_eq!(
+        dave.api
+            .status(Method::PUT, &path, Some(&half(sig2.pq_signature.clone())))
+            .await,
+        404
+    );
+    assert_eq!(
+        alice
+            .api
+            .status(Method::PUT, &path, Some(&half(sig.pq_signature.clone())))
+            .await,
+        400
+    );
+    let _: () = alice.api.put(&path, &half(sig2.pq_signature.clone())).await;
+    let acc2 = invitation::sign_acceptance_hybrid(&carol.account, &t2, &carol.id);
+    assert_eq!(
+        carol
+            .api
+            .status(Method::PUT, &path, Some(&half(sig2.pq_signature.clone())))
+            .await,
+        400,
+        "the invitation's half is not the acceptance's"
+    );
+    let _: () = carol.api.put(&path, &half(acc2.pq_signature.clone())).await;
+    let list: InvitationsResponse = alice.api.get("/invitations").await;
+    let s2 = list.sent.iter().find(|i| i.id == id2).unwrap();
+    assert_eq!(s2.pq_signature, Some(sig2.pq_signature.clone()));
+    assert_eq!(
+        s2.accepted.as_ref().unwrap().pq_signature,
+        Some(acc2.pq_signature)
+    );
+}

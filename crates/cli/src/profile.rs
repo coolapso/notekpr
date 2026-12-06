@@ -418,6 +418,11 @@ pub struct Profile {
     /// refused (`notekpr_sync::pq::server_takes_hybrid`). Never unset.
     #[serde(default)]
     pub hybrid_seen: bool,
+    /// When one of the person's apps first saw it (ms; 0: not yet): only
+    /// invitations and acceptances made before get their second half added
+    /// (`crate::invitations::add_pq_halves`).
+    #[serde(default)]
+    pub hybrid_seen_at: i64,
     /// When the post-quantum upgrade was last checked through (ms;
     /// `Session::upgrade_pq`, at most once a day).
     #[serde(default)]
@@ -447,6 +452,9 @@ pub struct SyncedTrust {
     /// One of the person's apps saw the server list hybrid signatures.
     #[serde(default)]
     pub hybrid_seen: bool,
+    /// When one of them first did (ms; 0: not yet).
+    #[serde(default)]
+    pub hybrid_seen_at: i64,
 }
 
 impl Profile {
@@ -472,6 +480,7 @@ impl Profile {
             pq_pins: BTreeMap::new(),
             kem_seen: false,
             hybrid_seen: false,
+            hybrid_seen_at: 0,
             pq_checked_at: 0,
         }
     }

@@ -2979,6 +2979,42 @@ def test_duplicate(env):
         b.close()
 
 
+def test_new_page_at_top(env):
+    b = Browser()
+    paste = "const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();" \
+            "const dt = new DataTransfer(); dt.setData('text/plain', arguments[0]); ed.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));"
+    scroll = "return document.querySelector('.main').scrollTop"
+    # The title below the sticky header, and above the sticky toolbar.
+    title_shows = """const t = document.querySelector('.note-title').getBoundingClientRect(),
+        h = document.querySelector('.note-head').getBoundingClientRect(), bar = document.querySelector('.toolbar-wrap');
+        return t.top >= h.bottom - 1 && (!bar || t.bottom <= bar.getBoundingClientRect().top + 1)"""
+    def far_down():
+        b.js("const m = document.querySelector('.main'); m.scrollTop = m.scrollHeight;")
+        time.sleep(0.3)
+        check(b.js(scroll) > 1000, "far down a long note")
+    try:
+        signup(b, uniq("tess"))
+        new_note(b, "Long", "")
+        b.js(paste, "intro\n" + "filler\n" * 150 + "the end")
+        time.sleep(0.8)
+        far_down()
+        b.click(".sb-actions .btn.primary")
+        b.wait("return document.querySelector('.note-title')?.value === 'Untitled' && document.activeElement?.classList.contains('note-title')",
+               10, "the new note's title, focused")
+        time.sleep(0.3)
+        check(b.js(scroll) == 0 and b.js(title_shows), "a new note made far down a long one opens at its top, its title in view")
+        b.click_el(b.find_text(".tree-item", "Long", 5))
+        b.wait("return document.querySelector('.note-title')?.value === 'Long'", 10, "Long open")
+        far_down()
+        b.click_el(b.find_text(".tree-item", "Welcome", 5))
+        b.wait("return document.querySelector('.note-title')?.value === 'Welcome'", 10, "Welcome open")
+        time.sleep(0.3)
+        check(b.js(scroll) == 0, "so does another note opened from the tree")
+        check(not severe_logs(b), "no browser errors")
+    finally:
+        b.close()
+
+
 def test_session_ended_while_away(env):
     b = Browser()
     try:
@@ -4915,7 +4951,7 @@ def test_post_quantum_upgrade(env):
         d.close()
 
 
-TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_post_quantum_upgrade, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_tree_menu, test_duplicate, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
+TESTS = [test_onboarding, test_collab, test_devices_and_recovery, test_post_quantum_upgrade, test_features, test_attachments, test_attachments_beside_notes, test_export_import, test_notion_import, test_delete_account, test_move_to_vault, test_note_sharing, test_public_notes, test_invitations, test_tables, test_code_blocks, test_html, test_callouts, test_math, test_diagrams, test_colors, test_code_wrapping, test_vim, test_line_numbers, test_bullets, test_editor_mouse, test_editor_safety, test_local_copy, test_ui_basics, test_new_page_at_top, test_offline_tabs, test_offline_start, test_mobile, test_home_screen, test_quick_notes, test_vault_cards, test_vault_icons, test_entry_icons, test_tree_order, test_tree_menu, test_duplicate, test_session_ended_while_away, test_outdated, test_membership_log_withheld, test_new_vault_signed_from_its_start, test_note_recipient_never_added, test_note_key_without_owner_proof, test_comments, test_mentions, test_dates, test_graph, test_recovered_copy, test_note_width, test_admin, test_vault_storage, test_person_limits, test_vault_admins, test_owners, test_undo_purge, test_device_code, test_app_sign_in]
 
 
 def main():

@@ -65,13 +65,22 @@ pub fn App() -> impl IntoView {
 pub fn Shell() -> impl IntoView {
     let ui = ui();
     let banners = NodeRef::<leptos::html::Div>::new();
+    let main = NodeRef::<leptos::html::Main>::new();
     watch_banners(banners);
-    // On a phone the side panel covers the note: another page closes it.
-    Effect::new(move |seen: Option<()>| {
-        ui.route.track();
-        if seen.is_some() {
+    Effect::new(move |seen: Option<Route>| {
+        let route = ui.route.get();
+        if let Some(seen) = seen {
+            // On a phone the side panel covers the note: another page closes it.
             panels::close_over_note();
+            // And starts at its top: the page area stays, and so would the
+            // last page's scroll (a new note's title under the header).
+            if seen != route
+                && let Some(m) = main.get_untracked()
+            {
+                m.set_scroll_top(0);
+            }
         }
+        route
     });
     view! {
         <div class="app" class:drawer=move || ui.sidebar.get()>
@@ -81,7 +90,7 @@ pub fn Shell() -> impl IntoView {
                 // Above the page, not in it: they stay in view however far it
                 // scrolls.
                 <div class="banners" node_ref=banners><Banners/></div>
-                <main class="main">
+                <main class="main" node_ref=main>
                     {move || match ui.route.get() {
                         Route::Home => view! { <home::Home/> }.into_any(),
                         // The quick notes' vault is shown as the quick notes.

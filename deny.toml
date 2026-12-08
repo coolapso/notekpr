@@ -19,7 +19,6 @@ ignore = [
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained as a crate of its own (now part of zbus 6), no known vulnerability: see RUSTSEC-2026-0370." },
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, no known vulnerability: the server's sign-in (openidconnect and oauth2: ID tokens' times) and its S3 file store (object_store: objects' times) use it; notekpr's own code doesn't. No version without it yet. Goes away when those move to jiff or time." },
     { id = "RUSTSEC-2026-0542", reason = "humantime is unmaintained (it wraps chrono), no known vulnerability: object_store reads durations in its S3 settings with it. Goes away with RUSTSEC-2026-0543." },
-    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek's AVX-512 backend can miscompute a scalar multiplication on an attacker-chosen point; no fixed release yet. Our builds never use that backend: stable Rust, no curve25519_dalek_backend cfg, no target-cpu=native or AVX-512 target features (5.0.0, through ed25519-dalek 3: notekpr-core and openidconnect). Even there, Ed25519 could only reject a valid signature, never accept a forged one; X25519 is unaffected. Goes away with a fixed release." },
 ]
 
 [licenses]

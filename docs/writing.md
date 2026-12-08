@@ -204,6 +204,20 @@ For a new line inside a cell, type `<br>`: `| Market<br>Alfama |` shows
 *Alfama* under *Market*. The `<br>` itself shows only while the cursor is
 on its row.
 
+To make a column wider or narrower, drag the line on its right, in the
+editor or the reading view (of a note you can change). Double-click that
+line to let the column fit its text again. The widths are kept in a line right above the table, which
+shows only while the cursor is on it:
+
+```
+<!-- widths: 120 auto -->
+| Day | Where   |
+```
+
+Each number is a column's width in pixels; `auto` lets a column fit its
+text. Other Markdown apps don't show that line, and show the table as
+usual.
+
 ### Merged cells
 
 A Markdown table can't merge cells. For that, write the table in HTML:

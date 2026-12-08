@@ -1642,10 +1642,76 @@ def test_tables(env):
         below, tag = b.js(cell)
         check(below >= 0 and tag > 0, f"on the caret's row the tag shows and the cell still breaks (next line {below}px below, tag {tag}px)")
         b.shot("tables-line-break")
+        # A column's width: drag the line on its right, in the editor...
+        first = "[...document.querySelectorAll('.ed .ln.table.th')][0]"
+        edge = f"""const c = {first}.querySelector('.td'), r = c.getBoundingClientRect();
+            return [Math.round(r.right - 1), Math.round(r.top + r.height / 2), Math.round(c.querySelector('.tc').getBoundingClientRect().width)];"""
+        x, y, w0 = b.js(edge)
+        mouse_drag(b, x, y, 80)
+        time.sleep(0.6)
+        text = editor_text(b)
+        line = text.split("\n")[0]
+        set_w = int(line.split()[2]) if line.startswith("<!-- widths: ") else 0
+        check(abs(set_w - (w0 + 80)) <= 2 and line == f"<!-- widths: {set_w} auto -->" and text.split("\n")[1] == "| Item | Cost |",
+              f"dragging a column's edge sets its width in a line above the table ({line!r}, was {w0}px)")
+        widths = b.js("""return [...document.querySelectorAll('.ed .ln.table:not(.tdl)')].slice(0, 3)
+            .map(r => Math.round(r.querySelector('.tc').getBoundingClientRect().width));""")
+        check(widths == [set_w] * 3, f"the column is that wide in every row ({widths})")
+        check(b.js("return document.querySelector('.ed .ln.html').getBoundingClientRect().height") == 0, "the widths line doesn't show away from the caret")
+        # ... double-click it: as wide as its text again.
+        x, y, _ = b.js(edge)
+        mouse_double_click(b, x, y)
+        time.sleep(0.6)
+        check(editor_text(b).startswith("| Item | Cost |"), "double-clicking the edge lets the column fit its text again")
+        # In the reading view too.
+        b.click(".seg button[title^='Reading']")
+        b.wait("return document.querySelectorAll('.reading table').length === 2", 10, "reading view tables")
+        r = b.js("""const c = document.querySelectorAll('.reading table')[1].querySelector('th:last-child'), r = c.getBoundingClientRect();
+            return [Math.round(r.right - 1), Math.round(r.top + r.height / 2), Math.round(c.querySelector('.tc').getBoundingClientRect().width)];""")
+        mouse_drag(b, r[0], r[1], 60)
+        b.wait("return document.querySelectorAll('.reading table')[1].querySelector('.tc[style]') !== null", 10, "the width in the reading view")
+        text = editor_text(b)
+        check("\n<!-- widths: auto " in text and " -->\n| Day | Plan |" in text, "dragging in the reading view sets the width too")
+        tc = b.js("return [...document.querySelectorAll('.reading table')[1].querySelectorAll('tr')].map(r => Math.round(r.lastElementChild.querySelector('.tc').getBoundingClientRect().width))")
+        check(len(set(tc)) == 1 and abs(tc[0] - (r[2] + 60)) <= 2, f"and its column is that wide ({tc}, was {r[2]}px)")
+        b.shot("tables-widths-reading")
+        b.click(".seg button[title='Live preview']")
+        # The text changing during a drag (here: typing; as well someone
+        # else's edit) drops it: the table may not be where it was.
+        b.click_el(b.find_text(".ed .ln", "Done"))
+        b.chord(KEYS["end"])
+        x, y, w0 = b.js(edge)
+        mouse = [{"type": "pointerMove", "origin": "viewport", "x": x, "y": y}, {"type": "pointerDown", "button": 0},
+                 {"type": "pointerMove", "origin": "viewport", "x": x + 50, "y": y, "duration": 50},
+                 {"type": "pause"}, {"type": "pause"}, {"type": "pointerUp", "button": 0}]
+        typing = [{"type": "pause"}, {"type": "pause"}, {"type": "pause"},
+                  {"type": "keyDown", "value": "!"}, {"type": "keyUp", "value": "!"}, {"type": "pause"}]
+        wd.req("POST", b.p("/actions"), {"actions": [
+            {"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": mouse},
+            {"type": "key", "id": "kb", "actions": typing}]})
+        time.sleep(0.6)
+        text = editor_text(b)
+        check(text.endswith("Done!") and text.startswith("| Item | Cost |"), f"a drag during which the text changed changes no width ({text[:30]!r}…{text[-8:]!r})")
+        check(b.js(f"return {first}.querySelector('.tc').hasAttribute('style')") is False, "and the width it showed goes")
         check(not severe_logs(b), "no browser errors")
         tables_on_a_phone()
     finally:
         b.close()
+
+
+def mouse_drag(b, x, y, dx, steps=4):
+    """Drag with the mouse from (`x`, `y`) in the window, `dx` to the right."""
+    acts = [{"type": "pointerMove", "origin": "viewport", "x": x, "y": y}, {"type": "pointerDown", "button": 0}]
+    for i in range(1, steps + 1):
+        acts.append({"type": "pointerMove", "origin": "viewport", "x": x + dx * i // steps, "y": y, "duration": 30})
+    acts.append({"type": "pointerUp", "button": 0})
+    wd.req("POST", b.p("/actions"), {"actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": acts}]})
+
+
+def mouse_double_click(b, x, y):
+    click = [{"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]
+    wd.req("POST", b.p("/actions"), {"actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"},
+        "actions": [{"type": "pointerMove", "origin": "viewport", "x": x, "y": y}] + click + click}]})
 
 
 def tables_on_a_phone():

@@ -77,6 +77,8 @@ const LINES: &[&str] = &[
     "<!-- c",
     "-->",
     "<!-- x -->",
+    "<!-- widths: 80 auto -->",
+    "<!-- widths: 9 -->",
     "<pre>",
     "</pre>",
     "<img src=\"a.png\" width=300>",
@@ -439,6 +441,9 @@ fn reference_classify(lines: &[&str]) -> Vec<Block> {
     };
     // The open HTML block, and where it ends.
     let mut html: Option<BlockKind> = None;
+    // A table's widths line, and its line: the table right under it takes
+    // its widths.
+    let mut widths_line: Option<(usize, Vec<Option<u16>>)> = None;
     let html_last = |kind: BlockKind, i: usize| match lines.get(i + 1) {
         None => true,
         Some(next) if kind.ends_at_blank() => next.trim().is_empty(),
@@ -635,6 +640,9 @@ fn reference_classify(lines: &[&str]) -> Vec<Block> {
             if !last {
                 html = Some(kind);
             }
+            if let Some(w) = syntax::column_widths(line).filter(|_| last) {
+                widths_line = Some((i, w));
+            }
         } else if opens_math(line) {
             out.push(Block::Math {
                 open: true,
@@ -645,18 +653,26 @@ fn reference_classify(lines: &[&str]) -> Vec<Block> {
             let end = (i + 2..lines.len())
                 .find(|&j| !continues_table(lines[j]))
                 .unwrap_or(lines.len());
+            let widths = widths_line
+                .take()
+                .filter(|(at, _)| at + 1 == i)
+                .map(|(_, w)| w)
+                .unwrap_or_default();
             out.push(Block::Table {
                 row: Row::Header,
                 align: align.clone(),
+                widths: widths.clone(),
             });
             queued.push_back(Block::Table {
                 row: Row::Delimiter,
                 align: align.clone(),
+                widths: widths.clone(),
             });
             for _ in i + 2..end {
                 queued.push_back(Block::Table {
                     row: Row::Body,
                     align: align.clone(),
+                    widths: widths.clone(),
                 });
             }
         } else if is_table_line(line) {

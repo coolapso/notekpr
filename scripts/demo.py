@@ -421,6 +421,7 @@ HOME = [
         - [ ] Mentions: the **@** next to *Search* shows the comments that mention you — Bob and Carol mentioned you; open one to jump to its thread. Type `@` in a comment to mention someone in the vault. Settings → Editor → *Mentions* turns on notifications from the browser (in the desktop app, from your system: also while it is in the tray)
         - [ ] Drag a note between two others in the sidebar: a line shows where it goes, and it stays there for everyone (this note and the *Recipes* overview were put first that way, from the command line); *Sort A–Z* in a folder's ⋯ menu undoes it
         - [ ] HTML in notes: the fold-out section at the end of [[Sourdough bread]] (`<details>`), the centered photo with a caption in [[Lisbon 2026]], a table with merged cells in [[Weekly meal plan]], keys like <kbd>Ctrl</kbd>+<kbd>E</kbd>; click one in the editor to see its HTML. Scripts, styles, frames and forms are removed
+        - [ ] Tables: the *Notes* column in [[Tomatoes]] was made wider. Drag the line on a column's right to change one, in the editor or the reading view, or double-click it to let the column fit its text again; a `<br>` in a cell starts a new line, as under *Sungold*
         - [ ] Callouts, written as GitHub and Obsidian write them (`> [!tip]`, `> [!warning] A title`): a tip and a warning in [[Sourdough bread]], one that folds in [[Japan ideas]] (`[!faq]-`), GitHub's `[!CAUTION]` in *Deploy script* in *Work*, one inside another in *Emergency contacts* in *Family*. The toolbar's callout button starts one, or gives the one the caret is in another type
         - [ ] Colors: select some text and pick a text or background color with the toolbar's **A** button. They are saved as HTML that Obsidian, Typora and VS Code show too ([[Tomatoes]]), and colors written there show here ([[Packing list]] has a highlight from Obsidian's Highlightr and a `<font color>`)
         - [ ] From Notion: export a page or database as HTML there (⋯ → Export, with subpages), then *Import notes* → *Import from Notion…* with its `.zip`. It shows what the export holds first; databases become folders of notes with a table of their rows, tasks checklists, and *Imported from Notion* lists what didn't come along. Import the same `.zip` again: what came already is left out
@@ -483,6 +484,7 @@ HOME = [
 
         Planted in bed 1 of the [[Garden plan]]. #garden #vegetables
 
+        <!-- widths: auto auto auto 280 -->
         | Variety | Type | Days to harvest | Notes |
         |---|:---:|---:|---|
         | San Marzano | paste | 80 | the one for [[Tomato sauce]] |

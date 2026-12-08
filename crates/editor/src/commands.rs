@@ -1106,6 +1106,26 @@ pub fn toggle_task(st: &EditorState, idx: usize) -> Option<Transaction> {
     })
 }
 
+/// Make column `column` of the table that line `idx` is in `width` pixels
+/// wide, or as wide as its text again (`None`): a change to the table's
+/// widths line ([`syntax::column_width_edit`]). The selection stays on the
+/// text it was on.
+pub fn set_column_width(
+    st: &EditorState,
+    idx: usize,
+    column: usize,
+    width: Option<u16>,
+) -> Option<Transaction> {
+    let (from, to, insert) = syntax::column_width_edit(st.syntax_doc(), idx, column, width)?;
+    Some(
+        Transaction::new(
+            ChangeSet::replace(st.doc().len(), from, to, &insert),
+            Origin::Command,
+        )
+        .with_boundary(true, true),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1356,6 +1376,17 @@ mod tests {
         assert_eq!(out, format!("{t}\n|  |  |"));
         let (out, _) = run(t, (2, 2), newline);
         assert_eq!(out, "| A | B |\n| --- | --- |\n|  |  |\n| a1 | b1 |");
+        // A column's width goes in a line above the table; the caret stays
+        // on its text.
+        let at = t.find("b1").unwrap();
+        let (out, sel) = run(t, (at, at), |s| set_column_width(s, 2, 1, Some(150)));
+        let line = "<!-- widths: auto 150 -->\n";
+        assert_eq!(
+            (out.as_str(), sel),
+            (&*format!("{line}{t}"), (at + line.len(), at + line.len()))
+        );
+        let (out, _) = run(&out, (0, 0), |s| set_column_width(s, 1, 1, None));
+        assert_eq!(out, t);
     }
 
     #[test]

@@ -222,6 +222,25 @@ pub struct Editor {
     /// moves its text, which would leave a drag that started there
     /// selecting nothing.
     mouse_down: Cell<bool>,
+    /// A table column being made wider or narrower with the mouse.
+    col_drag: RefCell<Option<ColDrag>>,
+}
+
+/// A table column being resized: dragging the line on its right.
+struct ColDrag {
+    /// The row it started on (its line element), and the text then: if
+    /// that changed meanwhile (someone else's edit), the change is dropped,
+    /// as the table may not be where it was.
+    row: Element,
+    text: String,
+    column: usize,
+    /// Where the mouse went down, and the column's width then.
+    x: f64,
+    width: f64,
+    /// The width it shows now; `None` until the mouse moves.
+    now: Option<u16>,
+    /// The column's text blocks given that width, and their style before.
+    shown: Vec<(Element, Option<String>)>,
 }
 
 /// The date menu, open: where its `@` is, the days offered (word, day),
@@ -351,6 +370,7 @@ impl Editor {
             ime_cb: RefCell::new(None),
             destroyed: Cell::new(false),
             mouse_down: Cell::new(false),
+            col_drag: RefCell::new(None),
         });
         ed.op(|ed| {
             ed.apply_mode_classes();
@@ -1545,6 +1565,71 @@ impl Editor {
 
     /// The mouse button is up again: the lines of the selection show their
     /// Markdown now.
+    /// The mouse moved while a column is being resized: show its width,
+    /// in each row of its table (the change waits for the button's release).
+    fn col_drag_move(&self, ev: &MouseEvent) {
+        let mut drag = self.col_drag.borrow_mut();
+        let Some(d) = drag.as_mut() else {
+            return;
+        };
+        let dx = f64::from(ev.client_x()) - d.x;
+        if d.now.is_none() && dx.abs() < 3.0 {
+            return;
+        }
+        let w = (d.width + dx)
+            .round()
+            .clamp(f64::from(syntax::MIN_COLUMN), f64::from(syntax::MAX_COLUMN))
+            as u16;
+        if d.now == Some(w) {
+            return;
+        }
+        d.now = Some(w);
+        let style = format!("width:{w}px");
+        for row in table_rows(&d.row) {
+            if let Some(tc) = column_text(&row, d.column) {
+                if !d.shown.iter().any(|(e, _)| e == &tc) {
+                    d.shown.push((tc.clone(), tc.get_attribute("style")));
+                }
+                let _ = tc.set_attribute("style", &style);
+            }
+        }
+    }
+
+    /// The mouse button was released after resizing a column: its new
+    /// width goes into the note.
+    fn col_drag_end(&self) {
+        let Some(d) = self.col_drag.borrow_mut().take() else {
+            return;
+        };
+        resizing(false);
+        let Some(w) = d.now else {
+            return;
+        };
+        let text = d.text;
+        let unchanged = self.model(move |st| st.text() == text);
+        let idx = self.line_index(d.row.unchecked_ref()).filter(|_| unchanged);
+        if !idx.is_some_and(|idx| self.set_column_width(idx, d.column, Some(w))) {
+            // Nothing changed: the widths it showed go.
+            for (tc, style) in d.shown {
+                let _ = match style {
+                    Some(s) => tc.set_attribute("style", &s),
+                    None => tc.remove_attribute("style"),
+                };
+            }
+        }
+    }
+
+    /// Whether it changed anything.
+    fn set_column_width(&self, idx: usize, column: usize, width: Option<u16>) -> bool {
+        self.settle();
+        let tr = self.model(move |st| commands::set_column_width(st, idx, column, width));
+        let changed = tr.is_some();
+        if let Some(tr) = tr {
+            self.dispatch(tr);
+        }
+        changed
+    }
+
     fn mouse_released(&self) {
         if self.mouse_down.replace(false) && !self.run_now(|ed| ed.sync_active()) {
             self.defer(DEFER_ACTIVE);
@@ -2193,6 +2278,23 @@ impl Editor {
         for name in ["pointerup", "pointercancel"] {
             Editor::listen(this, &doc, name, |ed, _| ed.mouse_released());
         }
+        Editor::listen(this, &doc, "mousemove", |ed, e| {
+            if ed.col_drag.borrow().is_none() {
+                return;
+            }
+            let ev: &MouseEvent = e.unchecked_ref();
+            // Released where the page didn't hear it (outside the window).
+            if ev.buttons() & 1 == 0 {
+                ed.run_now(|ed| ed.col_drag_end());
+            } else {
+                ed.col_drag_move(ev);
+            }
+        });
+        Editor::listen(this, &doc, "mouseup", |ed, _| {
+            if ed.col_drag.borrow().is_some() {
+                ed.run_now(|ed| ed.col_drag_end());
+            }
+        });
         Editor::listen(this, &doc, "selectionchange", |ed, _| {
             if ed.ime.borrow().phase != Phase::Idle {
                 return;
@@ -2745,6 +2847,39 @@ impl Editor {
             .and_then(|l| l.dyn_ref::<Element>())
             .is_some_and(|l| l.class_list().contains("active"));
         let readonly = self.model(|st| st.readonly);
+        // The line on a table column's right: drag it to make the column
+        // wider or narrower, double-click it to let the column fit its text
+        // again.
+        if ev.button() == 0
+            && !readonly
+            && let Some(cell) = column_edge(&target, ev.client_x())
+            && let Some(row) = line.as_ref().and_then(|l| l.dyn_ref::<Element>()).cloned()
+            && self.model(|st| st.mode == Mode::Live)
+        {
+            ev.prevent_default();
+            let column = cell_index(&cell);
+            if ev.detail() >= 2 {
+                self.set_column_width(idx, column, None);
+                return;
+            }
+            let width = cell
+                .query_selector(".tc")
+                .ok()
+                .flatten()
+                .map_or(0.0, |tc| tc.get_bounding_client_rect().width());
+            let text = self.model(|st| st.text().to_string());
+            *self.col_drag.borrow_mut() = Some(ColDrag {
+                row,
+                text,
+                column,
+                x: f64::from(ev.client_x()),
+                width,
+                now: None,
+                shown: vec![],
+            });
+            resizing(true);
+            return;
+        }
         // The preview of an HTML block, a formula or a diagram (which stands
         // in for its source away from the caret): a link opens, anywhere
         // else puts the caret in the block, which shows its source.
@@ -2847,6 +2982,9 @@ impl Editor {
         if self.destroyed.replace(true) {
             return;
         }
+        if self.col_drag.borrow_mut().take().is_some() {
+            resizing(false);
+        }
         for (t, name, capture, cb) in self.listeners.borrow_mut().drain(..) {
             let _ = t.remove_event_listener_with_callback_and_bool(
                 name,
@@ -2876,6 +3014,66 @@ impl Editor {
     /// Whether the editor was destroyed (for tests).
     pub fn is_destroyed(&self) -> bool {
         self.destroyed.get()
+    }
+}
+
+/// The table cell (in the live preview) whose right edge `x` is on — where
+/// the line that resizes its column is (style.css) — if `target` is in one.
+fn column_edge(target: &Element, x: i32) -> Option<Element> {
+    let cell = target.closest(".ln.table > .td").ok().flatten()?;
+    let r = cell.get_bounding_client_rect();
+    let x = f64::from(x);
+    (x >= r.right() - 3.0 && x <= r.right() + 4.0).then_some(cell)
+}
+
+/// Which column of its row a table cell is.
+fn cell_index(cell: &Element) -> usize {
+    let mut k = 0;
+    let mut c = cell.previous_element_sibling();
+    while let Some(p) = c {
+        if p.class_list().contains("td") {
+            k += 1;
+        }
+        c = p.previous_element_sibling();
+    }
+    k
+}
+
+/// The text block of column `column` in a table row's element.
+fn column_text(row: &Element, column: usize) -> Option<Element> {
+    let cells = row.children();
+    (0..cells.length())
+        .filter_map(|i| cells.item(i))
+        .filter(|c| c.class_list().contains("td"))
+        .nth(column)?
+        .query_selector(".tc")
+        .ok()
+        .flatten()
+}
+
+/// The line elements of the table that `row` is a row of.
+fn table_rows(row: &Element) -> Vec<Element> {
+    let is_row = |e: &Element| e.class_list().contains("table");
+    let mut first = row.clone();
+    while let Some(p) = first.previous_element_sibling().filter(is_row) {
+        first = p;
+    }
+    let mut rows = vec![first.clone()];
+    while let Some(n) = rows
+        .last()
+        .and_then(|r| r.next_element_sibling())
+        .filter(is_row)
+    {
+        rows.push(n);
+    }
+    rows
+}
+
+/// While a column is resized, the whole page shows the resizing cursor
+/// (the mouse leaves the line as it drags) and selects no text.
+fn resizing(on: bool) {
+    if let Some(html) = document().document_element() {
+        let _ = html.class_list().toggle_with_force("col-resizing", on);
     }
 }
 

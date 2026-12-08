@@ -597,6 +597,9 @@ reported, never applied partially. Duplicate deliveries are no-ops.
   read from them is a text or background color on a `span`, `font` or `mark`:
   it becomes the app's class for the nearest color of a fixed palette
   (`crates/editor/src/color.rs`), so no CSS from a note reaches the page.
+  Nor from a table's column widths (the `<!-- widths: 120 auto -->` line
+  above it): only whole numbers, clamped to a range, which the app writes
+  into the page as widths in pixels; a line with anything else sets none.
   Links and images in HTML follow the Markdown rules. The editor's preview of
   an HTML block is parsed into its own element, so no stray tag reaches the
   editor's lines. Math is MathML written by math-core from the LaTeX, escaped

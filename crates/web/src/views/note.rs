@@ -363,6 +363,231 @@ fn toggle_task(vault: &str, note: &str, line: usize) {
     }
 }
 
+/// Make column `column` of the table whose header is line `line` `width`
+/// pixels wide, or as wide as its text again (`None`): set in the reading
+/// view, written into the table's widths line as the editor does. `seen`:
+/// the note's text when a drag started; if it changed since (someone else
+/// edited it), `line` may be another table's now, and nothing is changed.
+fn set_column_width(
+    vault: &str,
+    note: &str,
+    line: usize,
+    column: usize,
+    width: Option<u16>,
+    seen: Option<&str>,
+) {
+    use crate::editor::syntax;
+    let text = note_text(vault, note);
+    let edit = (seen.is_none_or(|s| s == text))
+        .then(|| {
+            let classified = syntax::Doc::classify(&text);
+            syntax::column_width_edit(classified.doc(&text), line, column, width)
+        })
+        .flatten();
+    let Some((from, to, insert)) = edit else {
+        // Redrawn: the width the drag showed goes.
+        ui().content_rev.update(|x| *x += 1);
+        return;
+    };
+    let mut new = text.clone();
+    new.replace_range(from..to, &insert);
+    if step(|c| state::set_note_text(c, vault, note, &new)) > 0 {
+        // The note's editor, if it's this note's.
+        let ed = step(|c| {
+            c.editor
+                .as_ref()
+                .filter(|(v, n, _)| v == vault && n == note)
+                .map(|(_, _, e)| e.clone())
+        });
+        if let Some(ed) = ed {
+            ed.set_text(new, false);
+        }
+        ui().content_rev.update(|x| *x += 1);
+    }
+}
+
+fn note_text(vault: &str, note: &str) -> String {
+    step(|c| c.replicas.get(vault).map(|r| r.note_text(note))).unwrap_or_default()
+}
+
+/// A table column being resized in the reading view.
+struct ColumnDrag {
+    vault: String,
+    note: String,
+    /// The note's text when it started, the table's header line in it, and
+    /// the column.
+    text: String,
+    line: usize,
+    column: usize,
+    table: web_sys::Element,
+    /// Where the mouse went down, and the column's width then.
+    x: f64,
+    width: f64,
+    /// The width it shows now; `None` until the mouse moves.
+    now: Option<u16>,
+    listeners: Vec<WindowListenerHandle>,
+}
+
+thread_local! {
+    static COLUMN_DRAG: std::cell::RefCell<Option<ColumnDrag>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// A mouse button went down in the reading view of a note the person can
+/// change: on the line on a table column's right (style.css), it starts
+/// resizing the column, or on a double-click lets it fit its text again.
+/// Whether it did.
+fn reading_column_mousedown(ev: &web_sys::MouseEvent, vault: &str, note: &str) -> bool {
+    use web_sys::Element;
+    if ev.button() != 0 {
+        return false;
+    }
+    let Some(cell) = ev
+        .target()
+        .and_then(|t| t.dyn_into::<Element>().ok())
+        .and_then(|t| t.closest("th, td").ok().flatten())
+    else {
+        return false;
+    };
+    // A Markdown table (the app's markup: an HTML one in a note has no
+    // `data-table`, the sanitizer drops it).
+    let Some((table, line)) = cell.closest("table").ok().flatten().and_then(|t| {
+        let line = t
+            .query_selector(".tc[data-table]")
+            .ok()
+            .flatten()?
+            .get_attribute("data-table")?
+            .parse::<usize>()
+            .ok()?;
+        Some((t, line))
+    }) else {
+        return false;
+    };
+    let r = cell.get_bounding_client_rect();
+    let x = f64::from(ev.client_x());
+    if x < r.right() - 3.0 || x > r.right() + 4.0 {
+        return false;
+    }
+    ev.prevent_default();
+    let mut column = 0;
+    let mut c = cell.previous_element_sibling();
+    while let Some(p) = c {
+        column += 1;
+        c = p.previous_element_sibling();
+    }
+    if ev.detail() >= 2 {
+        set_column_width(vault, note, line, column, None, None);
+        return true;
+    }
+    let width = cell
+        .query_selector(".tc")
+        .ok()
+        .flatten()
+        .map_or(0.0, |tc| tc.get_bounding_client_rect().width());
+    let listeners = vec![
+        window_event_listener(leptos::ev::mousemove, |ev| reading_column_moved(&ev)),
+        window_event_listener(leptos::ev::mouseup, |_| reading_column_released()),
+    ];
+    let old = COLUMN_DRAG.with(|d| {
+        d.borrow_mut().replace(ColumnDrag {
+            vault: vault.to_string(),
+            note: note.to_string(),
+            text: note_text(vault, note),
+            line,
+            column,
+            table,
+            x,
+            width,
+            now: None,
+            listeners,
+        })
+    });
+    if let Some(old) = old {
+        old.listeners
+            .into_iter()
+            .for_each(WindowListenerHandle::remove);
+    }
+    column_resizing(true);
+    true
+}
+
+/// The mouse moved while a reading view's column is resized: its width
+/// shows in each row (the note changes when the button is released).
+fn reading_column_moved(ev: &web_sys::MouseEvent) {
+    // Released where the page didn't hear it (outside the window).
+    if ev.buttons() & 1 == 0 {
+        reading_column_released();
+        return;
+    }
+    COLUMN_DRAG.with(|d| {
+        let mut d = d.borrow_mut();
+        let Some(d) = d.as_mut() else {
+            return;
+        };
+        let dx = f64::from(ev.client_x()) - d.x;
+        if d.now.is_none() && dx.abs() < 3.0 {
+            return;
+        }
+        use crate::editor::syntax::{MAX_COLUMN, MIN_COLUMN};
+        let w = (d.width + dx)
+            .round()
+            .clamp(f64::from(MIN_COLUMN), f64::from(MAX_COLUMN)) as u16;
+        if d.now == Some(w) {
+            return;
+        }
+        d.now = Some(w);
+        let style = format!("width:{w}px");
+        let Ok(rows) = d.table.query_selector_all("tr") else {
+            return;
+        };
+        for i in 0..rows.length() {
+            let tc = rows
+                .item(i)
+                .and_then(|r| r.dyn_into::<web_sys::Element>().ok())
+                .and_then(|r| r.children().item(d.column as u32))
+                .and_then(|c| c.query_selector(".tc").ok().flatten());
+            if let Some(tc) = tc {
+                let _ = tc.set_attribute("style", &style);
+            }
+        }
+    });
+}
+
+fn reading_column_released() {
+    let Some(d) = COLUMN_DRAG.with(|d| d.borrow_mut().take()) else {
+        return;
+    };
+    d.listeners
+        .into_iter()
+        .for_each(WindowListenerHandle::remove);
+    column_resizing(false);
+    if let Some(w) = d.now {
+        set_column_width(&d.vault, &d.note, d.line, d.column, Some(w), Some(&d.text));
+    }
+}
+
+/// The view of `vault`'s `note` goes: so does a resize started in it.
+fn cancel_column_drag(vault: &str, note: &str) {
+    let d = COLUMN_DRAG.with(|d| {
+        let mut d = d.borrow_mut();
+        d.take_if(|d| d.vault == vault && d.note == note)
+    });
+    if let Some(d) = d {
+        d.listeners
+            .into_iter()
+            .for_each(WindowListenerHandle::remove);
+        column_resizing(false);
+    }
+}
+
+/// While a column is resized the whole page shows the resizing cursor and
+/// selects no text (as the editor's resizing does).
+fn column_resizing(on: bool) {
+    if let Some(html) = document().document_element() {
+        let _ = html.class_list().toggle_with_force("col-resizing", on);
+    }
+}
+
 #[component]
 pub fn NoteView(vault: String, note: String) -> impl IntoView {
     let ui = ui();
@@ -480,6 +705,7 @@ pub fn NoteView(vault: String, note: String) -> impl IntoView {
 
     let (v, n) = (vault.clone(), note.clone());
     on_cleanup(move || {
+        cancel_column_drag(&v, &n);
         let ed = step(|c| {
             if c.editor
                 .as_ref()
@@ -575,6 +801,12 @@ pub fn NoteView(vault: String, note: String) -> impl IntoView {
         Some((art, html))
     });
 
+    let (vm, nm) = (vault.clone(), note.clone());
+    let on_reading_mousedown = move |ev: web_sys::MouseEvent| {
+        if writable.get_untracked() {
+            reading_column_mousedown(&ev, &vm, &nm);
+        }
+    };
     let (vr, nr) = (vault.clone(), note.clone());
     let on_reading_click = move |ev: web_sys::MouseEvent| {
         let Some(t) = ev
@@ -825,6 +1057,7 @@ pub fn NoteView(vault: String, note: String) -> impl IntoView {
                         let c1 = commit_title.clone();
                         let c2 = commit_title2.clone();
                         let on_reading_click = on_reading_click.clone();
+                        let on_reading_mousedown = on_reading_mousedown.clone();
                         let vtool = vtool.clone();
                         view! {
                             <div class="note-title-row">
@@ -866,7 +1099,8 @@ pub fn NoteView(vault: String, note: String) -> impl IntoView {
                                     <div class="editor-host" node_ref=host_ref></div>
                                 </div>
                                 <article class="reading" node_ref=reading_ref class:hidden=move || ui.mode.get() != ViewMode::Reading
-                                    on:click=on_reading_click></article>
+                                    class:resizable=move || writable.get()
+                                    on:mousedown=on_reading_mousedown on:click=on_reading_click></article>
                                 <CommentLayer vault=vcm.clone() note=ncm.clone()/>
                             </div>
                         }.into_any()
@@ -927,6 +1161,7 @@ pub fn SharedNoteView(vault: String, note: String) -> impl IntoView {
     });
     let (v, n) = (vault.clone(), note.clone());
     on_cleanup(move || {
+        cancel_column_drag(&v, &n);
         let ed = step(|c| {
             if c.editor
                 .as_ref()
@@ -978,6 +1213,12 @@ pub fn SharedNoteView(vault: String, note: String) -> impl IntoView {
             },
         )
     });
+    let (vm, nm) = (vault.clone(), note.clone());
+    let on_reading_mousedown = move |ev: web_sys::MouseEvent| {
+        if writable.get_untracked() {
+            reading_column_mousedown(&ev, &vm, &nm);
+        }
+    };
     let (vr, nr) = (vault.clone(), note.clone());
     let on_reading_click = move |ev: web_sys::MouseEvent| {
         let Some(t) = ev
@@ -1114,6 +1355,7 @@ pub fn SharedNoteView(vault: String, note: String) -> impl IntoView {
                             return view! { <div class="center-fill"><div class="spinner"></div></div> }.into_any();
                         }
                         let on_reading_click = on_reading_click.clone();
+                        let on_reading_mousedown = on_reading_mousedown.clone();
                         view! {
                             <div class="note-title-row">
                                 {move || icon().map(|i| view! { <span class="note-icon" aria-hidden="true">{super::note_icon(i)}</span> })}
@@ -1128,7 +1370,9 @@ pub fn SharedNoteView(vault: String, note: String) -> impl IntoView {
                                     <div class="editor-host" node_ref=host_ref></div>
                                 </div>
                                 <article class="reading" class:hidden=move || ui.mode.get() != ViewMode::Reading
-                                    inner_html=move || reading_html.get() on:click=on_reading_click></article>
+                                    class:resizable=move || writable.get()
+                                    inner_html=move || reading_html.get()
+                                    on:mousedown=on_reading_mousedown on:click=on_reading_click></article>
                                 <CommentLayer vault=vcm.clone() note=ncm.clone()/>
                             </div>
                         }.into_any()

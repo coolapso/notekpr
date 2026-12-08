@@ -63,10 +63,12 @@ pub enum Block {
     /// A line of a callout ([`crate::callout`]).
     Callout(CalloutLine),
     /// A row of a GFM table (header, delimiter row, body); `align` holds the
-    /// alignment of every column, from the delimiter row.
+    /// alignment of every column, from the delimiter row, and `widths` their
+    /// widths, from the widths line above the table ([`column_widths`]).
     Table {
         row: Row,
         align: Vec<Align>,
+        widths: Vec<Option<u16>>,
     },
     /// Lines starting with `|` that don't form a table (no delimiter row).
     PipeText,
@@ -405,6 +407,105 @@ fn delimiter_row(line: &str) -> Option<Vec<Align>> {
         .collect()
 }
 
+/// The narrowest and the widest a table's column can be set to, in pixels:
+/// no column disappears, none takes the page away. (Nor is a column ever
+/// narrower than its longest word: CSS.)
+pub const MIN_COLUMN: u16 = 32;
+pub const MAX_COLUMN: u16 = 1200;
+/// The most columns a widths line sets.
+const MAX_COLUMNS: usize = 64;
+
+/// The column widths a table's widths line sets: the line right above its
+/// header, `<!-- widths: 120 auto 300 -->`, each a width in pixels or `auto`
+/// (as wide as its text, as is any column past the last). Read strictly, as
+/// a note is other people's text: only whole numbers (clamped to
+/// [`MIN_COLUMN`]`..=`[`MAX_COLUMN`]), which the app writes into the page
+/// itself, and `auto`; with anything else it isn't a widths line.
+pub fn column_widths(line: &str) -> Option<Vec<Option<u16>>> {
+    let body = line
+        .strip_prefix("<!--")?
+        .trim_end()
+        .strip_suffix("-->")?
+        .trim_start()
+        .strip_prefix("widths:")?;
+    let mut out = Vec::new();
+    for t in body.split_ascii_whitespace() {
+        if out.len() == MAX_COLUMNS {
+            return None;
+        }
+        out.push(match t {
+            "auto" => None,
+            t if t.len() <= 4 && t.bytes().all(|b| b.is_ascii_digit()) => {
+                Some(t.parse::<u16>().ok()?.clamp(MIN_COLUMN, MAX_COLUMN))
+            }
+            _ => return None,
+        });
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The widths line for `widths` ([`column_widths`]); `None` when every
+/// column is as wide as its text.
+pub fn widths_line(widths: &[Option<u16>]) -> Option<String> {
+    if widths.iter().all(Option::is_none) {
+        return None;
+    }
+    let mut line = String::from("<!-- widths:");
+    for w in widths {
+        line.push(' ');
+        match w {
+            Some(w) => line.push_str(&(*w).clamp(MIN_COLUMN, MAX_COLUMN).to_string()),
+            None => line.push_str("auto"),
+        }
+    }
+    line.push_str(" -->");
+    Some(line)
+}
+
+/// The change that makes column `column` of the table that line `row` is
+/// in `width` pixels wide (`None`: as wide as its text again), in its
+/// widths line: where in the text, and what goes there. `None` when there
+/// is nothing to change.
+pub fn column_width_edit(
+    doc: Doc,
+    row: usize,
+    column: usize,
+    width: Option<u16>,
+) -> Option<(usize, usize, String)> {
+    let mut h = row;
+    let (align, widths) = loop {
+        match doc.blocks.get(h)? {
+            Block::Table {
+                row: Row::Header,
+                align,
+                widths,
+            } => break (align, widths),
+            Block::Table { .. } if h > 0 => h -= 1,
+            _ => return None,
+        }
+    };
+    if column >= align.len() {
+        return None;
+    }
+    let mut new: Vec<Option<u16>> = (0..align.len())
+        .map(|k| widths.get(k).copied().flatten())
+        .collect();
+    new[column] = width.map(|w| w.clamp(MIN_COLUMN, MAX_COLUMN));
+    let header = doc.starts[h];
+    // The table's widths line, if it took widths from one (a line that
+    // only looks like one, such as the end of a longer comment, isn't).
+    let above = (h > 0 && !widths.is_empty()).then(|| doc.starts[h - 1]);
+    match (above, widths_line(&new)) {
+        (Some(a), Some(line)) => {
+            let old = doc.line(h - 1);
+            (old != line).then(|| (a, a + old.len(), line))
+        }
+        (Some(a), None) => Some((a, header, String::new())),
+        (None, Some(line)) => Some((header, header, line + "\n")),
+        (None, None) => None,
+    }
+}
+
 fn is_table_line(line: &str) -> bool {
     line.trim_start().starts_with('|')
 }
@@ -452,10 +553,15 @@ pub enum LineState {
     /// The line after a table header: its delimiter row.
     TableDelimiter {
         align: Vec<Align>,
+        widths: Vec<Option<u16>>,
     },
     TableBody {
         align: Vec<Align>,
+        widths: Vec<Option<u16>>,
     },
+    /// After a table's widths line ([`column_widths`]): the table that
+    /// starts right under it takes them.
+    Widths(Vec<Option<u16>>),
     PipeText,
     /// In a list, after an item or a blank line: the columns its open
     /// items are indented by, the outermost first (an item nests in those
@@ -594,22 +700,39 @@ pub fn step(state: &LineState, line: &str, next: Option<&str>) -> (Block, LineSt
                 (block, next)
             }
         }
-        LineState::TableDelimiter { align } => (
+        LineState::TableDelimiter { align, widths } => (
             Block::Table {
                 row: Row::Delimiter,
                 align: align.clone(),
+                widths: widths.clone(),
             },
             LineState::TableBody {
                 align: align.clone(),
+                widths: widths.clone(),
             },
         ),
-        LineState::TableBody { align } if continues_table(line) => (
+        LineState::TableBody { align, widths } if continues_table(line) => (
             Block::Table {
                 row: Row::Body,
                 align: align.clone(),
+                widths: widths.clone(),
             },
             state.clone(),
         ),
+        LineState::Widths(w) => match normal_line(line, next, false, &[]) {
+            (Block::Table { row, align, .. }, LineState::TableDelimiter { .. }) => (
+                Block::Table {
+                    row,
+                    align: align.clone(),
+                    widths: w.clone(),
+                },
+                LineState::TableDelimiter {
+                    align,
+                    widths: w.clone(),
+                },
+            ),
+            other => other,
+        },
         LineState::PipeText if is_table_line(line) => (Block::PipeText, LineState::PipeText),
         LineState::Math(after) => math_line(after, line, next),
         // Display math in a list item (a paragraph of it).
@@ -745,7 +868,12 @@ fn normal_line(line: &str, next: Option<&str>, para: bool, items: &[usize]) -> (
     } else if let Some(kind) =
         html::BlockKind::start(line).filter(|k| !para || k.interrupts_paragraph())
     {
-        html_line(kind, line, next)
+        let (block, state) = html_line(kind, line, next);
+        // A table's widths line, a comment of its own.
+        match column_widths(line) {
+            Some(w) if block == (Block::Html { kind, last: true }) => (block, LineState::Widths(w)),
+            _ => (block, state),
+        }
     } else if math::opens_block(line) {
         (
             Block::Math {
@@ -760,8 +888,12 @@ fn normal_line(line: &str, next: Option<&str>, para: bool, items: &[usize]) -> (
             Block::Table {
                 row: Row::Header,
                 align: align.clone(),
+                widths: vec![],
             },
-            LineState::TableDelimiter { align },
+            LineState::TableDelimiter {
+                align,
+                widths: vec![],
+            },
         )
     } else if is_table_line(line) {
         // `|` lines that are not a table.
@@ -876,7 +1008,7 @@ pub fn table_enter(text: &str, offset: usize) -> Option<TableKey> {
 /// [`table_enter`] on an already classified document.
 pub fn table_enter_in(doc: Doc, offset: usize) -> Option<TableKey> {
     let c = table_ctx(doc, offset)?;
-    let Block::Table { row, align } = &c.doc.blocks[c.idx] else {
+    let Block::Table { row, align, .. } = &c.doc.blocks[c.idx] else {
         return None;
     };
     let (ls, line) = (c.doc.starts[c.idx], c.line(c.idx));
@@ -1152,6 +1284,9 @@ pub struct Styled {
     /// The line breaks (`<br>`): each gets a span of its own, after which
     /// CSS breaks the line.
     pub breaks: Vec<(usize, usize)>,
+    /// A table row's column widths, in pixels (`None`: as wide as its
+    /// text): each cell's `inner` span is that wide.
+    pub widths: Vec<Option<u16>>,
     /// What a tag can't be put inside of without changing it: code spans,
     /// links, URLs, tags, dates, escapes and the character after a
     /// backslash, runs of delimiters (`**`, `` ` ``), character references
@@ -1289,7 +1424,8 @@ pub fn style_line(line: &str, block: &Block, resolves: &dyn Fn(&str) -> bool) ->
                 }
             }
         }
-        Block::Table { row, align } => {
+        Block::Table { row, align, widths } => {
+            s.widths = widths.clone();
             for p in table_pipes(line) {
                 s.flags[p] |= MK | PIPE | PROTECT;
             }
@@ -1803,7 +1939,7 @@ fn line_html_inner(
         out.push_str("\">");
     }
     let link_at = |i: usize| st.links.iter().position(|(a, b, _)| i >= *a && i < *b);
-    let cell_at = |i: usize| st.cells.iter().find(|c| c.0 == i);
+    let cell_at = |i: usize| st.cells.iter().position(|c| c.0 == i);
     let close_cell = if st.inner.is_some() {
         "</span></span>"
     } else {
@@ -1812,17 +1948,23 @@ fn line_html_inner(
     let mut i = 0;
     while i < line.len() {
         // Table cells wrap the runs inside them.
-        if let Some((_, _, class)) = cell_at(i) {
+        if let Some(k) = cell_at(i) {
             if i > 0 {
                 out.push_str(close_cell);
             }
             out.push_str("<span class=\"");
-            out.push_str(class);
+            out.push_str(st.cells[k].2);
             out.push_str("\">");
             if let Some(inner) = st.inner {
                 out.push_str("<span class=\"");
                 out.push_str(inner);
-                out.push_str("\">");
+                out.push('"');
+                if let Some(Some(w)) = st.widths.get(k) {
+                    out.push_str(" style=\"width:");
+                    out.push_str(&w.to_string());
+                    out.push_str("px\"");
+                }
+                out.push('>');
             }
         }
         let f = st.flags[i];
@@ -1977,6 +2119,7 @@ mod tests {
         let block = Block::Table {
             row: Row::Body,
             align: vec![Align::None, Align::None],
+            widths: vec![],
         };
         let s = st(line, &block);
         assert_eq!(s.flags[line.find("<br>").unwrap()], MK | HTML | BRK);
@@ -2451,28 +2594,32 @@ mod tests {
             k[0],
             Block::Table {
                 row: Row::Header,
-                align: align.clone()
+                align: align.clone(),
+                widths: vec![],
             }
         );
         assert_eq!(
             k[1],
             Block::Table {
                 row: Row::Delimiter,
-                align: align.clone()
+                align: align.clone(),
+                widths: vec![],
             }
         );
         assert_eq!(
             k[2],
             Block::Table {
                 row: Row::Body,
-                align: align.clone()
+                align: align.clone(),
+                widths: vec![],
             }
         );
         assert_eq!(
             k[3],
             Block::Table {
                 row: Row::Body,
-                align
+                align,
+                widths: vec![],
             }
         );
         assert_eq!(k[4], Block::Blank);
@@ -2511,6 +2658,153 @@ mod tests {
     }
 
     #[test]
+    fn column_widths_are_read_strictly() {
+        let w = |l: &str| column_widths(l);
+        assert_eq!(
+            w("<!-- widths: 120 auto 300 -->"),
+            Some(vec![Some(120), None, Some(300)])
+        );
+        assert_eq!(w("<!--widths:120-->"), Some(vec![Some(120)]));
+        assert_eq!(
+            w("<!--  widths:  80\tauto  --> \r"),
+            Some(vec![Some(80), None])
+        );
+        // Clamped: nothing disappears, nothing takes the page.
+        assert_eq!(
+            w("<!-- widths: 0 1 9999 -->"),
+            Some(vec![Some(MIN_COLUMN), Some(MIN_COLUMN), Some(MAX_COLUMN)])
+        );
+        // Anything but numbers and `auto` and it's no widths line: nothing
+        // of it could reach a page's styles.
+        for bad in [
+            "<!-- widths: 120px -->",
+            "<!-- widths: 10em auto -->",
+            "<!-- widths: 120; background: url(https://e.org/x) -->",
+            "<!-- widths: 120 \"> -->",
+            "<!-- widths: -5 -->",
+            "<!-- widths: 1.5 -->",
+            "<!-- widths: 12345 -->",
+            "<!-- widths: AUTO -->",
+            "<!-- widths: -->",
+            "<!-- widths: 120 -- 80 -->",
+            "<!-- Widths: 120 -->",
+            "<!-- width: 120 -->",
+            "<!-- widths: 120 --> and more",
+            " <!-- widths: 120 -->",
+            "<!-- widths: 120",
+            "widths: 120",
+        ] {
+            assert_eq!(w(bad), None, "{bad}");
+        }
+        let many = format!("<!-- widths:{} -->", " 50".repeat(MAX_COLUMNS));
+        assert_eq!(w(&many).map(|v| v.len()), Some(MAX_COLUMNS));
+        let more = format!("<!-- widths:{} -->", " 50".repeat(MAX_COLUMNS + 1));
+        assert_eq!(w(&more), None);
+        // Written back the way it's read.
+        assert_eq!(
+            widths_line(&[Some(120), None]).as_deref(),
+            Some("<!-- widths: 120 auto -->")
+        );
+        assert_eq!(widths_line(&[None, None]), None);
+    }
+
+    #[test]
+    fn tables_take_the_widths_line_above_them() {
+        let k = classify(&[
+            "<!-- widths: 120 auto -->",
+            "| a | b |",
+            "| --- | --- |",
+            "| c | d |",
+            "",
+            "| e |",
+            "| --- |",
+        ]);
+        assert!(matches!(
+            &k[0],
+            Block::Html {
+                kind: html::BlockKind::Comment,
+                last: true
+            }
+        ));
+        for b in &k[1..4] {
+            let Block::Table { widths, .. } = b else {
+                panic!("{b:?}")
+            };
+            assert_eq!(widths, &[Some(120), None]);
+        }
+        // Not another table's, not across a blank line, nor indented.
+        assert!(matches!(&k[5], Block::Table { widths, .. } if widths.is_empty()));
+        for lines in [
+            ["<!-- widths: 120 -->", "", "| a |", "| --- |"],
+            ["  <!-- widths: 120 -->", "| a |", "| --- |", ""],
+            ["<!-- widths: 120 -->", "text", "| a |", "| --- |"],
+        ] {
+            let k = classify(&lines);
+            assert!(
+                k.iter()
+                    .all(|b| !matches!(b, Block::Table { widths, .. } if !widths.is_empty())),
+                "{lines:?}"
+            );
+        }
+        // Each cell's text gets its column's width.
+        let s = style_line("| c | d |", &k[3], &|_| true);
+        let html = line_html("| c | d |", &s);
+        assert!(
+            html.starts_with("<span class=\"td\"><span class=\"tc\" style=\"width:120px\">"),
+            "{html}"
+        );
+        assert_eq!(html.matches("style=").count(), 1, "{html}");
+    }
+
+    #[test]
+    fn setting_a_columns_width_writes_the_widths_line() {
+        let edit = |text: &str, row: usize, column: usize, width: Option<u16>| {
+            let c = Doc::classify(text);
+            column_width_edit(c.doc(text), row, column, width).map(|(a, b, s)| {
+                let mut t = text.to_string();
+                t.replace_range(a..b, &s);
+                t
+            })
+        };
+        let t = "Intro\n| a | b |\n| --- | --- |\n| c | d |\n";
+        // From any row of it; a new line above its header.
+        let t1 = edit(t, 3, 1, Some(200)).unwrap();
+        assert_eq!(
+            t1,
+            "Intro\n<!-- widths: auto 200 -->\n| a | b |\n| --- | --- |\n| c | d |\n"
+        );
+        // Changed in place, clamped.
+        let t2 = edit(&t1, 2, 0, Some(5)).unwrap();
+        assert_eq!(
+            t2,
+            format!(
+                "Intro\n<!-- widths: {MIN_COLUMN} 200 -->\n| a | b |\n| --- | --- |\n| c | d |\n"
+            )
+        );
+        // Back to fitting their text: the line goes when no column has a width.
+        let t3 = edit(&t2, 4, 0, None).unwrap();
+        assert_eq!(t3, t1);
+        assert_eq!(edit(&t3, 4, 1, None).unwrap(), t);
+        // Nothing to change; not a table; no such column.
+        assert_eq!(edit(&t1, 3, 1, Some(200)), None);
+        assert_eq!(edit(t, 3, 0, None), None);
+        assert_eq!(edit(t, 0, 0, Some(100)), None);
+        assert_eq!(edit(t, 3, 2, Some(100)), None);
+        // Under the end of a longer comment, which only looks like a
+        // widths line: a widths line of its own.
+        let t4 = "<!-- note\n<!-- widths: 80 -->\n| a |\n| --- |";
+        assert_eq!(
+            edit(t4, 2, 0, Some(90)).unwrap(),
+            "<!-- note\n<!-- widths: 80 -->\n<!-- widths: 90 -->\n| a |\n| --- |"
+        );
+        // A table at the very top.
+        assert_eq!(
+            edit("| a |\n| --- |", 0, 0, Some(90)).unwrap(),
+            "<!-- widths: 90 -->\n| a |\n| --- |"
+        );
+    }
+
+    #[test]
     fn tables_without_outer_pipes() {
         let lines = [
             "Name | Qty",
@@ -2526,14 +2820,16 @@ mod tests {
             k[0],
             Block::Table {
                 row: Row::Header,
-                align: align.clone()
+                align: align.clone(),
+                widths: vec![],
             }
         );
         assert_eq!(
             k[3],
             Block::Table {
                 row: Row::Body,
-                align
+                align,
+                widths: vec![],
             }
         );
         assert_eq!(k[4], Block::Blank);

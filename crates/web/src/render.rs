@@ -468,6 +468,7 @@ pub fn to_html(src: &str, ctx: &Ctx) -> String {
     opts.insert(Options::ENABLE_WIKILINKS);
     opts.insert(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
     opts.insert(Options::ENABLE_MATH);
+    let src_bytes = src.as_bytes();
     let line_of = |off: usize| {
         src[..off.min(src.len())]
             .bytes()
@@ -487,6 +488,14 @@ pub fn to_html(src: &str, ctx: &Ctx) -> String {
     // The current table's column alignments, and the next cell's column.
     let mut table_align: Vec<Alignment> = Vec::new();
     let mut column = 0usize;
+    // Its column widths (from its widths line), its header's line in the
+    // note, and whether its header row is being written.
+    let mut table_widths: Vec<Option<u16>> = Vec::new();
+    let mut table_line = 0usize;
+    let mut table_head = false;
+    // A table's widths line just read, and where it ends: a table starting
+    // right there takes its widths (the editor reads them the same way).
+    let mut widths_above: Option<(Vec<Option<u16>>, usize)> = None;
     // The HTML block being read.
     let mut html_block: Option<String> = None;
     // The open block quotes: a callout's closing tags, or none.
@@ -516,6 +525,13 @@ pub fn to_html(src: &str, ctx: &Ctx) -> String {
                 Event::Html(h) => buf.push_str(&h),
                 Event::End(TagEnd::HtmlBlock) => {
                     let src = html_block.take().unwrap();
+                    let line = src.trim_end_matches(['\n', '\r']);
+                    if (range.start == 0 || src_bytes[range.start - 1] == b'\n')
+                        && !line.contains('\n')
+                        && let Some(w) = syntax::column_widths(line)
+                    {
+                        widths_above = Some((w, range.end));
+                    }
                     out_events.push(Event::Html(CowStr::from(html::sanitize(&src, &urls))));
                 }
                 _ => {}
@@ -713,21 +729,42 @@ pub fn to_html(src: &str, ctx: &Ctx) -> String {
             }
             Event::Start(Tag::Table(align)) => {
                 table_align = align.clone();
+                table_widths = widths_above
+                    .take()
+                    .filter(|(_, end)| *end == range.start)
+                    .map(|(w, _)| w)
+                    .unwrap_or_default();
+                table_line = line_of(range.start);
                 out_events.push(Event::Start(Tag::Table(align)));
             }
             e @ (Event::Start(Tag::TableHead) | Event::Start(Tag::TableRow)) => {
                 column = 0;
+                table_head = matches!(e, Event::Start(Tag::TableHead));
+                out_events.push(e);
+            }
+            e @ Event::End(TagEnd::TableHead) => {
+                table_head = false;
                 out_events.push(e);
             }
             // A cell's content is in a block of its own, which CSS sizes (so
             // that a column keeps a readable width on a phone) and places by
             // the column's alignment, like the editor's cells.
             Event::Start(Tag::TableCell) => {
-                let tc = match table_align.get(column) {
-                    Some(Alignment::Center) => "<div class=\"tc ac\">",
-                    Some(Alignment::Right) => "<div class=\"tc ar\">",
-                    _ => "<div class=\"tc\">",
-                };
+                let mut tc = String::from(match table_align.get(column) {
+                    Some(Alignment::Center) => "<div class=\"tc ac\"",
+                    Some(Alignment::Right) => "<div class=\"tc ar\"",
+                    _ => "<div class=\"tc\"",
+                });
+                // A width set for its column: a number, written here.
+                if let Some(Some(w)) = table_widths.get(column) {
+                    tc.push_str(&format!(" style=\"width:{w}px\""));
+                }
+                // Where the table is in the note, to set its widths from
+                // here.
+                if table_head && column == 0 {
+                    tc.push_str(&format!(" data-table=\"{table_line}\""));
+                }
+                tc.push('>');
                 column += 1;
                 out_events.push(Event::Start(Tag::TableCell));
                 out_events.push(Event::Html(CowStr::from(tc)));
@@ -1044,9 +1081,46 @@ mod tests {
     }
 
     #[test]
+    fn a_tables_widths_line_sizes_its_columns() {
+        let h = render(
+            "Intro\n\n<!-- widths: 120 auto 9999 -->\n| a | b | c |\n| --- | --- | --- |\n| x | y | z |\n",
+        );
+        assert!(
+            h.contains("<th><div class=\"tc\" style=\"width:120px\" data-table=\"3\">a</div></th>"),
+            "{h}"
+        );
+        assert!(h.contains("<th><div class=\"tc\">b</div></th>"), "{h}");
+        let max = syntax::MAX_COLUMN;
+        assert!(
+            h.contains(&format!(
+                "<td><div class=\"tc\" style=\"width:{max}px\">z</div></td>"
+            )),
+            "{h}"
+        );
+        assert!(!h.contains("widths"), "{h}");
+        // Only the line right above a table, on a line of its own, read
+        // strictly: the same as the editor.
+        for src in [
+            "<!-- widths: 120 -->\n\n| a |\n| --- |\n",
+            "  <!-- widths: 120 -->\n| a |\n| --- |\n",
+            "> <!-- widths: 120 -->\n| a |\n| --- |\n",
+            "<!-- widths:\n120 -->\n| a |\n| --- |\n",
+            "<!-- widths: 120px -->\n| a |\n| --- |\n",
+            "<!-- widths: 120; color: red -->\n| a |\n| --- |\n",
+        ] {
+            let h = render(src);
+            assert!(!h.contains("style="), "{src:?}: {h}");
+        }
+    }
+
+    #[test]
     fn table_cells_hold_their_text_in_a_block_with_the_columns_alignment() {
         let h = render("| a | b | c |\n| --- | :-: | --: |\n| x **y** | 2 | 3 |\n| z |\n");
-        assert!(h.contains("<th><div class=\"tc\">a</div></th>"), "{h}");
+        // (The first header cell says where the table is in the note.)
+        assert!(
+            h.contains("<th><div class=\"tc\" data-table=\"0\">a</div></th>"),
+            "{h}"
+        );
         assert!(h.contains("<div class=\"tc ac\">b</div>"), "{h}");
         assert!(h.contains("<div class=\"tc ar\">c</div>"), "{h}");
         assert!(

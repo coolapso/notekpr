@@ -1619,6 +1619,29 @@ def test_tables(env):
         time.sleep(0.6)
         check(editor_text(b).endswith("| Milk | 2 |\n\nTotal: 5"), "Enter on an empty row ends the table")
         b.shot("tables")
+        # A line break (`<br>`) in a cell breaks the line there in the editor
+        # too; its tag shows only on the caret's row.
+        b.keys(KEYS["enter"] + KEYS["enter"] + "| Day | Plan |" + KEYS["enter"] + "| --- | --- |" + KEYS["enter"] + "Friday")
+        b.chord(KEYS["tab"])
+        b.keys("Market<br>Alfama")
+        b.chord(KEYS["enter"])
+        b.chord(KEYS["enter"])
+        b.keys("Done")
+        time.sleep(0.6)
+        check(editor_text(b).endswith("Total: 5\n\n| Day | Plan |\n| --- | --- |\n| Friday | Market<br>Alfama |\n\nDone"), "typed a cell with a line break")
+        cell = """const c = [...document.querySelectorAll('.ed .ln.table .tc')].find(c => c.textContent.includes('Market'));
+            const box = w => { const t = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+                for (let n; (n = t.nextNode());) if (n.data.includes(w)) {
+                    const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect(); } };
+            return [Math.round(box('Alfama').top - box('Market').bottom), Math.round(c.querySelector('.brk').getBoundingClientRect().width)];"""
+        below, tag = b.js(cell)
+        check(below >= 0 and tag == 0, f"away from the caret the cell breaks at <br>, its tag hidden (next line {below}px below, tag {tag}px)")
+        b.chord(KEYS["up"])
+        b.chord(KEYS["up"])
+        time.sleep(0.3)
+        below, tag = b.js(cell)
+        check(below >= 0 and tag > 0, f"on the caret's row the tag shows and the cell still breaks (next line {below}px below, tag {tag}px)")
+        b.shot("tables-line-break")
         check(not severe_logs(b), "no browser errors")
         tables_on_a_phone()
     finally:

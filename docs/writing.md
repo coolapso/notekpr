@@ -200,6 +200,10 @@ and shows like this:
 A table wider than the page scrolls sideways. Colons in the line under the
 header align a column: `:---:` centers it, `---:` puts it on the right.
 
+For a new line inside a cell, type `<br>`: `| Market<br>Alfama |` shows
+*Alfama* under *Market*. The `<br>` itself shows only while the cursor is
+on its row.
+
 ### Merged cells
 
 A Markdown table can't merge cells. For that, write the table in HTML:

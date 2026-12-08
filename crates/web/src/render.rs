@@ -1058,6 +1058,10 @@ mod tests {
         assert!(h.contains("<td><div class=\"tc\">z</div></td>"), "{h}");
         // (A short row is filled up with empty cells.)
         assert_eq!(h.matches("<div class=\"tc").count(), 9, "{h}");
+        // A line break in a cell, as the editor shows it; `</br>` is dropped.
+        let h = render("| a | b |\n| --- | --- |\n| foo<br>bar | c</br>d |\n");
+        assert!(h.contains("<div class=\"tc\">foo<br>bar</div>"), "{h}");
+        assert!(h.contains("<div class=\"tc\">cd</div>"), "{h}");
     }
 
     #[test]

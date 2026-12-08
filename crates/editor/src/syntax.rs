@@ -1027,6 +1027,9 @@ const BG_SHIFT: u32 = 40;
 pub const DATE: Flags = 1 << 44;
 /// The formula of inline math (its `$`s are [`MK`]).
 pub const MATH: Flags = 1 << 45;
+/// A line break (`<br>`): CSS breaks the line after it, also where the tag
+/// itself is hidden (away from the caret).
+pub const BRK: Flags = 1 << 46;
 
 /// The colors in `flags`.
 pub fn colors(flags: Flags) -> Colors {
@@ -1093,6 +1096,7 @@ pub fn classes(flags: Flags) -> String {
         (SUP, "sup"),
         (DATE, "dt"),
         (MATH, "mth"),
+        (BRK, "brk"),
     ] {
         if flags & bit != 0 {
             c.push(name);
@@ -1145,6 +1149,9 @@ pub struct Styled {
     /// The inline HTML elements opened and closed on the line, in the order
     /// they close.
     pub elements: Vec<Element>,
+    /// The line breaks (`<br>`): each gets a span of its own, after which
+    /// CSS breaks the line.
+    pub breaks: Vec<(usize, usize)>,
     /// What a tag can't be put inside of without changing it: code spans,
     /// links, URLs, tags, dates, escapes and the character after a
     /// backslash, runs of delimiters (`**`, `` ` ``), character references
@@ -1451,6 +1458,24 @@ fn inline(line: &str, from: usize, s: &mut Styled, resolves: &dyn Fn(&str) -> bo
                     WIKI | PROTECT | if ok { 0 } else { BROKEN },
                 );
                 set(&mut s.flags, close, close + 2, MK | PROTECT);
+                // A `<br>` in the note's name is part of it, as in the
+                // reading view: no break, and shown when the name is.
+                let name_end = alias_at.unwrap_or(close);
+                for &(a, b) in s
+                    .breaks
+                    .iter()
+                    .filter(|&&(a, _)| a >= i + 2 && a < name_end)
+                {
+                    let keep = if alias_at.is_some() {
+                        !BRK
+                    } else {
+                        !(BRK | MK)
+                    };
+                    for f in &mut s.flags[a..b] {
+                        *f &= keep;
+                    }
+                }
+                s.breaks.retain(|&(a, _)| a < i + 2 || a >= name_end);
                 s.links
                     .push((vis_start, close, Target::Wiki(target.trim().to_string())));
                 s.atoms.push((open, close + 2));
@@ -1683,13 +1708,22 @@ fn html_look(tag: &html::InlineTag) -> Option<Flags> {
 /// Inline HTML elements opened and closed on the line: their tags are
 /// syntax (hidden away from the caret, like Markdown's), and the text
 /// between them looks as in the reading view, colors included; a link opens
-/// on click.
+/// on click. A line break (`<br>`; the reading view drops `</br>`) is
+/// syntax too, and breaks the line as in the reading view.
 fn html_inline(line: &str, tags: &[(usize, usize)], s: &mut Styled) {
     let mut open: Vec<(usize, usize, html::InlineTag)> = vec![];
     for &(a, b) in tags {
-        let Some(tag) = html::inline_tag(&line[a..b]).filter(|t| html_look(t).is_some()) else {
+        let Some(tag) = html::inline_tag(&line[a..b]) else {
             continue;
         };
+        if tag.name == "br" && !tag.closing {
+            set(&mut s.flags, a, b, MK | BRK);
+            s.breaks.push((a, b));
+            continue;
+        }
+        if html_look(&tag).is_none() {
+            continue;
+        }
         if !tag.closing {
             open.push((a, b, tag));
             continue;
@@ -1799,6 +1833,7 @@ fn line_html_inner(
             && link_at(j) == l
             && cell_at(j).is_none()
             && !st.maths.iter().any(|m| m.end() == j)
+            && !st.breaks.iter().any(|b| b.0 == j)
         {
             j += line[j..].chars().next().map(char::len_utf8).unwrap_or(1);
         }
@@ -1893,6 +1928,62 @@ mod tests {
                 Target::Wiki("Some note".into()),
                 Target::Url("https://e.org".into())
             ]
+        );
+    }
+
+    #[test]
+    fn line_breaks() {
+        let st = |line: &str, block: &Block| style_line(line, block, &|_| true);
+        // `<br>`, however written, is syntax that breaks the line; each one
+        // is a span of its own, so two in a row break twice.
+        let line = "a<br>b<BR/><br />c</br>d <b>e<br>f</b>";
+        let s = st(line, &Block::Paragraph);
+        let at = |t: &str| line.find(t).unwrap();
+        assert_eq!(s.flags[at("<br>")], MK | HTML | BRK);
+        assert_eq!(classes(s.flags[at("<BR/>")]), "mk ht brk");
+        assert_eq!(s.flags[at("b<")], 0);
+        assert_eq!(s.flags[at("e<")], STRONG);
+        assert_eq!(
+            s.flags[line.rfind("<br>").unwrap()],
+            MK | HTML | BRK | STRONG
+        );
+        // `</br>` isn't one: the reading view drops it.
+        assert_eq!(s.flags[at("</br>")], HTML);
+        assert_eq!(s.breaks.len(), 4);
+        let html = line_html(line, &s);
+        assert_eq!(
+            html.matches("<span class=\"mk ht brk\">").count(),
+            3,
+            "{html}"
+        );
+        assert!(html.contains(
+            "<span class=\"mk ht brk\">&lt;BR/&gt;</span><span class=\"mk ht brk\">&lt;br /&gt;</span>"
+        ));
+        // Not in code, nor escaped.
+        let line = "`a<br>b` \\<br>";
+        let s = st(line, &Block::Paragraph);
+        assert!(s.flags.iter().all(|f| f & BRK == 0) && s.breaks.is_empty());
+        // Nor in a note's name, which shows it as text, as the reading view
+        // does; in a link's own label it breaks.
+        let line = "[[A<br>B]] [[Known<br>x|y<br>z]]";
+        let s = st(line, &Block::Paragraph);
+        let at = |t: &str| line.find(t).unwrap();
+        assert_eq!(s.flags[at("<br>B")] & (MK | BRK | WIKI), WIKI);
+        assert_eq!(s.flags[at("<br>x")] & (MK | BRK), MK);
+        assert_eq!(s.flags[at("<br>z")] & (MK | BRK), MK | BRK);
+        assert_eq!(s.breaks, [(at("<br>z"), at("<br>z") + 4)]);
+        // In a table's cell, as in the reading view.
+        let line = "| foo<br>bar | x |";
+        let block = Block::Table {
+            row: Row::Body,
+            align: vec![Align::None, Align::None],
+        };
+        let s = st(line, &block);
+        assert_eq!(s.flags[line.find("<br>").unwrap()], MK | HTML | BRK);
+        assert!(
+            line_html(line, &s).starts_with(
+                "<span class=\"td\"><span class=\"tc\"><span class=\"mk tp\">|</span> foo<span class=\"mk ht brk\">&lt;br&gt;</span>bar "
+            )
         );
     }
 

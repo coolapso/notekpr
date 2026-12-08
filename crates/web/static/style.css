@@ -701,6 +701,11 @@ button.list-row:hover:not(:disabled) { background: var(--bg-2); }
 .ed .ht { font-family: var(--mono); font-size: 0.88em; color: var(--muted); }
 .ed .ln.html { font-family: var(--mono); font-size: 14px; color: var(--fg-2); }
 .ed .ln.html .ht { font-size: inherit; }
+/* A line break (`<br>`) breaks the line after its tag, drawn (not text, so
+   the text stays the source); away from the caret's line the tag shrinks to
+   nothing rather than going away, so that it still breaks. */
+.ed.live .brk::after { content: "\A"; white-space: pre; }
+.ed.live .ln:not(.active) .mk.brk { display: inline; font-size: 0; }
 .ed .hw { font-family: var(--sans); font-size: 16px; line-height: 1.7; color: var(--fg); white-space: normal; overflow-wrap: anywhere; padding: 2px 0 6px; }
 .ed .hw img { display: inline; max-height: none; border-radius: 8px; margin: 0; max-width: 100%; }
 .ed .hw a { color: var(--link); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }

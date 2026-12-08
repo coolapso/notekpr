@@ -486,7 +486,7 @@ HOME = [
         | Variety | Type | Days to harvest | Notes |
         |---|:---:|---:|---|
         | San Marzano | paste | 80 | the one for [[Tomato sauce]] |
-        | Sungold | cherry | 60 | eaten before they reach the kitchen |
+        | Sungold | cherry | 60 | eaten before they reach the kitchen<br>split after heavy rain |
         | Brandywine | beefsteak | 90 | <span style="color: #e44045">needs tall stakes</span> |
 
         - Water deeply, not often: see [[Watering schedule]]

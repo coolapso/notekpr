@@ -43,6 +43,10 @@ Wired in through `[patch.crates-io]` in the workspace `Cargo.toml` (and
   from `MAX_CLOCK` (2^31) on and delete ranges past `u32::MAX`. Anyone can
   send blocks under another app's client id; clocks up to `u32::MAX` left
   that app's next edit no room.
+* `block.rs` `ItemContent::decode`: no subdocuments (notekpr never makes
+  them). Deleting one could free the item holding it before the commit
+  destroyed the subdocument, which then read that item (a use-after-free
+  reported in y-crdt issue #806, section 8, with no upstream fix yet).
 * Decoders (`update.rs`, `any.rs`, `block.rs`, `state_vector.rs`): reserve at
   most `encoding::read::PREALLOC_LIMIT` elements up front for counts read
   from input (a fallible reservation still allocated and initialised

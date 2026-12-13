@@ -2079,11 +2079,11 @@ impl ItemContent {
                 }
                 Ok(ItemContent::Any(values))
             }
-            BLOCK_ITEM_DOC_REF_NUMBER => {
-                let mut options = Options::decode(decoder)?;
-                options.should_load = options.should_load || options.auto_load;
-                Ok(ItemContent::Doc(None, Doc::with_options(options)))
-            }
+            // notekpr patch: no subdocuments. notekpr never makes them, and
+            // deleting one could free the item holding it before the commit
+            // destroyed the subdocument, which then read that item (a
+            // use-after-free, y-crdt issue #806).
+            BLOCK_ITEM_DOC_REF_NUMBER => Err(Error::UnexpectedValue),
             _ => Err(Error::UnexpectedValue),
         }
     }

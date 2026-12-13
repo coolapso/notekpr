@@ -1190,6 +1190,24 @@ mod tests {
     }
 
     #[test]
+    fn subdocuments_are_refused() {
+        // From y-crdt issue #806: the first adds a subdocument, the second
+        // deletes it, and yrs's commit read memory its garbage collection
+        // had just freed. notekpr never makes subdocuments: refused (patched
+        // in vendor/yrs).
+        let add: &[u8] = &[
+            1, 3, 3, 0, 7, 1, 0, 1, 7, 0, 3, 0, 1, 9, 4, 3, 1, 0, 116, 0, 0,
+        ];
+        let delete: &[u8] = &[0, 1, 3, 1, 0, 32];
+        let note = NoteDoc::new();
+        assert!(note.apply_update(add).is_err());
+        let _ = note.apply_update(delete);
+        let index = IndexDoc::new();
+        assert!(index.apply_update(add).is_err());
+        let _ = index.apply_update(delete);
+    }
+
+    #[test]
     fn an_update_cannot_use_up_someone_elses_clock() {
         // Found by review: an editor could send blocks under another app's
         // client id (it is in every update that app sends) ending at

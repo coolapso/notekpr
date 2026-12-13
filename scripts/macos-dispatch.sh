@@ -4,21 +4,21 @@
 #   scripts/macos-dispatch.sh release   for the release tagged at HEAD (task release:macos:dispatch)
 #   scripts/macos-dispatch.sh check     for what's here now, publishing nothing (task ci:macos:dispatch)
 #
-# On the Mac MAC_HOST names (an SSH destination; the Taskfile's default is
-# mac01) when it answers over SSH: scripts/macos-build.sh
-# builds there. A release's tag comes from GitHub; a check's code goes over
-# SSH, with `git push`, so unpushed commits and uncommitted changes can be
-# checked too and nothing reaches GitHub. Otherwise on GitHub's macOS
-# runner (.github/workflows/macos.yml), or there at once with
-# MAC_HOST=github, which can check only what's on GitHub. Either way the
-# build runs on without this: Ctrl+C stops only the following, and a build
-# still going is followed when this runs again, not started twice.
+# On the Mac MAC_HOST names (an SSH destination, mac01 by default) when it
+# answers over SSH: scripts/macos-build.sh builds there. A release's tag
+# comes from GitHub; a check's code goes over SSH, with `git push`, so
+# unpushed commits and uncommitted changes can be checked too and nothing
+# reaches GitHub. Otherwise on GitHub's macOS runner
+# (.github/workflows/macos.yml), or there at once with MAC_HOST=github,
+# which can check only what's on GitHub. Either way the build runs on
+# without this: Ctrl+C stops only the following, and a build still going is
+# followed when this runs again, not started twice.
 set -eu
 cd "$(dirname "$0")/.."
 
 repo=coolapso/notekpr
 mode=${1:-}
-host=${MAC_HOST:-github}
+host=${MAC_HOST:-mac01}
 
 case $mode in
   release)

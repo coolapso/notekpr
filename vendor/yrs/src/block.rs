@@ -1567,6 +1567,14 @@ impl Item {
 
     pub(crate) fn gc(&mut self, collector: &mut GCCollector, parent_gc: bool) {
         if self.is_deleted() {
+            // notekpr patch: a deleted type that still holds something live
+            // (only a crafted update makes one: deleting a type deletes all
+            // it holds) is left as it is. Collecting it freed the type and its
+            // deleted contents while the live ones still pointed at them, and
+            // the commit then wrote into that memory merging the live ones.
+            if !self.content.all_deleted() {
+                return;
+            }
             self.content.gc(collector);
             let len = self.len();
             if parent_gc {
@@ -2137,6 +2145,28 @@ impl ItemContent {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// notekpr patch: whether everything a type holds (its list, every value
+    /// its map keys had, and what those hold) is deleted. True for any other
+    /// content.
+    pub(crate) fn all_deleted(&self) -> bool {
+        let deleted = |mut curr: Option<ItemPtr>, right: bool| {
+            while let Some(item) = curr {
+                if !item.is_deleted() || !item.content.all_deleted() {
+                    return false;
+                }
+                curr = if right { item.right } else { item.left };
+            }
+            true
+        };
+        match self {
+            ItemContent::Type(branch) => {
+                deleted(branch.start, true)
+                    && branch.map.values().all(|ptr| deleted(Some(*ptr), false))
+            }
+            _ => true,
         }
     }
 

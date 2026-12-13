@@ -1,11 +1,11 @@
 # yrs 0.28.2, patched
 
 This is yrs 0.28.2 (https://github.com/y-crdt/y-crdt, MIT license — see the
-upstream repository's LICENSE) with fixes for panics found by fuzzing
-notekpr (`fuzz/`, target `crdt`). A panic in the browser build aborts the
-whole app, and CRDT updates come from other people, so any vault member (or a
-recipient with editing rights) could crash everyone's tabs with a crafted
-update.
+upstream repository's LICENSE) with fixes for panics and memory errors
+found by fuzzing notekpr (`fuzz/`, target `crdt`). A panic in the browser
+build aborts the whole app, and CRDT updates come from other people, so any
+vault member (or a recipient with editing rights) could crash everyone's
+tabs with a crafted update.
 
 Wired in through `[patch.crates-io]` in the workspace `Cargo.toml` (and
 `fuzz/Cargo.toml`). Every change is marked `notekpr patch` in the source:
@@ -29,6 +29,13 @@ Wired in through `[patch.crates-io]` in the workspace `Cargo.toml` (and
   which a snapshot then left out for good).
 * `block_store.rs` `ClientBlockList::squash_left`: a parent without the
   squashed item's key is left alone (the original unwrapped the entry).
+* `block.rs` `Item::gc` and `ItemContent::all_deleted`: a deleted type that
+  still holds something live is not garbage collected (deleting a type
+  deletes all it holds, so only a crafted update leaves one). The original
+  freed the type and its deleted contents anyway while the live ones still
+  pointed at them; the commit then wrote into that memory, merging the live
+  ones (AddressSanitizer shows it every time; without it, a crash now and
+  then on macOS).
 * `update.rs` `Update::decode` and `id_set.rs` `Range::decode`: refuse what
   breaks the store's invariants later (and panicked while committing or
   encoding): a client listed twice, empty blocks of any kind (upstream

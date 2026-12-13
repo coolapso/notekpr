@@ -1169,7 +1169,11 @@ mod tests {
         let _ = NoteDoc::new().apply_update(crash);
         let _ = IndexDoc::new().apply_update(crash);
         // Unwrapped a missing map entry while squashing blocks on commit
-        // (patched in vendor/yrs).
+        // (patched in vendor/yrs). It deletes a map one of whose keys still
+        // has live values: collecting the map freed memory those values
+        // pointed at, and the commit then wrote into it (patched in
+        // vendor/yrs too). Memory errors fail only under AddressSanitizer,
+        // or now and then on macOS.
         let crash: &[u8] = &[
             3, 3, 1, 1, 7, 1, 1, 122, 1, 1, 83, 1, 1, 1, 1, 41, 1, 1, 39, 1, 152, 1, 203, 1, 65, 1,
             3, 1, 1, 0, 0, 52, 20, 1, 1, 0, 91, 59, 1, 73, 0, 2, 2, 2, 2, 3, 3, 3, 50, 1, 0, 4, 0,

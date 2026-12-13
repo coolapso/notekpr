@@ -667,6 +667,10 @@ impl ItemPtr {
             && other.origin == Some(self.last_id())
             && self.right_origin == other.right_origin
             && self.right == Some(other)
+            // notekpr patch (y-crdt issue #806's): blocks of different lists must not merge: the
+            // parent's map entry would be left pointing at the removed block
+            && self.parent == other.parent
+            && self.parent_sub == other.parent_sub
             && self.is_deleted() == other.is_deleted()
             && (self.redone.is_none() && other.redone.is_none())
             && (!self.info.is_linked() && !other.info.is_linked()) // linked items cannot be merged
@@ -1033,6 +1037,17 @@ impl<'doc> TransactionMut<'doc> {
                 return None;
             }
         };
+
+        // notekpr patch (y-crdt issue #806's): the neighbours named by a block's origins must be
+        // in the same list as the block. Honest updates always agree; a block that repeats known
+        // clocks under another parent gets its origin from trimming, which links it into a list
+        // it does not belong to.
+        let stranger =
+            |n: &ItemPtr| n.parent != TypePtr::Branch(parent) || n.parent_sub != item.parent_sub;
+        if item.left.as_ref().is_some_and(stranger) || item.right.as_ref().is_some_and(stranger) {
+            self.integrate_gc(item.range(), 0);
+            return None;
+        }
 
         if item.detect_conflict() {
             item.resolve_conflict(&mut store.blocks);

@@ -43,6 +43,14 @@ Wired in through `[patch.crates-io]` in the workspace `Cargo.toml` (and
   from `MAX_CLOCK` (2^31) on and delete ranges past `u32::MAX`. Anyone can
   send blocks under another app's client id; clocks up to `u32::MAX` left
   that app's next edit no room.
+* `block.rs` `TransactionMut::integrate_item` and `ItemPtr::try_squash`
+  (the patch in y-crdt issue #806, section 7): a block whose neighbours
+  are in another list is kept as garbage collected instead of being linked
+  in, and blocks of different lists don't merge. A block repeating known
+  clocks under another parent got its origin from trimming, so it was
+  linked into the wrong list and recorded under its own parent's key; the
+  commit merged it away, and the next update read the freed block through
+  that key (a use-after-free).
 * `block.rs` `ItemContent::decode`: no subdocuments (notekpr never makes
   them). Deleting one could free the item holding it before the commit
   destroyed the subdocument, which then read that item (a use-after-free

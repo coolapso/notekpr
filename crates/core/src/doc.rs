@@ -1208,6 +1208,35 @@ mod tests {
     }
 
     #[test]
+    fn a_block_stays_out_of_a_list_it_does_not_belong_to() {
+        // From y-crdt issue #806: blocks repeating clocks the note already
+        // has, but under another parent, were linked into the note's text
+        // and recorded under that parent's key; the commit then merged them
+        // away, and the next update read the key's freed block (patched in
+        // vendor/yrs). Memory errors fail only under AddressSanitizer.
+        let theirs = Doc::with_client_id(1);
+        let text = theirs.get_or_insert_text(NOTE_TEXT);
+        text.insert(&mut theirs.transact_mut(), 0, "hello world");
+        text.remove_range(&mut theirs.transact_mut(), 2, 3);
+        let note = NoteDoc::new();
+        note.apply_update(
+            &theirs
+                .transact()
+                .encode_state_as_update_v1(&StateVector::default()),
+        )
+        .unwrap();
+        // Client 1 from clock 0: 638 deleted elements under root "a", key "}".
+        let crafted: [&[u8]; 2] = [
+            &[1, 1, 1, 0, 49, 1, 1, 97, 1, 125, 254, 4, 0],
+            &[1, 1, 0, 5, 49, 1, 1, 97, 1, 125, 4, 0],
+        ];
+        for update in crafted {
+            let _ = note.apply_update(update);
+        }
+        assert_eq!(note.text(), "he world");
+    }
+
+    #[test]
     fn an_update_cannot_use_up_someone_elses_clock() {
         // Found by review: an editor could send blocks under another app's
         // client id (it is in every update that app sends) ending at

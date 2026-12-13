@@ -63,6 +63,11 @@ vars:
   # runtime-version) and the Rust extension of the freedesktop SDK under it.
   FLATPAK_GNOME: "51"
   FLATPAK_FREEDESKTOP: "26.08"
+  # macOS lets a program open 256 files by default, too few for the tests
+  # that start servers (many at once; they run on macOS too, as the desktop
+  # app has the server inside); Linux allows 1024 or more. Those tests'
+  # commands start with this, which raises the limit on macOS only.
+  MORE_FILES: '{{if eq OS "darwin"}}sh -c ''ulimit -n 10240 && exec "$0" "$@"''{{end}}'
 
 tasks:
   default:
@@ -345,7 +350,7 @@ tasks:
     desc: Run all Rust tests (every crate in the workspace)
     deps: [rust]
     cmds:
-      - cargo test --locked --workspace {{.TEST_FLAGS}}
+      - "{{.MORE_FILES}} cargo test --locked --workspace {{.TEST_FLAGS}}"
       # The diagram module, a workspace of its own (crates/diagram/Cargo.toml says why).
       - cargo test --locked --manifest-path crates/diagram/Cargo.toml --target-dir target {{.TEST_FLAGS}}
 
@@ -359,13 +364,13 @@ tasks:
     desc: Server API tests with real client-side crypto
     deps: [rust]
     cmds:
-      - cargo test -p notekpr-server
+      - "{{.MORE_FILES}} cargo test -p notekpr-server"
 
   test:cli:
     desc: Sync engine, Markdown mirror and gateway against an in-process server
     deps: [rust]
     cmds:
-      - cargo test -p notekpr-cli
+      - "{{.MORE_FILES}} cargo test -p notekpr-cli"
 
   test:web:
     desc: Safe rendering, zip (natively)

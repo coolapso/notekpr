@@ -42,8 +42,8 @@ vars:
   COPR_PROJECT: coolapso/notekpr
   COPR_CLI_VERSION: "2.6"
   # The Mac that makes the macOS files (release:macos:dispatch,
-  # ci:macos:dispatch), the maintainer's, an SSH destination: when it doesn't
-  # answer, GitHub's macOS runner does; MAC_HOST=github goes there at once.
+  # ci:macos:dispatch), an SSH destination: when it doesn't answer, GitHub's
+  # macOS runner does; MAC_HOST=github goes there at once.
   MAC_HOST: '{{.MAC_HOST | default "mac01"}}'
   # What an installed package of the CLI must do and hold (test:packages,
   # test:srpm).

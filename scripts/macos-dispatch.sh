@@ -5,7 +5,7 @@
 #   scripts/macos-dispatch.sh check     for what's here now, publishing nothing (task ci:macos:dispatch)
 #
 # On the Mac MAC_HOST names (an SSH destination; the Taskfile's default is
-# the maintainer's, mac01) when it answers over SSH: scripts/macos-build.sh
+# mac01) when it answers over SSH: scripts/macos-build.sh
 # builds there. A release's tag comes from GitHub; a check's code goes over
 # SSH, with `git push`, so unpushed commits and uncommitted changes can be
 # checked too and nothing reaches GitHub. Otherwise on GitHub's macOS

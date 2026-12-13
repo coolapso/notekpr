@@ -1,7 +1,7 @@
 #!/bin/sh
-# A macOS build on a Mac of the maintainer's (Apple's tools run on Macs
-# only). Not run here: scripts/macos-dispatch.sh sends it over SSH, where
-# /bin/sh runs it from its input:
+# A macOS build on a remote Mac (Apple's tools run on Macs only). Not run
+# here: scripts/macos-dispatch.sh sends it over SSH, where /bin/sh runs it
+# from its input:
 #
 #   prepare          the clone below, made if missing and fetched from GitHub
 #   release v1.2.3   task release:macos at that tag: the files on its GitHub Release

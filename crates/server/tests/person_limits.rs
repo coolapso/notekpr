@@ -62,6 +62,16 @@ async fn admin_user(srv: &TestServer, id: &str) -> AdminUser {
 }
 
 /// The status, error code and `Retry-After` of an answer.
+/// `GET /me` `n` times as `api`, at most 100 at once: connections waiting
+/// to be accepted past the system's queue are reset (macOS queues 128).
+async fn burst(api: &Api, n: usize) -> Vec<reqwest::Response> {
+    futures::stream::iter((0..n).map(|_| api.req(Method::GET, "/me").send()))
+        .buffer_unordered(100)
+        .map(|r| r.unwrap())
+        .collect()
+        .await
+}
+
 async fn refusal(r: reqwest::Response) -> (u16, String, Option<u64>) {
     let status = r.status().as_u16();
     let after = r
@@ -466,11 +476,8 @@ async fn a_session_that_keeps_going_past_its_rate_gets_its_person_suspended() {
     // (each second drains 20).
     let mut suspended = false;
     for _ in 0..80 {
-        let answers =
-            futures::future::join_all((0..200).map(|_| script.req(Method::GET, "/me").send()))
-                .await;
-        for a in answers {
-            let (_, code, _) = refusal(a.unwrap()).await;
+        for a in burst(&script, 200).await {
+            let (_, code, _) = refusal(a).await;
             suspended |= code == ERROR_SUSPENDED;
         }
         if suspended {
@@ -498,11 +505,8 @@ async fn a_session_that_keeps_going_past_its_rate_gets_its_person_suspended() {
     })
     .await;
     for _ in 0..70 {
-        let answers =
-            futures::future::join_all((0..200).map(|_| bob_api.req(Method::GET, "/me").send()))
-                .await;
-        for a in answers {
-            assert_ne!(refusal(a.unwrap()).await.1, ERROR_SUSPENDED);
+        for a in burst(&bob_api, 200).await {
+            assert_ne!(refusal(a).await.1, ERROR_SUSPENDED);
         }
     }
     assert_eq!(admin_user(&srv, &bob.user.id).await.suspended_until, None);

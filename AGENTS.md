@@ -199,7 +199,8 @@ packaging/      the CLI's and the desktop app's release builds (GoReleaser,
                 flatpak/ (the app's Flatpak: manifest template, build.sh, generate.py) ·
                 windows/ (the Windows installers, NSIS: made by the Windows builds'
                 hooks) · macos/ (the app's .app and .dmg, the CLI's archive: on a
-                Mac, task build:macos; for releases GitHub's macOS runner,
+                Mac, task build:macos; for releases a remote Mac over SSH,
+                scripts/macos-dispatch.sh, or GitHub's macOS runner,
                 .github/workflows/macos.yml) · screenshots/ (app stores' pictures);
                 Linux: .tar.gz, .deb, .rpm, AUR, COPR, a .flatpak on the release;
                 Windows (x64): installers; macOS (Apple Silicon): .dmg, .tar.gz

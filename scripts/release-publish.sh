@@ -6,7 +6,8 @@
 #     app's files and packages (release:clients: GoReleaser, the AUR), then
 #     their COPR builds (release:copr, from the source GoReleaser put on the
 #     release);
-#   - the macOS files, built on GitHub's macOS runner (release:macos:dispatch);
+#   - the macOS files, built on a remote Mac, or GitHub's macOS
+#     runner when it doesn't answer (release:macos:dispatch);
 #   - the docs site (docs:deploy).
 # Each step is a task that can run again on its own. One that fails stops
 # only what comes after it in its own part; at the end, what isn't out is

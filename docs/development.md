@@ -412,12 +412,17 @@ Before 1.0.0 it bumped the minor one (a `version_ceiling` in
 ```sh
 task tools:release      # once: semrel (needs Go); also needs jq, and gh signed in (or GITHUB_TOKEN)
 task release:plugins    # once: semrel's plugins, pinned in .semrel.lock, into .semrel/
-task release:check      # CI's checks, then a preview of the next version and its notes
+task release:check      # CI's checks here and the macOS ones on a Mac at once, then a preview of the next version and its notes
 task release            # the same, then the release
 ```
 
-`task release` tags the next version (`v0.2.0`), pushes the tag, creates
-the GitHub Release with the notes, then publishes it (`task
+`task release` first runs CI's checks on this machine and, at the same
+time, the macOS ones on a Mac (`task ci:macos:dispatch`, below): every
+Rust test on macOS, and the macOS files built as a snapshot. Nothing is
+tagged, built or published unless both pass, so no release goes out with
+macOS files that would need another release to fix. Then it tags the next
+version (`v0.2.0`), pushes the tag, creates the GitHub Release with the
+notes, and publishes it (`task
 release:publish`, `scripts/release-publish.sh`) in three parts at once,
 as none waits for another:
 
@@ -425,7 +430,8 @@ as none waits for another:
   `ghcr.io/coolapso/notekpr-demo`, tagged `0.2.0` and `latest`; then the
   CLI and the desktop app (below: `release:clients`); then their COPR
   builds (`release:copr`), one after the other;
-- the macOS files, on GitHub's macOS runner (`release:macos:dispatch`);
+- the macOS files, on a remote Mac, or GitHub's macOS runner when
+  it doesn't answer (`release:macos:dispatch`);
 - the docs site (`task docs:deploy`, see "The docs site").
 
 A step that fails stops only what comes after it in its own part. At the
@@ -474,8 +480,9 @@ task release:clients    # the files and packages on the GitHub Release, the Flat
 task release:copr       # the COPR builds (again: waits for those already started)
 task copr:project       # once: create the COPR project
 task build:macos        # on a Mac: the macOS files into dist/clients (a snapshot)
-task ci:macos           # on a Mac: every Rust test, then build:macos (gh workflow run macos.yml: on GitHub's)
-task release:macos:dispatch  # the macOS files for the release tag at HEAD (again: waits for a run still going)
+task ci:macos           # on a Mac: every Rust test, then build:macos
+task ci:macos:dispatch  # ci:macos for this checkout as it is, on a remote Mac (or GitHub's macOS runner)
+task release:macos:dispatch  # the macOS files for the release tag at HEAD, the same way (again: follows a build still going)
 ```
 
 A release adds to the GitHub Release semrel made (its notes stay):
@@ -533,20 +540,43 @@ storage needs: `MACOSX_DEPLOYMENT_TARGET`, and the same in
 `packaging/macos/package.sh` puts the app in `notekpr.app` with its
 Info.plist and icon (`crates/desktop/icons/icon.icns`, from
 `scripts/logo.py`), signs it ad hoc, and makes the disk image and the
-CLI's archive. For a release, `release:publish` has GitHub's macOS runner
-do it while the rest goes out (`task release:macos:dispatch` starts
-`.github/workflows/macos.yml` for the tag and waits for it; run again
-while that run is still going, it waits for it instead): the
-workflow installs the tools and runs `task release:macos`, the task a Mac
-of our own would run, which attaches the two files to the release with
-their checksums (`notekpr_macos_checksums.txt`: GoReleaser's list
-stays as it is). Started without a tag (`gh
-workflow run macos.yml`, after pushing), the workflow runs `task
-ci:macos` instead: every Rust test on macOS, then the files as a snapshot,
-which the run keeps for two weeks; nothing is published. Run it before a
-release that changed anything macOS builds. Nobody has tried the app or
-the CLI on a Mac by hand yet (there is no Mac to try them on), so the
-docs say macOS isn't fully tested; take that out once someone has. They
+CLI's archive. For a release, `release:publish` has a Mac do it while the
+rest goes out: `task release:macos:dispatch` (`scripts/macos-dispatch.sh`)
+has it run `task release:macos`, which attaches the two files to the
+release with their checksums (`notekpr_macos_checksums.txt`: GoReleaser's
+list stays as it is), and waits for it.
+
+- On a remote Mac when it answers over SSH (`MAC_HOST`, an SSH
+  destination, `mac01` by default): `scripts/macos-build.sh`, sent there,
+  builds in a clone of its own (`~/notekpr-builds/notekpr`, never one
+  someone works in; the release's tag fetched from GitHub) with the Rust
+  and the wasm-bindgen CLI the commit pins, installed beside the Mac's
+  own. The build runs
+  detached, its log in `~/notekpr-builds/logs`: a lost connection or
+  Ctrl+C stops only the following, and run again while the build is
+  going, the task follows it instead of starting another. The Mac needs this machine's SSH key, and
+  git, go-task, rustup and, for releases, gh signed in, on the PATH
+  commands run over SSH get (`~/.zshenv`). A build that fails there is
+  reported, not sent to GitHub: fix it and run the task again.
+- Otherwise on GitHub's macOS runner (`MAC_HOST=github` sends it there at
+  once): the task starts `.github/workflows/macos.yml` for the tag, which
+  installs the tools and runs the same task, and waits for the run (run
+  again while it is going, it waits for that one instead).
+
+`task ci:macos:dispatch` does the same with `task ci:macos`: every Rust
+test on macOS, then the files as a snapshot (on the Mac in that clone's
+`dist/clients`; GitHub's run keeps them for two weeks); nothing is
+published. It checks this checkout as it is, uncommitted changes and new
+files included, which makes it the way to try a change on macOS while
+working on it: the files become a commit of their own, made with a
+temporary index (the checkout, its index and its history stay as they
+are), which `git push` sends over SSH to the Mac's clone
+(`refs/checks/latest`), so nothing goes to GitHub. GitHub's runner can
+only check a branch as it is on GitHub: without the Mac, there must be no
+uncommitted changes and the branch must be pushed. `task release:check`,
+and so `task release`, runs it beside CI's checks. Nobody has tried the app or the CLI on a Mac by
+hand yet, so the docs say macOS isn't fully tested; take that out once
+someone has. They
 aren't signed with an Apple Developer ID or notarized (#33), so macOS asks
 people to allow the app once (*Privacy & Security → Open Anyway*), and the
 CLI runs only when downloaded with curl, not a browser.

@@ -41,6 +41,10 @@ vars:
   # copr-cli `task tools:copr` installs.
   COPR_PROJECT: coolapso/notekpr
   COPR_CLI_VERSION: "2.6"
+  # The Mac that makes the macOS files (release:macos:dispatch,
+  # ci:macos:dispatch), the maintainer's, an SSH destination: when it doesn't
+  # answer, GitHub's macOS runner does; MAC_HOST=github goes there at once.
+  MAC_HOST: '{{.MAC_HOST | default "mac01"}}'
   # What an installed package of the CLI must do and hold (test:packages,
   # test:srpm).
   # (Its third-party notices by the package's list: Debian's and Ubuntu's
@@ -68,6 +72,11 @@ vars:
   # app has the server inside); Linux allows 1024 or more. Those tests'
   # commands start with this, which raises the limit on macOS only.
   MORE_FILES: '{{if eq OS "darwin"}}sh -c ''ulimit -n 10240 && exec "$0" "$@"''{{end}}'
+
+# For the tasks run by other tasks' commands (release:check, release:publish):
+# `task release MAC_HOST=github` reaches the macOS dispatch through them.
+env:
+  MAC_HOST: "{{.MAC_HOST}}"
 
 tasks:
   default:
@@ -537,8 +546,9 @@ tasks:
       - packaging/run.sh packaging/rpm/srpm.sh dist/clients
 
   # macOS builds need Apple's own tools, which run on Macs only (and Apple's
-  # licence allows them there only): no Docker image. GitHub's macOS runner
-  # runs these for releases (release:macos:dispatch).
+  # licence allows them there only): no Docker image. A remote Mac
+  # runs these for releases over SSH, or GitHub's macOS runner when it doesn't
+  # answer (release:macos:dispatch, ci:macos:dispatch).
   build:macos:
     desc: "On a Mac (Apple Silicon): build the CLI's and the desktop app's macOS release files into dist/clients, the app's .dmg and the CLI's .tar.gz (packaging/macos), as VERSION (default: named as GoReleaser names a snapshot)"
     deps: [rust]
@@ -565,14 +575,19 @@ tasks:
         dist/clients
 
   ci:macos:
-    desc: "On a Mac: every Rust test, then the macOS release files as a snapshot (build:macos), publishing nothing — GitHub's macOS runner runs it when .github/workflows/macos.yml is started without a tag (gh workflow run macos.yml)"
+    desc: "On a Mac: every Rust test, then the macOS release files as a snapshot (build:macos), publishing nothing — ci:macos:dispatch has it run on a remote Mac or GitHub's macOS runner"
     cmds:
-      # Every test program, also after one fails: a run on GitHub's Mac
-      # shows all that fails there at once.
+      # Every test program, also after one fails: a run on a Mac shows all
+      # that fails there at once.
       - task: test
         vars:
           TEST_FLAGS: --no-fail-fast
       - task: build:macos
+
+  ci:macos:dispatch:
+    desc: "Run ci:macos for this checkout as it is, uncommitted changes included, publishing nothing, and wait for it: on the Mac MAC_HOST names (default mac01) when it answers over SSH, the code sent there with git push (nothing goes to GitHub); otherwise on GitHub's macOS runner, for the branch as pushed (MAC_HOST=github: there at once) — release:check runs it beside CI's checks (scripts/macos-dispatch.sh)"
+    cmds:
+      - scripts/macos-dispatch.sh check
 
   test:packages:
     desc: "Install the CLI's .deb in Debian and its .rpm in AlmaLinux 8 (glibc 2.28, the oldest the builds run on), the desktop app's .deb in Ubuntu 22.04 (the oldest it is for) and Debian and its .rpm in Fedora, and check them: for amd64, and for arm64 where Docker can run it (qemu) — after build:clients"
@@ -803,7 +818,7 @@ tasks:
       - semrel plugin restore --env-file ""
 
   release:check:
-    desc: "Run CI's checks and preview the next release without changing GitHub or git (VERSION=x.y.z to choose the version)"
+    desc: "Run CI's checks here and the macOS ones on a Mac (ci:macos:dispatch) at once, and once both pass, preview the next release without changing GitHub or git (VERSION=x.y.z to choose the version)"
     preconditions:
       - sh: command -v semrel
         msg: "semrel is missing: task tools:release"
@@ -825,8 +840,22 @@ tasks:
         msg: "wrangler is missing, which publishes the docs site (Arch: wrangler)"
       - sh: 'test -n "${CLOUDFLARE_API_TOKEN:-}" || wrangler whoami 2>/dev/null | grep -q "You are logged in"'
         msg: "wrangler isn't signed in, so the docs site couldn't be published: wrangler login (or CLOUDFLARE_API_TOKEN in the environment)"
-    deps: [ci:check]
     cmds:
+      # Nothing is released unless the code passes its tests on Linux and
+      # on macOS: a release with broken macOS files would need another to
+      # fix it. The two run at once, the Mac's lines named after its task;
+      # both are waited for, so that one run shows all that fails.
+      - |
+        set -u
+        task --output prefixed ci:macos:dispatch &
+        macos=$!
+        failed=
+        task ci:check || failed="$failed ci:check"
+        wait "$macos" || failed="$failed ci:macos:dispatch"
+        if [ -n "$failed" ]; then
+          echo "Nothing released: these failed:$failed" >&2
+          exit 1
+        fi
       - semrel config validate --env-file ""
       - packaging/run.sh goreleaser check
       # Only commits since the last release: the history before the first
@@ -916,7 +945,7 @@ tasks:
         packaging/run.sh goreleaser release --clean
 
   release:macos:
-    desc: "On a Mac: the macOS release files for the release tagged at HEAD (build:macos), attached to its GitHub Release with their checksums (notekpr_macos_checksums.txt) — GitHub's macOS runner runs this (release:macos:dispatch)"
+    desc: "On a Mac: the macOS release files for the release tagged at HEAD (build:macos), attached to its GitHub Release with their checksums (notekpr_macos_checksums.txt) — release:macos:dispatch has it run on a remote Mac or GitHub's macOS runner"
     vars:
       TAG:
         sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null || true
@@ -942,40 +971,9 @@ tasks:
         gh release upload {{.TAG}} --repo coolapso/notekpr --clobber $files "$sums"
 
   release:macos:dispatch:
-    desc: "Have GitHub's macOS runner make the macOS release files for the release tagged at HEAD and attach them (.github/workflows/macos.yml runs release:macos), and wait for it — release:publish does, beside the rest; run it again if it failed there (a run still going for the tag is waited for, not started again)"
-    vars:
-      TAG:
-        sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null || true
-    preconditions:
-      - sh: test -n "{{.TAG}}"
-        msg: "HEAD has no release tag: the macOS files are made for a release (task release)"
-      - sh: 'test -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" || gh auth status >/dev/null 2>&1'
-        msg: Set GITHUB_TOKEN, or sign in with gh auth login.
+    desc: "Have a Mac run release:macos for the release tagged at HEAD (its macOS files on the GitHub Release), and wait for it — release:publish does, beside the rest; run it again if it failed there. On the Mac MAC_HOST names (default mac01) when it answers over SSH, otherwise on GitHub's macOS runner (MAC_HOST=github: there at once). A build still going for the tag is followed, not started again (scripts/macos-dispatch.sh)"
     cmds:
-      - |
-        set -eu
-        repo=coolapso/notekpr
-        # A run for this tag still going (waiting for it stopped): wait for that one.
-        id=$(gh run list --repo "$repo" --workflow macos.yml --event workflow_dispatch \
-          --json databaseId,displayTitle,status \
-          --jq 'map(select((.displayTitle | endswith(" {{.TAG}}")) and .status != "completed"))[0].databaseId // empty')
-        if [ -z "$id" ]; then
-          since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          gh workflow run macos.yml --repo "$repo" --ref {{.TAG}} -f tag={{.TAG}}
-          # The run just asked for: the workflow's newest for this tag since.
-          for _ in $(seq 30); do
-            id=$(gh run list --repo "$repo" --workflow macos.yml --event workflow_dispatch --created ">=$since" \
-              --json databaseId,displayTitle --jq 'map(select(.displayTitle | endswith(" {{.TAG}}")))[0].databaseId // empty')
-            [ -n "$id" ] && break
-            sleep 2
-          done
-          if [ -z "$id" ]; then
-            echo "The macOS build didn't start: gh run list --repo $repo --workflow macos.yml" >&2
-            exit 1
-          fi
-        fi
-        echo "The macOS build: https://github.com/$repo/actions/runs/$id"
-        gh run watch "$id" --repo "$repo" --exit-status > /dev/null
+      - scripts/macos-dispatch.sh release
 
   release:copr:
     desc: "Have COPR ({{.COPR_PROJECT}}) build the CLI and the desktop app for the release tagged at HEAD, from the source archive on its GitHub Release (release:clients puts it there), and wait for them — release:publish does, after release:clients. Run again, it waits for the builds it started before (dist/copr/<version>/builds) and starts again only those that failed"

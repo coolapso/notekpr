@@ -159,7 +159,7 @@ tasks:
   # ------------------------------------------------------------------ docs site
 
   docs:serve:
-    desc: "Preview the docs site (docs.notekpr.md: docs/*.md with Hugo, docs/site) on http://localhost:{{.DOCS_PORT}}, updated as the docs change (another port: DOCS_PORT=…)"
+    desc: "Preview the docs site on http://localhost:{{.DOCS_PORT}}, updated as the docs change (another port: DOCS_PORT=…)"
     env:
       HUGO_NOTEKPR_VERSION: "{{.DOCS_RELEASE}}"
     cmds:
@@ -180,21 +180,21 @@ tasks:
       - python3 scripts/check-docs.py
 
   docs:shots:
-    desc: "Take the user guide's screenshots again (docs/assets/guide) from a demo of their own (chromium + chromedriver); one or some: task docs:shots -- --only gs-app,wr-math"
+    desc: "Take the user guide's screenshots again (docs/assets/guide); some only: task docs:shots -- --only gs-app,wr-math"
     deps: [build:server, build:cli]
     cmds:
       - CARGO_TARGET_DIR="{{.WEB_TARGET_DIR}}" PROFILE=dev OUT=target/guide-web ./scripts/build-web.sh > /dev/null
       - python3 -u scripts/guide-shots.py --web target/guide-web {{.CLI_ARGS}}
 
   docs:theme:
-    desc: "Copy the Dockleaf theme into docs/site/themes/dockleaf from a checkout: task docs:theme DOCKLEAF=~/Dev/dockleaf (REF=a tag or commit; default the checkout's)"
+    desc: "Copy the Dockleaf theme in from a checkout: task docs:theme DOCKLEAF=~/Dev/dockleaf (REF=a tag or commit)"
     requires:
       vars: [DOCKLEAF]
     cmds:
       - scripts/docs-theme.sh "{{.DOCKLEAF}}" "{{.REF | default "HEAD"}}"
 
   docs:deploy:
-    desc: "Check the docs site, build it and publish it on Cloudflare Pages (project {{.DOCS_PROJECT}}, docs.notekpr.md) with wrangler: from main the site itself, from another branch a preview (task release does, last; run it again if it failed there)"
+    desc: "Check, build and publish the docs site on Cloudflare Pages (from a branch other than main: a preview)"
     preconditions:
       - sh: command -v wrangler >/dev/null
         msg: "The docs site is published with wrangler (Arch: wrangler), signed in once with `wrangler login` (or CLOUDFLARE_API_TOKEN in the environment)."
@@ -271,7 +271,7 @@ tasks:
       - ./target/debug/notekpr-server --dev-mode --adminless {{.ADMINLESS}} --web-dir dist/web --data-dir {{.DATA_DIR}} --listen {{.LISTEN}} --public-url {{.PUBLIC_URL}} --log-format pretty {{.CLI_ARGS}}
 
   desktop:
-    desc: "Run the desktop app with the web client inside (unoptimized), e.g. against `task dev`: choose http://localhost:8080 in it. A second person side by side: task desktop -- --profile bob. Its settings and data are in data/desktop, apart from an installed app's"
+    desc: "Run the desktop app, web client unoptimized, data in data/desktop; a second person: task desktop -- --profile bob"
     deps: [rust]
     cmds:
       - CARGO_TARGET_DIR={{.WEB_TARGET_DIR}} PROFILE=dev OUT=dist/desktop-web ./scripts/build-web.sh > /dev/null
@@ -280,7 +280,7 @@ tasks:
       - 'TAURI_CONFIG=''{"build":{"frontendDist":"../../dist/desktop-web"}}'' cargo run -q -p notekpr-desktop -- --config-dir "{{.ROOT_DIR}}/data/desktop/config" --data-dir "{{.ROOT_DIR}}/data/desktop/data" {{.CLI_ARGS}}'
 
   dev:adminless:
-    desc: "`task dev` as an admin-less instance: nobody signing in administers anything, only admin clients (the dev one: its curl line) do. Same data as `task dev`"
+    desc: "`task dev` as an admin-less instance: only admin clients administer it (same data as `task dev`)"
     cmds:
       - task: dev
         vars: { ADMINLESS: "true" }
@@ -297,7 +297,7 @@ tasks:
       - task: build:web:dev
 
   web:card:
-    desc: "Render the social card (scripts/social-card.html: the picture a link to a server shows) to crates/web/static/social.png, 1200×630, with headless Chromium"
+    desc: "Render the social card (scripts/social-card.html) to crates/web/static/social.png with headless Chromium"
     preconditions:
       - sh: command -v chromium >/dev/null && command -v optipng >/dev/null
         msg: "Needs chromium and optipng."
@@ -312,7 +312,7 @@ tasks:
       - rm -rf {{.DATA_DIR}}
 
   demo:
-    desc: "Run a demo on http://localhost:8099 (another port: DEMO_LISTEN=127.0.0.1:PORT) — users, shared vaults and notes, a linked vault for the graph (created on the first run)"
+    desc: "Run a demo with users, shared vaults and notes on http://localhost:8099 (another port: DEMO_LISTEN=127.0.0.1:PORT)"
     deps: [build:server, build:cli, build:web:dev]
     cmds:
       - python3 -u scripts/demo.py --listen {{.DEMO_LISTEN}} --data {{.DEMO_DIR}} {{.CLI_ARGS}}
@@ -404,7 +404,7 @@ tasks:
       - fuzz/run.sh {{if .CLI_ARGS}}{{.CLI_ARGS}}{{else}}"" {{.SECS}}{{end}}
 
   test:editor:
-    desc: "The editor: its model natively, then its DOM view in headless Chromium (wasm-bindgen-test; needs chromedriver); `task test:editor -- --nocapture` shows timings"
+    desc: "Test the editor: its model natively, then its DOM view in headless Chromium (-- --nocapture shows timings)"
     deps: [rust]
     env:
       CARGO_TARGET_DIR: "{{.WEB_TARGET_DIR}}"
@@ -419,7 +419,7 @@ tasks:
       - CHROMEDRIVER="${CHROMEDRIVER:-$(command -v chromedriver)}" cargo test -p notekpr-editor --target wasm32-unknown-unknown --test browser {{.CLI_ARGS}}
 
   test:e2e:
-    desc: "Headless browser tests and browser ↔ CLI test (needs chromium + chromedriver); only some with `task test:e2e -- -k collab` (the browser ↔ CLI tests are cross_client and drawings)"
+    desc: "Headless browser tests and browser ↔ CLI tests (chromium + chromedriver); some only: task test:e2e -- -k collab"
     deps: [rust]
     cmds:
       - tests/e2e/run.sh {{.CLI_ARGS}}
@@ -473,7 +473,7 @@ tasks:
   # and the web app's page, crates/web/static/licenses.html. A change of
   # dependencies changes them: licenses:check (in ci:check) says so.
   licenses:
-    desc: "Write the third-party notices of every build (docs/licenses.md, the web app's licenses.html) from the crates' own files: after changing dependencies"
+    desc: "Write the third-party notices (docs/licenses.md, the web app's licenses.html): after changing dependencies"
     deps: [rust]
     cmds:
       - python3 scripts/licenses.py
@@ -486,9 +486,11 @@ tasks:
 
   # Rust's standard library is made of crates too, which cargo doesn't show:
   # a copy of their notices, for the Rust the Dockerfiles build with
-  # (licenses:check fails when they move to another one).
+  # (licenses:check fails when they move to another one). RUST is that Rust
+  # with its latest patch; the copy comes from GitHub and crates.io, and the
+  # notices are written again with it.
   licenses:std:
-    desc: "Copy the notices of Rust's standard library of RUST (task licenses:std RUST=1.99.1: the Dockerfiles' Rust, its latest patch) from GitHub and crates.io into scripts/licenses/std, and write the notices again"
+    desc: "Copy Rust's standard library's notices into scripts/licenses/std: task licenses:std RUST=1.99.1 (the Dockerfiles')"
     requires:
       vars: [RUST]
     deps: [rust]
@@ -506,7 +508,7 @@ tasks:
   # passes: one machine's disk (14 GB guaranteed on GitHub's runners) doesn't
   # hold the test builds and the image or release builds.
   ci:check:
-    desc: "Format check, lint, every test, the wasm build, the editor's and the browser tests, the supply-chain check, the third-party notices, the docs site's links"
+    desc: "Format check, lint, every test, the wasm build, the supply-chain check, the third-party notices, the docs site's links"
     cmds:
       - task: fmt:check
       - task: lint
@@ -528,7 +530,7 @@ tasks:
       - task: docker:test:demo
 
   ci:clients:
-    desc: "The CLI's and the desktop app's release files and packages, without publishing (build:clients), their .deb and .rpm installed and run (test:packages), and their source RPMs built in Fedora the way COPR does (test:srpm)"
+    desc: "The CLI's and the desktop app's packages, built without publishing and tested (build:clients, test:packages, test:srpm)"
     cmds:
       - task: build:clients
       - task: test:packages
@@ -539,7 +541,7 @@ tasks:
   # run by packaging/run.sh): Docker is all these need.
 
   build:clients:
-    desc: "Build the CLI's and the desktop app's release files into dist/clients without publishing: Linux (amd64, arm64) as .tar.gz, .deb and .rpm, AUR's PKGBUILDs and COPR's source RPMs, and Windows (x64) installers (in Docker)"
+    desc: "Build the CLI's and the desktop app's release files and packages into dist/clients, publishing nothing (Docker)"
     cmds:
       - packaging/run.sh goreleaser release --snapshot --clean
       - packaging/run.sh packaging/rpm/srpm.sh dist/clients
@@ -549,7 +551,7 @@ tasks:
   # runs these for releases over SSH, or GitHub's macOS runner when it doesn't
   # answer (release:macos:dispatch, ci:macos:dispatch).
   build:macos:
-    desc: "On a Mac (Apple Silicon): build the CLI's and the desktop app's macOS release files into dist/clients, the app's .dmg and the CLI's .tar.gz (packaging/macos), as VERSION (default: named as GoReleaser names a snapshot)"
+    desc: "On a Mac: build the CLI's and the desktop app's macOS files into dist/clients (VERSION=x.y.z; default: a snapshot)"
     deps: [rust]
     vars:
       SNAPSHOT:
@@ -574,7 +576,7 @@ tasks:
         dist/clients
 
   ci:macos:
-    desc: "On a Mac: every Rust test, then the macOS release files as a snapshot (build:macos), publishing nothing — ci:macos:dispatch has it run on a remote Mac or GitHub's macOS runner"
+    desc: "On a Mac: every Rust test, then the macOS files as a snapshot (build:macos), publishing nothing"
     cmds:
       # Every test program, also after one fails: a run on a Mac shows all
       # that fails there at once.
@@ -584,12 +586,12 @@ tasks:
       - task: build:macos
 
   ci:macos:dispatch:
-    desc: "Run ci:macos for this checkout as it is, uncommitted changes included, publishing nothing, and wait for it: on the Mac MAC_HOST names (default mac01) when it answers over SSH, the code sent there with git push (nothing goes to GitHub); otherwise on GitHub's macOS runner, for the branch as pushed (MAC_HOST=github: there at once) — release:check runs it beside CI's checks (scripts/macos-dispatch.sh)"
+    desc: "Run ci:macos for this checkout as it is (uncommitted changes too) on a Mac and wait for it (MAC_HOST=…)"
     cmds:
       - scripts/macos-dispatch.sh check
 
   test:packages:
-    desc: "Install the CLI's .deb in Debian and its .rpm in AlmaLinux 8 (glibc 2.28, the oldest the builds run on), the desktop app's .deb in Ubuntu 22.04 (the oldest it is for) and Debian and its .rpm in Fedora, and check them: for amd64, and for arm64 where Docker can run it (qemu) — after build:clients"
+    desc: "Install and check the built .deb and .rpm packages in Debian, Ubuntu, AlmaLinux and Fedora (after build:clients)"
     preconditions:
       - sh: ls dist/clients/*.deb dist/clients/*.rpm > /dev/null 2>&1
         msg: "No packages in dist/clients: task build:clients first"
@@ -614,7 +616,7 @@ tasks:
         done
 
   test:srpm:
-    desc: "Build the CLI and the desktop app from dist/clients' source RPMs in Fedora (FEDORA=latest), as COPR does, install them and run them — after build:clients (their source is the last commit, as GoReleaser's source archive is)"
+    desc: "Build dist/clients' source RPMs in Fedora as COPR does, install and run them (FEDORA=latest; after build:clients)"
     vars:
       FEDORA: '{{.FEDORA | default "latest"}}'
     preconditions:
@@ -630,12 +632,12 @@ tasks:
         && {{.PACKAGE_CHECK}} && {{.DESKTOP_PACKAGE_CHECK}}'
 
   tools:copr:
-    desc: "Install copr-cli {{.COPR_CLI_VERSION}}, which task release publishes to Fedora's COPR with, by pipx (or your distribution's copr-cli)"
+    desc: "Install copr-cli {{.COPR_CLI_VERSION}} with pipx, which release:copr publishes to Fedora's COPR with"
     cmds:
       - pipx install "copr-cli=={{.COPR_CLI_VERSION}}"
 
   copr:project:
-    desc: "Create the COPR project the CLI and the desktop app are built in ({{.COPR_PROJECT}}), once, with copr-cli's configuration in ~/.config/copr: every Fedora release and rawhide, amd64 and arm64, new releases as Fedora branches them, internet access during builds (cargo fetches the crates)"
+    desc: "Create the COPR project the CLI and the desktop app are built in ({{.COPR_PROJECT}}), once"
     preconditions:
       - sh: command -v copr-cli
         msg: "copr-cli is missing (Arch: sudo pacman -S copr-cli; or task tools:copr)"
@@ -652,7 +654,7 @@ tasks:
   # for your user (packaging/flatpak, docs/development.md "The Flatpak").
 
   flatpak:deps:
-    desc: "Install or update, for your user, what the desktop app's Flatpak is built with: the GNOME {{.FLATPAK_GNOME}} runtime and SDK, the Rust extension and Flathub's own builder (its linter); a few GB"
+    desc: "Install or update the Flatpak's build tools for your user: GNOME {{.FLATPAK_GNOME}} SDK, Rust extension, builder (a few GB)"
     cmds:
       - flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
       - >-
@@ -661,14 +663,14 @@ tasks:
         org.freedesktop.Sdk.Extension.rust-stable//{{.FLATPAK_FREEDESKTOP}} org.flatpak.Builder
 
   build:flatpak:
-    desc: "Build the desktop app's Flatpak from this checkout as it is, as Flathub does (its flathub-build: store pictures fetched from GitHub's main), into target-release/flatpak (repo/, builddir/), nothing installed — after flatpak:deps"
+    desc: "Build the desktop app's Flatpak from this checkout as Flathub does, into target-release/flatpak (nothing installed)"
     cmds:
       - task: flatpak:deps
       - packaging/flatpak/generate.py target-release/flatpak --local
       - cd target-release/flatpak && flatpak run --command=flathub-build org.flatpak.Builder md.notekpr.Notekpr.yml
 
   test:flatpak:
-    desc: "Check the desktop app's Flatpak as Flathub does (its linter, on the manifest and the build: its store pictures must be on GitHub's main), run it and check what it holds — after build:flatpak"
+    desc: "Lint the desktop app's Flatpak as Flathub does, run it and check what it holds (after build:flatpak)"
     dir: target-release/flatpak
     cmds:
       - flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest md.notekpr.Notekpr.yml
@@ -682,7 +684,7 @@ tasks:
         && test -e /app/share/licenses/md.notekpr.Notekpr/notekpr-desktop/THIRD_PARTY_LICENSES.md'
 
   release:flatpak:
-    desc: "The desktop app's Flatpak as one file, for the release tagged at HEAD (release:clients makes it, and GoReleaser attaches it): built as Flathub builds it, from that tag on GitHub, into target-release/flatpak-release/bundle/<version>/notekpr-desktop_<arch>.flatpak"
+    desc: "Build the Flatpak file for the release tagged at HEAD into target-release/flatpak-release/bundle (release:clients does)"
     vars:
       TAG:
         sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null || true
@@ -727,7 +729,7 @@ tasks:
       - docker build -t notekpr:latest .
 
   docker:build:demo:
-    desc: "Build the public demo image (notekpr-demo:latest): seeds the demo, serves it an hour, exits to start over — docs/operations.md §10"
+    desc: "Build the public demo image notekpr-demo:latest, which serves a fresh demo for an hour (docs/operations.md §10)"
     cmds:
       - docker build --target demo -t notekpr-demo:latest .
 
@@ -743,7 +745,7 @@ tasks:
         notekpr-demo:latest --seed-only
 
   docker:push:
-    desc: "Build the image for amd64 and arm64 and push it to ghcr.io/coolapso/notekpr, tagged with the version and latest (the version: the latest release tag, -dev with uncommitted changes; or VERSION=x.y.z)"
+    desc: "Build the image for amd64 and arm64 and push it to ghcr.io/coolapso/notekpr as latest and its version (VERSION=x.y.z)"
     deps: [docker:login]
     cmds:
       - task: docker:push:image
@@ -816,7 +818,7 @@ tasks:
       - semrel plugin restore --env-file ""
 
   release:check:
-    desc: "Run CI's checks here and the macOS ones on a Mac (ci:macos:dispatch) at once, and once both pass, preview the next release without changing GitHub or git (VERSION=x.y.z to choose the version)"
+    desc: "Run CI's checks here and on a Mac at once, then preview the next release, changing nothing (VERSION=x.y.z)"
     preconditions:
       - sh: command -v semrel
         msg: "semrel is missing: task tools:release"
@@ -880,7 +882,7 @@ tasks:
         fi
 
   release:
-    desc: "Release from main: the logins it needs (release:logins), CI's checks, then tag the next version, create the GitHub Release and publish it (release:publish: the images, the CLI and the desktop app, the macOS files and the docs site) (VERSION=x.y.z to choose the version; the first one: task release VERSION=0.1.0)"
+    desc: "Release from main: check the logins and CI's checks, then tag the next version and publish it (VERSION=x.y.z)"
     cmds:
       # Before anything starts: a login that has expired stops it here.
       - task: release:logins
@@ -895,14 +897,14 @@ tasks:
           FLAGS: ""
 
   release:logins:
-    desc: "Check every login a release needs, without asking anything: GitHub, the images' registry (its password from Infisical), the AUR's SSH key, COPR's token, Cloudflare's for the docs site (task release and release:publish check first)"
+    desc: "Check every login a release needs, asking nothing: GitHub, GHCR (via Infisical), the AUR, COPR, Cloudflare"
     env:
       CI_INFISICAL_PROJECT_ID: "{{.CI_INFISICAL_PROJECT_ID}}"
     cmds:
       - scripts/release-logins.sh
 
   release:publish:
-    desc: "Publish the release tagged at HEAD (task release does, once tagged), three parts at once: both images, then the CLI and the desktop app (release:clients), then their COPR builds (release:copr); the macOS files (release:macos:dispatch); the docs site (docs:deploy). A step that fails stops only what comes after it in its part; at the end, it lists the tasks to run again (scripts/release-publish.sh)"
+    desc: "Publish the release tagged at HEAD (task release does): images, CLI and desktop app, COPR, macOS files, docs site"
     preconditions:
       - sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD
         msg: "HEAD has no release tag: task release publishes a release"
@@ -911,7 +913,7 @@ tasks:
       - scripts/release-publish.sh
 
   release:clients:
-    desc: "Publish the CLI and the desktop app for the release tagged at HEAD (release:publish does, after the images; run it again if it failed there): their files and packages on the GitHub Release (the app's Flatpak too: release:flatpak) and the AUR packages — their COPR builds (release:copr) and macOS files (release:macos:dispatch) are tasks of their own"
+    desc: "Publish the CLI and the desktop app for the release tagged at HEAD: GitHub Release files (Flatpak too), AUR"
     preconditions:
       - sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD
         msg: "HEAD has no release tag: the CLI is published for a release (task release)"
@@ -926,7 +928,7 @@ tasks:
       - scripts/release-clients.sh
 
   release:macos:
-    desc: "On a Mac: the macOS release files for the release tagged at HEAD (build:macos), attached to its GitHub Release with their checksums (notekpr_macos_checksums.txt) — release:macos:dispatch has it run on a remote Mac or GitHub's macOS runner"
+    desc: "On a Mac: build the macOS files for the release tagged at HEAD and attach them, with checksums, to its GitHub Release"
     vars:
       TAG:
         sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null || true
@@ -952,12 +954,12 @@ tasks:
         gh release upload {{.TAG}} --repo coolapso/notekpr --clobber $files "$sums"
 
   release:macos:dispatch:
-    desc: "Have a Mac run release:macos for the release tagged at HEAD (its macOS files on the GitHub Release), and wait for it — release:publish does, beside the rest; run it again if it failed there. On the Mac MAC_HOST names (default mac01) when it answers over SSH, otherwise on GitHub's macOS runner (MAC_HOST=github: there at once). A build still going for the tag is followed, not started again (scripts/macos-dispatch.sh)"
+    desc: "Have a Mac run release:macos for the release tagged at HEAD and wait for it (MAC_HOST=…; follows one still going)"
     cmds:
       - scripts/macos-dispatch.sh release
 
   release:copr:
-    desc: "Have COPR ({{.COPR_PROJECT}}) build the CLI and the desktop app for the release tagged at HEAD, from the source archive on its GitHub Release (release:clients puts it there), and wait for them — release:publish does, after release:clients. Run again, it waits for the builds it started before (dist/copr/<version>/builds) and starts again only those that failed"
+    desc: "Have COPR ({{.COPR_PROJECT}}) build the CLI and the desktop app for the release tagged at HEAD, and wait for them"
     vars:
       TAG:
         sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null || true
@@ -997,7 +999,7 @@ tasks:
     silent: true
 
   load:
-    desc: "Load test with a live view on http://localhost:8098 (a start screen to choose the run): levels of people (100 → 1000) against the server image with CPU and memory limits, each level with a longer outage; FROM=6 starts at level 6, REALISTIC=1 makes people as busy as real ones (USERS=100 STEP=100 LEVELS=10 FROM=1 DURATION=45s CPUS=1 MEMORY=512m SPEED=1)"
+    desc: "Load test in Docker, live view on :8098 (USERS= STEP= LEVELS= FROM= DURATION= CPUS= MEMORY= SPEED= REALISTIC=1)"
     deps: [docker:build, build:load-ui]
     vars:
       USERS: '{{.USERS | default "100"}}'
@@ -1014,7 +1016,7 @@ tasks:
       - ./target/release/notekpr-load --open --users {{.USERS}} --step {{.STEP}} --levels {{.LEVELS}} --from-level {{.FROM}} --duration {{.DURATION}} --speed {{.SPEED}} --cpus {{.CPUS}} --memory {{.MEMORY}} {{if .REALISTIC}}--realistic{{end}} {{.CLI_ARGS}}
 
   load:remote:
-    desc: "Like load, against a server elsewhere: SERVER=https://… (a throwaway one in development mode with raised rate limits, see docs/load-test.md); no outages unless -- --kill-command … --start-command … (USERS=100 STEP=100 LEVELS=10 FROM=1 DURATION=45s SPEED=1 REALISTIC=)"
+    desc: "Like load, against a throwaway dev-mode server elsewhere: SERVER=https://… (docs/load-test.md)"
     deps: [build:load-ui]
     requires:
       vars: [SERVER]
@@ -1031,7 +1033,7 @@ tasks:
       - ./target/release/notekpr-load --server {{.SERVER}} --open --users {{.USERS}} --step {{.STEP}} --levels {{.LEVELS}} --from-level {{.FROM}} --duration {{.DURATION}} --speed {{.SPEED}} {{if .REALISTIC}}--realistic{{end}} {{.CLI_ARGS}}
 
   load:native:
-    desc: "Like load, without Docker: the server as a local process, no limits (USERS=100 STEP=100 LEVELS=10 FROM=1 DURATION=45s SPEED=1 REALISTIC=)"
+    desc: "Like load, without Docker: the server as a local process, without limits"
     deps: [build:load-ui, build:web]
     vars:
       USERS: '{{.USERS | default "100"}}'

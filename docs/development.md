@@ -463,6 +463,7 @@ task test:packages      # then: install the CLI's .deb in Debian and .rpm in Alm
                         # .deb in Ubuntu 22.04 and Debian and .rpm in Fedora, and check them:
                         # amd64, and arm64 where Docker can emulate it (qemu-user, binfmt)
 task test:srpm          # and: build both source RPMs in Fedora, as COPR does, install them, check them
+                        # (their source is the last commit, as GoReleaser's source archive is)
 task ci:clients         # all three, as CI runs them
 task release:publish    # publish the release tagged at HEAD (task release does it): all of what follows
 task release:clients    # the files and packages on the GitHub Release, the Flatpak file too, and the AUR's

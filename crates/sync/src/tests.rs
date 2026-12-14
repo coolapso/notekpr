@@ -1110,7 +1110,7 @@ mod pq_keys {
 
     use notekpr_core::engine::{self, KemKeys};
     use notekpr_core::keys::{self, AccountSecret};
-    use notekpr_core::protocol::AccountPqKeys;
+    use notekpr_core::protocol::{AccountPqKeys, PrincipalKind, PublicAccountKey, PublicUser};
 
     use crate::pq::{self, KemWithdrawn, PqStatus, Refusal};
 
@@ -1504,5 +1504,348 @@ mod pq_keys {
         };
         assert_eq!(who(&owners), vec!["alice"]);
         assert_eq!(who(&others), vec!["bob"]);
+    }
+
+    /// Other post-quantum keys for `id` than `account`'s own, yet with
+    /// every signature checking out with `account` (what a changed pin
+    /// looks like).
+    fn others_vouched_for(account: &AccountSecret, id: &str) -> AccountPqKeys {
+        let mallory = AccountSecret::generate();
+        let mut others = mallory.sign_pq_keys(id);
+        others.ml_dsa_by_ed25519 = account
+            .sign(&keys::ml_dsa_key_statement(id, &others.keys.ml_dsa_public))
+            .to_vec();
+        others.kem_by_ed25519 = account
+            .sign(&keys::account_kem_statement(
+                id,
+                notekpr_core::crypto::KEM_SUITE,
+                &others.keys.kem_public,
+            ))
+            .to_vec();
+        AccountPqKeys::new(id, others)
+    }
+
+    fn keys_of(id: &str, a: &AccountSecret) -> AccountPqKeys {
+        AccountPqKeys::new(id, a.sign_pq_keys(id))
+    }
+
+    fn public_user(id: &str, key: Option<PublicAccountKey>) -> PublicUser {
+        PublicUser {
+            id: id.into(),
+            display_name: id.into(),
+            email: None,
+            kind: PrincipalKind::Human,
+            account_key: key,
+        }
+    }
+
+    fn own_key(id: &str, a: &AccountSecret) -> PublicAccountKey {
+        PublicAccountKey::new(id, 1, &a.public(), &a.sign_account_key(id, 1))
+    }
+
+    /// What both apps do once they fetched what the server shows: new keys
+    /// pinned (in `new_pins` only), pinned ones held to, ours added.
+    #[test]
+    fn people_are_checked_and_pinned_as_apps_do() {
+        let (alice, bob, carol, dave, erin) = (
+            AccountSecret::generate(),
+            AccountSecret::generate(),
+            AccountSecret::generate(),
+            AccountSecret::generate(),
+            AccountSecret::generate(),
+        );
+        let (bp, cp, dp, ep) = (bob.public(), carol.public(), dave.public(), erin.public());
+        // Carol pinned with the keys she shows; Dave with keys he no longer
+        // shows; Erin with other keys than she shows.
+        let pins = BTreeMap::from([
+            ("carol".to_string(), carol.pq_public().pin()),
+            ("dave".to_string(), dave.pq_public().pin()),
+            ("erin".to_string(), erin.pq_public().pin()),
+        ]);
+        let before = pins.clone();
+        let shown: BTreeMap<String, AccountPqKeys> = [
+            ("bob".to_string(), keys_of("bob", &bob)),
+            ("carol".to_string(), keys_of("carol", &carol)),
+            ("erin".to_string(), others_vouched_for(&erin, "erin")),
+        ]
+        .into_iter()
+        .collect();
+        let people = [("bob", &bp), ("carol", &cp), ("dave", &dp), ("erin", &ep)];
+        let checked = pq::check_people(&pins, Some(("alice", &alice)), people, &shown, None);
+        assert_eq!(pins, before, "the pins given stay as they are");
+        // New: sealed to, and pinned; only Bob's pin is new.
+        assert!(checked.kem.has("bob"));
+        assert_eq!(
+            checked.new_pins,
+            BTreeMap::from([("bob".to_string(), bob.pq_public().pin())])
+        );
+        // As pinned: sealed to.
+        assert_eq!(checked.kem.pq("carol"), Some(&carol.pq_public()));
+        // Missing and changed: refused, with why.
+        assert_eq!(
+            checked.refused,
+            vec![
+                ("dave".to_string(), Refusal::Missing),
+                ("erin".to_string(), Refusal::Changed)
+            ]
+        );
+        assert!(checked.refuses("dave") && checked.refuses("erin"));
+        assert!(checked.kem.refuses("dave") && checked.kem.refuses("erin"));
+        assert!(!checked.refuses("bob") && !checked.refuses("carol"));
+        // Ours, derived from our account.
+        assert_eq!(checked.kem.pq("alice"), Some(&alice.pq_public()));
+
+        // Without our account (an app that hasn't it): ours isn't added.
+        let checked = pq::check_people(&pins, None, people, &shown, None);
+        assert!(!checked.kem.has("alice") && checked.kem.has("bob"));
+
+        // Someone pinned whom the app leaves out: `kem` refuses them, but
+        // they aren't among those the check refused.
+        let checked = pq::check_people(&pins, None, [("bob", &bp)], &shown, None);
+        assert!(checked.kem.refuses("carol") && !checked.refuses("carol"));
+        assert!(checked.refused.is_empty());
+
+        // Keys that don't verify with the account key, or are for someone
+        // else: refused, never pinned.
+        let mallory = AccountSecret::generate();
+        let forged: BTreeMap<String, AccountPqKeys> = [
+            ("bob".to_string(), keys_of("bob", &mallory)),
+            ("frank".to_string(), keys_of("bob", &bob)),
+        ]
+        .into_iter()
+        .collect();
+        let checked = pq::check_people(
+            &BTreeMap::new(),
+            None,
+            [("bob", &bp), ("frank", &bp)],
+            &forged,
+            None,
+        );
+        assert_eq!(
+            checked.refused,
+            vec![
+                ("bob".to_string(), Refusal::Invalid),
+                ("frank".to_string(), Refusal::Invalid)
+            ]
+        );
+        assert!(checked.new_pins.is_empty());
+
+        // Nobody has keys yet: sealed to with X25519, nothing pinned.
+        let checked = pq::check_people(
+            &BTreeMap::new(),
+            None,
+            [("bob", &bp)],
+            &BTreeMap::new(),
+            None,
+        );
+        assert!(!checked.kem.has("bob") && !checked.kem.refuses("bob"));
+        assert!(checked.refused.is_empty() && checked.new_pins.is_empty());
+    }
+
+    /// With the vault's membership log, the keys it has are what's sealed
+    /// to, and the server must show them, pinned or not.
+    #[test]
+    fn people_are_checked_against_the_log() {
+        use crate::members::MemberLog;
+        use notekpr_core::memberlog::{LogBody, LogEntry, LogMember, key_commitment};
+        use notekpr_core::protocol::Role;
+        let (alice, bob) = (AccountSecret::generate(), AccountSecret::generate());
+        let bp = bob.public();
+        let first = LogEntry::sign(
+            &alice,
+            "alice",
+            "v",
+            None,
+            LogBody::Checkpoint {
+                members: vec![
+                    LogMember::new("alice", Role::Owner, &alice.public()),
+                    LogMember::new("bob", Role::Editor, &bp),
+                ],
+                epoch: 1,
+                key_commit: key_commitment("v", 1, &keys::VaultKey::generate()),
+            },
+            1,
+        );
+        let mut log = MemberLog::verify("v", &alice.public(), vec![first], None).unwrap();
+        let body = LogBody::PqKeys {
+            member: LogMember::new("bob", Role::Editor, &bp).with_pq(Some(bob.pq_public())),
+        };
+        let e = log.next(&alice, "alice", "v", body, 2).unwrap();
+        log.accept(e).unwrap();
+        let none = BTreeMap::new();
+        let pins = BTreeMap::new();
+
+        // Hidden, though never pinned: refused with the log, X25519 without.
+        let checked = pq::check_people(&pins, None, [("bob", &bp)], &none, Some(&log));
+        assert_eq!(checked.refused, vec![("bob".to_string(), Refusal::Missing)]);
+        let checked = pq::check_people(&pins, None, [("bob", &bp)], &none, None);
+        assert!(checked.refused.is_empty() && !checked.kem.has("bob"));
+
+        // Others than the log's, though his account key vouches for them:
+        // refused with the log, pinned without.
+        let others = BTreeMap::from([("bob".to_string(), others_vouched_for(&bob, "bob"))]);
+        let checked = pq::check_people(&pins, None, [("bob", &bp)], &others, Some(&log));
+        assert_eq!(checked.refused, vec![("bob".to_string(), Refusal::Changed)]);
+        assert!(checked.new_pins.is_empty());
+        let checked = pq::check_people(&pins, None, [("bob", &bp)], &others, None);
+        assert!(checked.refused.is_empty() && checked.new_pins.contains_key("bob"));
+
+        // The log's: sealed to, and pinned.
+        let same = BTreeMap::from([("bob".to_string(), keys_of("bob", &bob))]);
+        let checked = pq::check_people(&pins, None, [("bob", &bp)], &same, Some(&log));
+        assert_eq!(checked.kem.pq("bob"), Some(&bob.pq_public()));
+        assert_eq!(checked.new_pins["bob"], bob.pq_public().pin());
+    }
+
+    /// Keeping a check's pins never replaces one there: made meanwhile, or
+    /// kept from another of the person's apps.
+    #[test]
+    fn keeping_pins_never_replaces_one() {
+        let checked = pq::KemCheck {
+            new_pins: BTreeMap::from([
+                ("bob".to_string(), "new-bob".to_string()),
+                ("carol".to_string(), "new-carol".to_string()),
+            ]),
+            ..Default::default()
+        };
+        let mut pins = BTreeMap::from([("bob".to_string(), "kept-bob".to_string())]);
+        checked.keep_pins(&mut pins);
+        assert_eq!(
+            pins,
+            BTreeMap::from([
+                ("bob".to_string(), "kept-bob".to_string()),
+                ("carol".to_string(), "new-carol".to_string()),
+            ])
+        );
+        let mut pins = BTreeMap::from([("dave".to_string(), "kept-dave".to_string())]);
+        pq::keep_pins(&mut pins, &BTreeMap::new());
+        assert_eq!(pins.len(), 1);
+    }
+
+    /// The key pairs a log or an owner proof gives: new pins for people
+    /// whose account key is pinned, as `memberlog::check_pq_pins` says.
+    #[test]
+    fn bindings_give_the_pins_they_make() {
+        let (alice, bob, carol) = (
+            AccountSecret::generate(),
+            AccountSecret::generate(),
+            AccountSecret::generate(),
+        );
+        let (ap, bp, cp) = (alice.public(), bob.public(), carol.public());
+        let (aq, bq, cq) = (alice.pq_public(), bob.pq_public(), carol.pq_public());
+        let pins = BTreeMap::from([("bob".to_string(), bp.fingerprint())]);
+        let pq_pins = BTreeMap::new();
+        // Bob's account key is pinned: his keys get pinned; Carol's isn't:
+        // left as is.
+        let new = pq::check_bindings(
+            [("alice", &ap, &aq), ("bob", &bp, &bq), ("carol", &cp, &cq)],
+            ("alice", &alice),
+            &pins,
+            &pq_pins,
+        )
+        .unwrap();
+        assert_eq!(new, BTreeMap::from([("bob".to_string(), bq.pin())]));
+        assert!(pq_pins.is_empty(), "the pins given stay as they are");
+        // Pinned already: nothing new.
+        let new = pq::check_bindings([("bob", &bp, &bq)], ("alice", &alice), &pins, &new).unwrap();
+        assert!(new.is_empty());
+        // Other keys than pinned, or than ours: who has them.
+        let pinned = BTreeMap::from([("bob".to_string(), bq.pin())]);
+        assert_eq!(
+            pq::check_bindings([("bob", &bp, &cq)], ("alice", &alice), &pins, &pinned),
+            Err("bob".to_string())
+        );
+        assert_eq!(
+            pq::check_bindings([("alice", &ap, &cq)], ("alice", &alice), &pins, &pinned),
+            Err("alice".to_string())
+        );
+    }
+
+    /// Someone's account key as the server shows them: for them, and
+    /// signed by itself.
+    #[test]
+    fn an_account_key_shown_is_theirs_and_self_signed() {
+        let (bob, mallory) = (AccountSecret::generate(), AccountSecret::generate());
+        let ok = public_user("bob", Some(own_key("bob", &bob)));
+        assert_eq!(pq::shown_account_key(&ok), Some(bob.public()));
+        assert_eq!(pq::shown_account_key(&public_user("bob", None)), None);
+        // Someone else's.
+        let wrong_id = public_user("bob", Some(own_key("carol", &bob)));
+        assert_eq!(pq::shown_account_key(&wrong_id), None);
+        // Not signed by itself.
+        let forged =
+            PublicAccountKey::new("bob", 1, &bob.public(), &mallory.sign_account_key("bob", 1));
+        assert_eq!(
+            pq::shown_account_key(&public_user("bob", Some(forged))),
+            None
+        );
+    }
+
+    /// What a second half of someone's signature is checked with: the keys
+    /// shown, if their account key vouches for them and they're pinned.
+    #[test]
+    fn pinned_keys_are_vouched_for_and_pinned() {
+        let (bob, mallory) = (AccountSecret::generate(), AccountSecret::generate());
+        let account = bob.public();
+        let pin = bob.pq_public().pin();
+        let theirs = keys_of("bob", &bob);
+        assert_eq!(
+            pq::pinned_keys(&pin, &account, &theirs),
+            Some(bob.pq_public())
+        );
+        // Another pin: not those.
+        let other_pin = mallory.pq_public().pin();
+        assert_eq!(pq::pinned_keys(&other_pin, &account, &theirs), None);
+        // Not vouched for by his account key.
+        assert_eq!(
+            pq::pinned_keys(&pin, &account, &keys_of("bob", &mallory)),
+            None
+        );
+        // Vouched for, but other keys than pinned.
+        assert_eq!(
+            pq::pinned_keys(&pin, &account, &others_vouched_for(&bob, "bob")),
+            None
+        );
+    }
+
+    /// After an account reset was accepted: the new keys' pin (replacing
+    /// the old one), if they're theirs and the new account key vouches for
+    /// them.
+    #[test]
+    fn a_reset_account_is_pinned_again() {
+        let (old, new, mallory) = (
+            AccountSecret::generate(),
+            AccountSecret::generate(),
+            AccountSecret::generate(),
+        );
+        let account = new.public();
+        assert_eq!(
+            pq::repin("bob", &account, Some(&keys_of("bob", &new))),
+            Some(new.pq_public().pin())
+        );
+        // None shown: the pin stays.
+        assert_eq!(pq::repin("bob", &account, None), None);
+        // Someone else's, though the account key vouches for them.
+        assert_eq!(
+            pq::repin("bob", &account, Some(&keys_of("carol", &new))),
+            None
+        );
+        // Not vouched for by the new account key (the old one's, say).
+        assert_eq!(
+            pq::repin("bob", &account, Some(&keys_of("bob", &old))),
+            None
+        );
+        assert_eq!(
+            pq::repin("bob", &account, Some(&keys_of("bob", &mallory))),
+            None
+        );
+    }
+
+    /// The part of the warnings both apps share, as they've said it.
+    #[test]
+    fn refusals_read_as_the_apps_warn() {
+        assert_eq!(Refusal::Changed.phrase(), "changed");
+        assert_eq!(Refusal::Missing.phrase(), "are missing");
+        assert_eq!(Refusal::Invalid.phrase(), "don't check out");
     }
 }

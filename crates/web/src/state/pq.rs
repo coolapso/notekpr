@@ -9,7 +9,7 @@ use leptos::prelude::*;
 use notekpr_core::engine::{self, KemKeys};
 use notekpr_core::keys::{AccountPublic, VaultKeyring};
 use notekpr_core::protocol::*;
-use notekpr_sync::pq::{self, Refusal};
+use notekpr_sync::pq::{self, KemCheck};
 
 use super::{Core, error, save_prefs, step, ui};
 use crate::{api, storage, util};
@@ -91,23 +91,6 @@ pub(crate) fn hybrid_seen_at(c: &Core) -> i64 {
     }
 }
 
-/// What checking people's post-quantum keys gave ([`check`]).
-#[derive(Default)]
-pub(crate) struct KemCheck {
-    pub kem: KemKeys,
-    /// Whom nothing may be sealed to (their keys changed or went missing
-    /// since pinned): left out, as for a changed account key.
-    pub refused: Vec<(String, Refusal)>,
-    /// Pins the check made, not kept yet ([`keep`]).
-    new_pins: BTreeMap<String, String>,
-}
-
-impl KemCheck {
-    pub(crate) fn refuses(&self, user_id: &str) -> bool {
-        self.refused.iter().any(|(id, _)| id == user_id)
-    }
-}
-
 /// The KEM keys to seal keys to these people with: `members` of `vault`
 /// (their keys in one request) and `others` (one each), whose account keys
 /// the caller checked against their pins. Theirs are checked with those
@@ -139,43 +122,23 @@ pub(crate) async fn check(
         .iter()
         .chain(others)
         .filter(|u| u.id != uid)
-        .filter_map(|u| {
-            let k = u.account_key.as_ref()?;
-            (k.user_id == u.id).then(|| Some((u.id.clone(), k.verify().ok()?)))?
-        })
+        .filter_map(|u| Some((u.id.clone(), pq::shown_account_key(u)?)))
         .collect();
     Ok(step(|c| {
-        let mut pins = c.prefs.pq_pins.clone();
-        let log = vault.and_then(|v| c.member_logs.get(v));
-        let (mut kem, refused) = pq::kem_keys(
-            &mut pins,
-            people.iter().map(|(id, a)| {
-                let logged = log.and_then(|l| l.pq_of(id, a));
-                (id.as_str(), a, shown.get(id), logged)
-            }),
+        let checked = pq::check_people(
+            &c.prefs.pq_pins,
+            c.account.as_ref().map(|a| (c.user_id.as_str(), a)),
+            people.iter().map(|(id, a)| (id.as_str(), a)),
+            &shown,
+            vault.and_then(|v| c.member_logs.get(v)),
         );
-        if let Some(a) = &c.account {
-            kem.insert_own(&c.user_id, a);
-        }
-        let new_pins = pins
-            .into_iter()
-            .filter(|(k, _)| !c.prefs.pq_pins.contains_key(k))
-            .collect();
-        for (id, why) in &refused {
+        for (id, why) in &checked.refused {
             error(format!(
                 "Not sharing keys with someone ({id}): their post-quantum keys {} since they were pinned. The server may be trying to read what they're given; tell your administrator.",
-                match why {
-                    Refusal::Changed => "changed",
-                    Refusal::Missing => "are missing",
-                    Refusal::Invalid => "don't check out",
-                }
+                why.phrase()
             ));
         }
-        KemCheck {
-            kem,
-            refused,
-            new_pins,
-        }
+        checked
     }))
 }
 
@@ -185,12 +148,7 @@ pub(crate) fn keep(checked: &KemCheck) {
         return;
     }
     step(|c| {
-        for (k, v) in &checked.new_pins {
-            c.prefs
-                .pq_pins
-                .entry(k.clone())
-                .or_insert_with(|| v.clone());
-        }
+        checked.keep_pins(&mut c.prefs.pq_pins);
         save_prefs(c);
     });
 }
@@ -225,16 +183,9 @@ pub(crate) fn check_bindings<'a>(
     bindings: impl IntoIterator<Item = notekpr_core::memberlog::PqBinding<'a>>,
 ) -> Result<(), String> {
     let a = c.account.as_ref().ok_or("no account keys on this device")?;
-    let (public, pq) = (a.public(), a.pq_public());
-    let mut pq_pins = c.prefs.pq_pins.clone();
-    let changed = notekpr_core::memberlog::check_pq_pins(
-        bindings,
-        (&c.user_id, &public, &pq),
-        &c.prefs.pins,
-        &mut pq_pins,
-    )?;
-    if changed {
-        c.prefs.pq_pins = pq_pins;
+    let new = pq::check_bindings(bindings, (&c.user_id, a), &c.prefs.pins, &c.prefs.pq_pins)?;
+    if !new.is_empty() {
+        pq::keep_pins(&mut c.prefs.pq_pins, &new);
         save_prefs(c);
     }
     Ok(())
@@ -259,14 +210,9 @@ pub(crate) async fn draining_older_server() -> bool {
 /// `None`: not pinned, not shown, or not those.
 pub(crate) async fn pinned_keys(user: &PublicUser) -> Option<notekpr_core::keys::AccountPq> {
     let pin = step(|c| c.prefs.pq_pins.get(&user.id).cloned())?;
-    let key = user
-        .account_key
-        .as_ref()
-        .filter(|k| k.user_id == user.id)?
-        .verify()
-        .ok()?;
-    let pq = shown_keys(&user.id).await.ok()??.verify(&key).ok()?;
-    (pq.pin() == pin).then_some(pq)
+    let key = pq::shown_account_key(user)?;
+    let shown = shown_keys(&user.id).await.ok()??;
+    pq::pinned_keys(&pin, &key, &shown)
 }
 
 /// After accepting someone's changed account key (they reset their
@@ -274,21 +220,13 @@ pub(crate) async fn pinned_keys(user: &PublicUser) -> Option<notekpr_core::keys:
 /// and their new account key vouches for them; the pin made with their old
 /// account would refuse them otherwise.
 pub(crate) async fn repin(user: &PublicUser) -> Result<(), String> {
-    let Some(key) = user
-        .account_key
-        .as_ref()
-        .filter(|k| k.user_id == user.id)
-        .and_then(|k| k.verify().ok())
-    else {
+    let Some(key) = pq::shown_account_key(user) else {
         return Ok(());
     };
-    let pq = shown_keys(&user.id)
-        .await?
-        .filter(|k| k.user_id == user.id)
-        .and_then(|k| k.verify(&key).ok());
-    if let Some(pq) = pq {
+    let shown = shown_keys(&user.id).await?;
+    if let Some(pin) = pq::repin(&user.id, &key, shown.as_ref()) {
         step(|c| {
-            c.prefs.pq_pins.insert(user.id.clone(), pq.pin());
+            c.prefs.pq_pins.insert(user.id.clone(), pin);
             save_prefs(c);
         });
     }

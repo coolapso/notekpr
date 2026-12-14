@@ -388,9 +388,10 @@ impl Session {
         role: Role,
         key: &AccountPublic,
     ) -> Result<()> {
-        let (kem, _) = self
+        let kem = self
             .kem_keys(None, None, &[], &[(user_id.to_string(), key.clone())])
-            .await?;
+            .await?
+            .kem;
         let hybrid = self.hybrid().await?;
         let member = vault
             .lock()
@@ -536,9 +537,10 @@ impl Session {
         }
         let users: Vec<PublicUser> = ok.iter().map(|m| m.user.clone()).collect();
         let log = vault.lock().await.log.clone();
-        let (kem, _) = self
+        let kem = self
             .kem_keys_for_users(Some(&id), Some(&log), &users, &[])
-            .await?;
+            .await?
+            .kem;
         let envelopes = engine::missing_grants(&ring, &ok, &kem);
         if envelopes.is_empty() {
             return Ok(vec![]);
@@ -768,19 +770,19 @@ impl Session {
         let member_users: Vec<PublicUser> = members.iter().map(|m| m.user.clone()).collect();
         let mut others: Vec<PublicUser> = recipients.values().flatten().cloned().collect();
         others.retain(|u| !member_users.iter().any(|m| m.id == u.id));
-        let (kem, refused) = self
+        let checked = self
             .kem_keys_for_users(Some(&id), Some(&log), &member_users, &others)
             .await?;
-        let refuses = |uid: &str| refused.iter().any(|(r, _)| r == uid);
-        let (fine, out): (Vec<MemberInfo>, Vec<MemberInfo>) =
-            members.into_iter().partition(|m| !refuses(&m.user.id));
+        let (fine, out): (Vec<MemberInfo>, Vec<MemberInfo>) = members
+            .into_iter()
+            .partition(|m| !checked.refuses(&m.user.id));
         members = fine;
         not_given.extend(out.iter().map(|m| m.user.display_name.clone()));
         left_out.extend(out);
         for (oid, users) in recipients.iter_mut() {
             let (fine, out): (Vec<PublicUser>, Vec<PublicUser>) = std::mem::take(users)
                 .into_iter()
-                .partition(|u| !refuses(&u.id));
+                .partition(|u| !checked.refuses(&u.id));
             *users = fine;
             not_given.extend(out.iter().map(|u| u.display_name.clone()));
             recipients_out
@@ -808,7 +810,7 @@ impl Session {
             .collect();
         let mut ring = v.replica.keyring.clone();
         let (mut req, rings) =
-            engine::rotate_with_notes(&mut ring, &members, &v.replica.meta, &notes, &kem)?;
+            engine::rotate_with_notes(&mut ring, &members, &v.replica.meta, &notes, &checked.kem)?;
         // Left out on purpose, so the server knows it's no oversight.
         req.without = left_out
             .iter()

@@ -496,14 +496,15 @@ pub async fn share(
     }
     let (envelope, kem) = match &verified {
         Some(_) => {
-            let (kem, _) = session
+            let kem = session
                 .kem_keys_for_users(
                     None,
                     Some(&vault.lock().await.log.clone()),
                     &[],
                     std::slice::from_ref(&user),
                 )
-                .await?;
+                .await?
+                .kem;
             (Some(engine::share_envelope(&ring, &user, &kem)?), kem)
         }
         None => (None, engine::KemKeys::none()),

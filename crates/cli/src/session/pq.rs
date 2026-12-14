@@ -15,14 +15,7 @@ use crate::vault::Vault;
 use super::Session;
 
 /// What checking people's post-quantum keys gave ([`Session::check_kem_keys`]).
-#[derive(Default)]
-pub struct KemCheck {
-    pub kem: engine::KemKeys,
-    /// Whom nothing may be sealed to, and why.
-    pub refused: Vec<(String, notekpr_sync::pq::Refusal)>,
-    /// Pins made by the check, not kept yet.
-    pub new_pins: std::collections::BTreeMap<String, String>,
-}
+pub use notekpr_sync::pq::KemCheck;
 
 /// A fetched user whose account key passed verification.
 #[derive(Debug, Clone)]
@@ -112,7 +105,7 @@ impl Session {
     }
 
     /// The KEM keys to seal keys to these people with
-    /// (`notekpr_sync::pq::kem_keys`): `members` of `vault_id` (their keys
+    /// (`notekpr_sync::pq::check_people`): `members` of `vault_id` (their keys
     /// in one request) and `others` (one each), with their account keys,
     /// already checked against their pins. Theirs are checked with those,
     /// and pinned; ours is added. Also whom nothing may be sealed to (their
@@ -124,10 +117,10 @@ impl Session {
         log: Option<&MemberLog>,
         members: &[(String, AccountPublic)],
         others: &[(String, AccountPublic)],
-    ) -> Result<(engine::KemKeys, Vec<(String, notekpr_sync::pq::Refusal)>)> {
+    ) -> Result<KemCheck> {
         let checked = self.check_kem_keys(vault_id, log, members, others).await?;
         self.keep_kem_pins(&checked).await?;
-        Ok((checked.kem, checked.refused))
+        Ok(checked)
     }
 
     /// [`Session::kem_keys`] without keeping the pins made: for when what
@@ -159,41 +152,26 @@ impl Session {
                 shown.insert(id.clone(), k);
             }
         }
-        let people: Vec<&(String, AccountPublic)> = members
+        let people = members
             .iter()
             .chain(others)
             .filter(|(id, _)| *id != self.user_id)
-            .collect();
-        let mut pins = self.pq_pins()?;
-        let before = pins.clone();
-        let (mut kem, refused) = notekpr_sync::pq::kem_keys(
-            &mut pins,
-            people.iter().map(|(id, a)| {
-                let logged = log.and_then(|l| l.pq_of(id, a));
-                (id.as_str(), a, shown.get(id), logged)
-            }),
+            .map(|(id, a)| (id.as_str(), a));
+        let checked = notekpr_sync::pq::check_people(
+            &self.pq_pins()?,
+            Some((&self.user_id, &self.account)),
+            people,
+            &shown,
+            log,
         );
-        let new_pins = pins
-            .into_iter()
-            .filter(|(k, _)| !before.contains_key(k))
-            .collect();
-        kem.insert_own(&self.user_id, &self.account);
-        for (id, why) in &refused {
+        for (id, why) in &checked.refused {
             ui::warn(&format!(
                 "NOT sharing keys with {id}: their post-quantum keys {} since they were pinned. The \
                  server may be trying to read what they're given; tell your administrator",
-                match why {
-                    notekpr_sync::pq::Refusal::Changed => "changed",
-                    notekpr_sync::pq::Refusal::Missing => "are missing",
-                    notekpr_sync::pq::Refusal::Invalid => "don't check out",
-                }
+                why.phrase()
             ));
         }
-        Ok(KemCheck {
-            kem,
-            refused,
-            new_pins,
-        })
+        Ok(checked)
     }
 
     /// Keep the post-quantum pins a check made: in this profile, and in the
@@ -203,11 +181,8 @@ impl Session {
         if checked.new_pins.is_empty() {
             return Ok(());
         }
-        self.profiles.update(|p| {
-            for (k, v) in &checked.new_pins {
-                p.pq_pins.entry(k.clone()).or_insert_with(|| v.clone());
-            }
-        })?;
+        self.profiles
+            .update(|p| checked.keep_pins(&mut p.pq_pins))?;
         if let Err(e) = self.share_pq_trust().await {
             tracing::warn!("could not save the pins in your settings: {e:#}");
         }
@@ -279,14 +254,11 @@ impl Session {
         log: Option<&MemberLog>,
         members: &[PublicUser],
         others: &[PublicUser],
-    ) -> Result<(engine::KemKeys, Vec<(String, notekpr_sync::pq::Refusal)>)> {
+    ) -> Result<KemCheck> {
         let keyed = |users: &[PublicUser]| -> Vec<(String, AccountPublic)> {
             users
                 .iter()
-                .filter_map(|u| {
-                    let k = u.account_key.as_ref()?;
-                    (k.user_id == u.id).then(|| Some((u.id.clone(), k.verify().ok()?)))?
-                })
+                .filter_map(|u| Some((u.id.clone(), notekpr_sync::pq::shown_account_key(u)?)))
                 .collect()
         };
         self.kem_keys(vault_id, log, &keyed(members), &keyed(others))
@@ -557,7 +529,7 @@ impl Session {
         &self,
         bindings: impl IntoIterator<Item = memberlog::PqBinding<'a>>,
     ) -> std::result::Result<(), String> {
-        let (account_pins, mut pq_pins) = self
+        let (account_pins, pq_pins) = self
             .profiles
             .update(|p| {
                 let mut pins = p.synced_trust.pins.clone();
@@ -567,24 +539,15 @@ impl Session {
                 (pins, pq)
             })
             .map_err(|e| e.to_string())?;
-        let before = pq_pins.clone();
-        let me = (
-            self.user_id.as_str(),
-            &self.account.public(),
-            &self.account.pq_public(),
-        );
-        memberlog::check_pq_pins(bindings, me, &account_pins, &mut pq_pins)?;
-        let new: Vec<(String, String)> = pq_pins
-            .into_iter()
-            .filter(|(k, _)| !before.contains_key(k))
-            .collect();
+        let new = notekpr_sync::pq::check_bindings(
+            bindings,
+            (&self.user_id, &self.account),
+            &account_pins,
+            &pq_pins,
+        )?;
         if !new.is_empty() {
             self.profiles
-                .update(|p| {
-                    for (k, v) in new {
-                        p.pq_pins.entry(k).or_insert(v);
-                    }
-                })
+                .update(|p| notekpr_sync::pq::keep_pins(&mut p.pq_pins, &new))
                 .map_err(|e| e.to_string())?;
             if let Err(e) = self.share_pq_trust().await {
                 tracing::warn!("could not save the pins in your settings: {e:#}");
@@ -730,19 +693,9 @@ impl Session {
     /// checked with. `None`: not pinned, not shown, or not those.
     pub async fn pinned_pq_keys(&self, user: &PublicUser) -> Option<notekpr_core::keys::AccountPq> {
         let pin = self.pq_pins().ok()?.get(&user.id).cloned()?;
-        let key = user
-            .account_key
-            .as_ref()
-            .filter(|k| k.user_id == user.id)?
-            .verify()
-            .ok()?;
-        let pq = self
-            .shown_pq_keys(&user.id)
-            .await
-            .ok()??
-            .verify(&key)
-            .ok()?;
-        (pq.pin() == pin).then_some(pq)
+        let key = notekpr_sync::pq::shown_account_key(user)?;
+        let shown = self.shown_pq_keys(&user.id).await.ok()??;
+        notekpr_sync::pq::pinned_keys(&pin, &key, &shown)
     }
 
     /// After accepting someone's changed account key (they reset their
@@ -750,24 +703,15 @@ impl Session {
     /// them and their new account key vouches for them. The pin made with
     /// their old account would refuse them otherwise.
     pub async fn repin_pq(&self, user: &PublicUser) -> Result<()> {
-        let Some(key) = user
-            .account_key
-            .as_ref()
-            .filter(|k| k.user_id == user.id)
-            .and_then(|k| k.verify().ok())
-        else {
+        let Some(key) = notekpr_sync::pq::shown_account_key(user) else {
             return Ok(());
         };
-        let Some(pq) = self
-            .shown_pq_keys(&user.id)
-            .await?
-            .filter(|k| k.user_id == user.id)
-            .and_then(|k| k.verify(&key).ok())
-        else {
+        let shown = self.shown_pq_keys(&user.id).await?;
+        let Some(pin) = notekpr_sync::pq::repin(&user.id, &key, shown.as_ref()) else {
             return Ok(());
         };
         self.profiles
-            .update(|p| p.pq_pins.insert(user.id.clone(), pq.pin()))?;
+            .update(|p| p.pq_pins.insert(user.id.clone(), pin))?;
         if let Err(e) = self.share_pq_trust().await {
             tracing::warn!("could not save the pins in your settings: {e:#}");
         }

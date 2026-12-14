@@ -127,9 +127,10 @@ pub async fn share_note(
     }
     ensure_document_key(session, vault, &id, &note_id).await?;
     let log = vault.lock().await.log.clone();
-    let (kem, _) = session
+    let kem = session
         .kem_keys_for_users(None, Some(&log), &[], std::slice::from_ref(&user))
-        .await?;
+        .await?
+        .kem;
     let hybrid = session.hybrid().await?;
     let envelope = {
         let v = vault.lock().await;
@@ -407,12 +408,11 @@ async fn note_rotation(
     // Their post-quantum keys (#77; the log's, #79): anyone refused is
     // left out too.
     let log = vault.lock().await.log.clone();
-    let (kem, refused) = session
+    let checked = session
         .kem_keys_for_users(None, Some(&log), &[], &users)
         .await?;
-    let (fine, out): (Vec<PublicUser>, Vec<PublicUser>) = users
-        .into_iter()
-        .partition(|u| !refused.iter().any(|(id, _)| *id == u.id));
+    let (fine, out): (Vec<PublicUser>, Vec<PublicUser>) =
+        users.into_iter().partition(|u| !checked.refuses(&u.id));
     users = fine;
     changed.extend(out);
     let (next, req) = {
@@ -428,8 +428,14 @@ async fn note_rotation(
             .get(note_id)
             .map(|e| ObjectMeta::of(&e))
             .unwrap_or_default();
-        let (next, mut req) =
-            engine::rotate_object_key(&v.replica.keyring, ring, note_id, &meta, &users, &kem)?;
+        let (next, mut req) = engine::rotate_object_key(
+            &v.replica.keyring,
+            ring,
+            note_id,
+            &meta,
+            &users,
+            &checked.kem,
+        )?;
         members::sign_grants(
             session.account(),
             id,

@@ -21,6 +21,13 @@
 //! * An owner's app writes into a vault's log the keys of whoever it lists
 //!   without, its own first ([`pq_keys_entries`]).
 //!
+//! Apps fetch what the server shows and keep the pins where they keep
+//! them; what they decide with it is here, once: whom keys are sealed to
+//! ([`check_people`], its pins kept with [`KemCheck::keep_pins`]), the keys
+//! a log or an owner proof gives ([`check_bindings`]), whose keys a second
+//! half of a signature is checked with ([`pinned_keys`]), and a pin after
+//! an account reset ([`repin`]).
+//!
 //! What's left: someone first seen once Ed25519 can be forged; their keys
 //! are whatever the server shows then (docs/security.md).
 
@@ -28,8 +35,10 @@ use std::collections::BTreeMap;
 
 use notekpr_core::engine::KemKeys;
 use notekpr_core::keys::{AccountPq, AccountPublic, AccountSecret};
-use notekpr_core::memberlog::{LogBody, LogState};
-use notekpr_core::protocol::AccountPqKeys;
+use notekpr_core::memberlog::{LogBody, LogState, PqBinding, check_pq_pins};
+use notekpr_core::protocol::{AccountPqKeys, PublicUser};
+
+use crate::members::MemberLog;
 
 /// Why nothing may be sealed to someone ([`check`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +50,18 @@ pub enum Refusal {
     /// Keys whose signatures don't verify with their account key (or for
     /// someone else).
     Invalid,
+}
+
+impl Refusal {
+    /// What became of their keys, as apps warn of it: "their post-quantum
+    /// keys {} since they were pinned".
+    pub fn phrase(self) -> &'static str {
+        match self {
+            Refusal::Changed => "changed",
+            Refusal::Missing => "are missing",
+            Refusal::Invalid => "don't check out",
+        }
+    }
 }
 
 /// What came of someone's post-quantum keys.
@@ -155,6 +176,137 @@ pub fn kem_keys<'a>(
         }
     }
     (kem, refused)
+}
+
+/// What checking people's post-quantum keys gave ([`check_people`]).
+#[derive(Clone, Debug, Default)]
+pub struct KemCheck {
+    /// The KEM keys to seal keys to.
+    pub kem: KemKeys,
+    /// Whom nothing may be sealed to, and why: left out, as for a changed
+    /// account key.
+    pub refused: Vec<(String, Refusal)>,
+    /// Pins the check made, not kept yet ([`KemCheck::keep_pins`]).
+    pub new_pins: BTreeMap<String, String>,
+}
+
+impl KemCheck {
+    /// Whether the check refused `user_id` (in [`KemCheck::refused`]; `kem`
+    /// also refuses everyone pinned whom the check left out).
+    pub fn refuses(&self, user_id: &str) -> bool {
+        self.refused.iter().any(|(id, _)| id == user_id)
+    }
+
+    /// Keep the pins the check made in `pins` ([`keep_pins`]).
+    pub fn keep_pins(&self, pins: &mut BTreeMap<String, String>) {
+        keep_pins(pins, &self.new_pins);
+    }
+}
+
+/// [`kem_keys`] as apps check people: `people` (user id, account key
+/// checked against its pin; ourselves left out) against `pins` (left as
+/// they are), with the keys the server shows for them (`shown`, by user id)
+/// and, where it has theirs, the vault's membership log (`log`); our own
+/// keys added (`me`: our user id and account, if this app has it). The
+/// pins made are in [`KemCheck::new_pins`], kept once what they're for
+/// checked out.
+pub fn check_people<'a>(
+    pins: &BTreeMap<String, String>,
+    me: Option<(&str, &AccountSecret)>,
+    people: impl IntoIterator<Item = (&'a str, &'a AccountPublic)>,
+    shown: &BTreeMap<String, AccountPqKeys>,
+    log: Option<&MemberLog>,
+) -> KemCheck {
+    let mut after = pins.clone();
+    let (mut kem, refused) = kem_keys(
+        &mut after,
+        people.into_iter().map(|(user_id, account)| {
+            let logged = log.and_then(|l| l.pq_of(user_id, account));
+            (user_id, account, shown.get(user_id), logged)
+        }),
+    );
+    if let Some((user_id, account)) = me {
+        kem.insert_own(user_id, account);
+    }
+    KemCheck {
+        kem,
+        refused,
+        new_pins: made_since(pins, after),
+    }
+}
+
+/// Pins a check made (`new`) into `pins`, never replacing one there (made
+/// meanwhile, here or by another of the person's apps).
+pub fn keep_pins(pins: &mut BTreeMap<String, String>, new: &BTreeMap<String, String>) {
+    for (k, v) in new {
+        pins.entry(k.clone()).or_insert_with(|| v.clone());
+    }
+}
+
+/// The pins in `after` that `before` didn't have.
+fn made_since(
+    before: &BTreeMap<String, String>,
+    after: BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    after
+        .into_iter()
+        .filter(|(k, _)| !before.contains_key(k))
+        .collect()
+}
+
+/// The post-quantum key pairs a log or an owner proof gives people (#79),
+/// checked against our own keys (`me`: user id and account), the account
+/// keys pinned (`pins`) and the post-quantum keys pinned (`pq_pins`, left
+/// as they are): `memberlog::check_pq_pins`. `Ok`: the pins it made, to
+/// keep ([`keep_pins`]); `Err`: who has other keys than pinned.
+pub fn check_bindings<'a>(
+    bindings: impl IntoIterator<Item = PqBinding<'a>>,
+    me: (&str, &AccountSecret),
+    pins: &BTreeMap<String, String>,
+    pq_pins: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, String> {
+    let (user_id, account) = me;
+    let (public, pq) = (account.public(), account.pq_public());
+    let mut after = pq_pins.clone();
+    check_pq_pins(bindings, (user_id, &public, &pq), pins, &mut after)?;
+    Ok(made_since(pq_pins, after))
+}
+
+/// Someone's account key as the server shows them (`user`): for them and
+/// self-signed, not checked against a pin. `None`: none, or not that.
+pub fn shown_account_key(user: &PublicUser) -> Option<AccountPublic> {
+    user.account_key
+        .as_ref()
+        .filter(|k| k.user_id == user.id)?
+        .verify()
+        .ok()
+}
+
+/// Someone's post-quantum keys as the server shows them (`shown`), if they
+/// verify with their account key as shown (`account`:
+/// [`shown_account_key`]) and are the ones pinned for them (`pin`): what a
+/// second half of their signature is checked with (#79).
+pub fn pinned_keys(pin: &str, account: &AccountPublic, shown: &AccountPqKeys) -> Option<AccountPq> {
+    let pq = shown.verify(account).ok()?;
+    (pq.pin() == pin).then_some(pq)
+}
+
+/// After someone's changed account key was accepted (they reset their
+/// account): the pin of their new post-quantum keys as the server shows
+/// them (`shown`), if they're `user_id`'s and their new account key
+/// (`account`: [`shown_account_key`]) vouches for them. It replaces the pin
+/// made with their old account, which would refuse them otherwise. `None`:
+/// leave the pin as it is.
+pub fn repin(
+    user_id: &str,
+    account: &AccountPublic,
+    shown: Option<&AccountPqKeys>,
+) -> Option<String> {
+    let pq = shown
+        .filter(|k| k.user_id == user_id)?
+        .verify(account)
+        .ok()?;
+    Some(pq.pin())
 }
 
 /// The server stopped listing the KEM suite after one of our apps saw it

@@ -2,7 +2,10 @@
 notes to another vault. suite.py runs them (TESTS)."""
 import base64, os, time, urllib.request
 
-from common import HERE, uniq, check, severe_logs, new_note, CAPTURE_DOWNLOADS, TO_ACCOUNT_SETTINGS, api_get
+from common import (
+    HERE, uniq, check, severe_logs, new_note, new_vault, caret_to_end, CAPTURE_DOWNLOADS,
+    TO_ACCOUNT_SETTINGS, api_get,
+)
 from wd import Browser, KEYS, editor_text, signup
 
 
@@ -232,13 +235,10 @@ def test_export_import(env):
     try:
         signup(a, uniq("ivy"))
         new_note(a, "Packing", "socks and boots")
-        a.click(".vault-btn")
-        a.click_el(a.find_text(".vault-menu button", "New vault"))
-        a.type(".modal input", "Secret")
-        a.click(".modal button[type=submit]")
+        new_vault(a, "Secret")
         a.find_text(".page-head h1", "Secret", 15)
         new_note(a, "Hidden", "not exported")
-        a.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")
+        caret_to_end(a)
         a.chord(KEYS["alt"], "q")
         a.wait("return /^\\d{4}-/.test((document.querySelector('.note-title') || {}).value || '')", 10, "a quick note")
         a.keys("Call mum")
@@ -330,10 +330,7 @@ def test_notion_import(env):
     items = "return Array.from(document.querySelectorAll('.notion-item')).map(l => l.textContent)"
     try:
         signup(b, uniq("nia"))
-        b.click(".vault-btn")
-        b.click_el(b.find_text(".vault-menu button", "New vault"))
-        b.type(".modal input", "Imports")
-        b.click(".modal button[type=submit]")
+        new_vault(b, "Imports")
         b.find_text(".page-head h1", "Imports", 15)
         home = b.js("return location.pathname")
         b.js(CHOOSE_FILE, "Export.zip", notion_export())
@@ -386,10 +383,7 @@ def test_move_to_vault(env):
         """)
         b.wait("return document.querySelector('.ed').textContent.includes('![[dot.png]]')", 15, "embed inserted")
         time.sleep(0.6)
-        b.click(".vault-btn")
-        b.click_el(b.find_text(".vault-menu button", "New vault"))
-        b.type(".modal input", "Archive")
-        b.click(".modal button[type=submit]")
+        new_vault(b, "Archive")
         b.find_text(".page-head h1", "Archive", 15)
         b.click(".vault-btn")
         b.click_el(b.find_text(".vault-menu button", "My notes", 10))

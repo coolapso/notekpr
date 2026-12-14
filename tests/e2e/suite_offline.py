@@ -6,7 +6,8 @@ import time
 
 import wd
 from common import (
-    uniq, check, severe_logs, new_note, share, api_delete, cdp, TRACK_SOCKETS, api_get, local_copy,
+    uniq, check, severe_logs, new_note, new_vault, caret_to_end, share, api_delete, cdp,
+    TRACK_SOCKETS, api_get, local_copy,
 )
 from wd import Browser, KEYS, signup
 
@@ -77,10 +78,7 @@ def test_local_copy(env):
         an, bn = uniq("cora"), uniq("dan")
         signup(a, an)
         signup(b, bn)
-        a.click(".vault-btn")
-        a.click_el(a.find_text(".vault-menu button", "New vault"))
-        a.type(".modal input", "Trip")
-        a.click(".modal button[type=submit]")
+        new_vault(a, "Trip")
         a.find_text(".page-head h1", "Trip", 15)
         a.click_el(a.find_text(".qa", "New note"))
         a.find(".note-title", 10)
@@ -103,8 +101,7 @@ def test_local_copy(env):
         check(sum(n.startswith("notekpr-cache-") for n in b.js("return window.__locks")) == 1, "one tab holds the right to write the copy")
         # Away while the note changes, then back: the copy is shown and catches up.
         b.go("about:blank")
-        start = "const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();"
-        a.js(start)
+        caret_to_end(a)
         a.keys(" and a map")
         time.sleep(1)
         b.logs()
@@ -113,7 +110,7 @@ def test_local_copy(env):
         restored = [l.get("message", "") for l in b.logs() or [] if "from this browser's copy" in l.get("message", "")]
         check(any(vault in m and "catching up from 0" not in m for m in restored), "the vault opens from the local copy and catches up from where it was")
         check(True, "changes made while away arrive")
-        b.js(start)
+        caret_to_end(b)
         b.keys(" and boots")
         a.wait("return document.querySelector('.ed').textContent.includes('and boots')", 10, "cora gets dan's edit")
         check(True, "editing after opening from the local copy syncs")
@@ -141,16 +138,15 @@ def test_offline_tabs(env):
         tab_b = b.new_tab()
         b.go(url)
         b.wait("return document.querySelector('.ed') && document.querySelector('.ed').textContent.includes('start')", 20, "tab B opens the note")
-        end = "const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();"
         env.stop_server()
         time.sleep(1)
         # Both tabs edit while offline; then the first one is closed.
         b.switch(tab_a)
-        b.js(end)
+        caret_to_end(b)
         b.keys(" fromA")
         time.sleep(1)
         b.switch(tab_b)
-        b.js(end)
+        caret_to_end(b)
         b.keys(" fromB")
         time.sleep(1)
         b.switch(tab_a)
@@ -198,8 +194,7 @@ def test_offline_start(env):
         b.wait("return document.querySelector('.ed') && document.querySelector('.ed').textContent.includes('pack the tent')", 30,
                "the note without the server")
         check(True, "the app starts and shows notes without the server")
-        end = "const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();"
-        b.js(end)
+        caret_to_end(b)
         b.keys(" and a stove")
         time.sleep(1)
         check(b.js("return Object.keys(localStorage).some(k => k.startsWith('notekpr.pending.'))"), "offline edits are kept")
@@ -232,10 +227,7 @@ def test_copies_wait_for_catch_up(env):
     try:
         signup(b, uniq("cato"))
         new_note(b, "Trip", "Pack the tent")
-        b.click(".vault-btn")
-        b.click_el(b.find_text(".vault-menu button", "New vault"))
-        b.type(".modal input", "Archive")
-        b.click(".modal button[type=submit]")
+        new_vault(b, "Archive")
         b.find_text(".page-head h1", "Archive", 15)
         b.click(".vault-btn")
         b.click_el(b.find_text(".vault-menu button", "My notes", 10))
@@ -316,7 +308,7 @@ def test_outdated(env):
                 window.__sockets.forEach(s => s.dispatchEvent(new MessageEvent('message', {data: m})));""")
         b.find(".outdated-banner", 10)
         check("out of date" in b.text(".outdated-banner"), "the page says it is out of date and to reload")
-        b.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")
+        caret_to_end(b)
         b.keys(" second")
         time.sleep(1.5)
         check(b.js(pending) > 0 and "Out of date" in b.text(".sync"), "edits made meanwhile wait in the browser, not sent")
@@ -337,10 +329,7 @@ def test_recovered_copy(env):
         an, bn = uniq("rho"), uniq("rex")
         signup(a, an)
         signup(b, bn)
-        a.click(".vault-btn")
-        a.click_el(a.find_text(".vault-menu button", "New vault"))
-        a.type(".modal input", "Kitchen")
-        a.click(".modal button[type=submit]")
+        new_vault(a, "Kitchen")
         a.find_text(".page-head h1", "Kitchen", 15)
         new_note(a, "Soup", "leeks and potatoes")
         path = a.js("return location.pathname")
@@ -354,7 +343,7 @@ def test_recovered_copy(env):
         set_offline(b, True)
         b.js("window.__sockets.forEach(s => s.close())")
         b.wait("return (document.querySelector('.sync .lbl')||{}).textContent.startsWith('Offline')", 20, "rex offline")
-        b.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")
+        caret_to_end(b)
         b.keys(" and a pinch of salt")
         time.sleep(1)
         check(api_delete(a, f"/vaults/{vid}/objects/{oid}") == 204, "the owner deletes the note permanently")

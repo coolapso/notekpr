@@ -4,8 +4,8 @@ them (TESTS)."""
 import time
 
 from common import (
-    uniq, check, severe_logs, new_note, address, accept_invitation, share, invite,
-    TO_ACCOUNT_SETTINGS, api_get, local_copy, server_db,
+    uniq, check, severe_logs, new_note, new_vault, CARET_TO_END, caret_to_end, address,
+    accept_invitation, share, invite, TO_ACCOUNT_SETTINGS, api_get, local_copy, server_db,
 )
 from wd import Browser, KEYS, editor_text, signup
 
@@ -24,10 +24,7 @@ def test_collab(env):
         an, bn = uniq("ann"), uniq("ben")
         signup(a, an)
         signup(b, bn)
-        a.click(".vault-btn")
-        a.click_el(a.find_text(".vault-menu button", "New vault"))
-        a.type(".modal input", "Family")
-        a.click(".modal button[type=submit]")
+        new_vault(a, "Family")
         a.find_text(".page-head h1", "Family", 15)
         a.click_el(a.find_text(".qa", "New note"))
         a.find(".note-title", 10)
@@ -65,7 +62,7 @@ def test_collab(env):
         ch = api_get(b, f"/vaults/{vid}/changes?since=0")
         check(ch["updates"] and all(u.get("signature") for u in ch["updates"]),
               "every change is signed by its author")
-        b.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")
+        caret_to_end(b)
         b.keys(KEYS["enter"] + "bread")
         a.wait("return document.querySelector('.ed').textContent.includes('bread')", 10, "alice sees ben's edit")
         a.js("const ed=document.querySelector('.ed'); ed.focus(); const r=document.createRange(); r.setStart(ed.firstChild.firstChild || ed.firstChild, 0); r.collapse(true); const s=getSelection(); s.removeAllRanges(); s.addRange(r);")
@@ -76,7 +73,7 @@ def test_collab(env):
         # An IME composition that ends while a remote change is waiting must neither
         # kill the editor nor be applied at outdated offsets.
         a.js("document.querySelector('.ed').dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true, data: ''}));")
-        b.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")
+        caret_to_end(b)
         b.keys(" remote")
         time.sleep(2)
         check("remote" not in editor_text(a), "remote text waits while a composition is in progress")
@@ -94,14 +91,14 @@ def test_collab(env):
               "a composition committed while remote text waited lands where it was typed")
         # A cancelled composition (no text) applies the waiting remote text.
         a.js("document.querySelector('.ed').dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true, data: ''}));")
-        b.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")
+        caret_to_end(b)
         b.keys(" again")
         time.sleep(2)
         a.js("document.querySelector('.ed').dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data: ''}));")
         a.wait("return document.querySelector('.ed').textContent.includes('remote again')", 10, "remote text after a cancelled composition")
         check(True, "remote text that waited for a cancelled composition is shown")
         # Remote edits don't scroll the page back to the caret.
-        a.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();"
+        a.js(CARET_TO_END +
              "const dt = new DataTransfer(); dt.setData('text/plain', '\\nfiller'.repeat(150)); ed.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));")
         b.wait("return document.querySelector('.ed').textContent.endsWith('fillerfiller')", 10, "ben gets the long text")
         a.js("const ed=document.querySelector('.ed'); ed.focus(); const r=document.createRange(); r.setStart(ed.firstChild.firstChild || ed.firstChild, 0); r.collapse(true); const s=getSelection(); s.removeAllRanges(); s.addRange(r);")
@@ -109,7 +106,7 @@ def test_collab(env):
         a.js("document.querySelector('.main').scrollTop = 1e6;")
         time.sleep(0.3)
         top = a.js("return document.querySelector('.main').scrollTop")
-        b.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")
+        caret_to_end(b)
         b.keys(" last")
         a.wait("return document.querySelector('.ed').textContent.endsWith('filler last')", 10, "alice gets ben's edit")
         time.sleep(0.5)
@@ -135,7 +132,6 @@ def payload_epoch(b, payload):
 
 def test_note_sharing(env):
     a, b = Browser(), Browser()
-    end = "const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();"
     start = "const ed=document.querySelector('.ed'); ed.focus(); const r=document.createRange(); r.setStart(ed.firstChild.firstChild || ed.firstChild, 0); r.collapse(true); const s=getSelection(); s.removeAllRanges(); s.addRange(r);"
     try:
         an, bn = uniq("olga"), uniq("pete")
@@ -211,7 +207,7 @@ def test_note_sharing(env):
         b.click_el(b.find_text(".sb-link", "Trip", 10))
         b.wait("return document.querySelector('.ed') && document.querySelector('.ed').textContent.includes('Pack sunscreen')", 20, "pete reopens the note")
         # Live editing in both directions.
-        b.js(end)
+        caret_to_end(b)
         b.keys(KEYS["enter"] + "and hats")
         a.wait("return document.querySelector('.ed').textContent.includes('and hats')", 10, "olga sees pete's edit")
         a.js(start)
@@ -285,7 +281,7 @@ def test_note_sharing(env):
         a.find_text(".people p", "Not shared", 10)
         a.chord(KEYS["escape"])
         time.sleep(0.5)
-        a.js(end)
+        caret_to_end(a)
         a.keys(KEYS["enter"] + "after revoke")
         time.sleep(2)
         a.go(env.url.rstrip("/") + path)
@@ -345,7 +341,7 @@ def test_public_notes(env):
         check(True, "a note longer than the window scrolls")
 
         # The page follows the note.
-        a.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")
+        caret_to_end(a)
         a.keys(KEYS["enter"] + "Then roses")
         def updated():
             # (The same address again only moves to its # part: reload.)
@@ -388,10 +384,7 @@ def test_invitations(env):
         an, bn = uniq("kim"), uniq("lou")
         signup(a, an)
         signup(b, bn)
-        a.click(".vault-btn")
-        a.click_el(a.find_text(".vault-menu button", "New vault"))
-        a.type(".modal input", "Club")
-        a.click(".modal button[type=submit]")
+        new_vault(a, "Club")
         a.find_text(".page-head h1", "Club", 15)
         a.click(".sb-bottom button:nth-child(2)")
         # Lou isn't someone Kim shares with: not suggested by name.
@@ -434,10 +427,7 @@ def test_invitations(env):
         a.click(".sb-bottom button:nth-child(2)")
         a.find_text(".people .person", bn.capitalize(), 15)
         a.chord(KEYS["escape"])
-        a.click(".vault-btn")
-        a.click_el(a.find_text(".vault-menu button", "New vault"))
-        a.type(".modal input", "Book club")
-        a.click(".modal button[type=submit]")
+        new_vault(a, "Book club")
         a.find_text(".page-head h1", "Book club", 15)
         a.click(".sb-bottom button:nth-child(2)")
         a.type(".share-add input", bn[:3])

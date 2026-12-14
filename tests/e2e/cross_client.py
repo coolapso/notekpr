@@ -7,7 +7,7 @@
 import argparse, os, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from suite import Env, uniq, check, share, cli_accepts, new_note, severe_logs  # noqa: E402
+from suite import Env, uniq, check, share, cli_accepts, new_note, severe_logs, new_vault, caret_to_end  # noqa: E402
 from wd import Browser, KEYS, editor_text, signup  # noqa: E402
 
 
@@ -28,10 +28,7 @@ def main():
         signup(a, an)
         r = cli("login", "--server", env.url.rstrip("/"), "--dev-user", bn, "--device-name", "laptop")
         check(r.returncode == 0, f"CLI login + key setup ({r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-200:]})")
-        a.click(".vault-btn")
-        a.click_el(a.find_text(".vault-menu button", "New vault"))
-        a.type(".modal input", "Shared")
-        a.click(".modal button[type=submit]")
+        new_vault(a, "Shared")
         a.find_text(".page-head h1", "Shared", 15)
         new_note(a, "Plan", "from the browser")
         share(a, ".sb-bottom button:nth-child(2)", bn, by=cli_accepts(cli))
@@ -45,7 +42,7 @@ def main():
         daemon = subprocess.Popen([os.path.abspath(args.cli), "-p", "bob", "sync", "--dir", mirror], env=cenv,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(3)
-        a.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")
+        caret_to_end(a)
         a.keys(KEYS["enter"] + "typed live in the browser")
         for _ in range(60):
             if "typed live in the browser" in open(path).read():

@@ -3,7 +3,7 @@ the interface's basics, phones and the home screen, the graph, a note's
 width. suite.py runs them (TESTS)."""
 import time
 
-from common import uniq, check, severe_logs, new_note, share, cdp
+from common import uniq, check, severe_logs, new_note, CARET_TO_END, caret_to_end, share, cdp
 from wd import Browser, KEYS, editor_text, signup
 
 
@@ -87,7 +87,7 @@ def test_features(env):
         # Offline editing across a crash.
         env.kill_server()
         time.sleep(1)
-        a.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")
+        caret_to_end(a)
         a.keys(KEYS["enter"] + "written while offline")
         time.sleep(1)
         check((a.js("return document.querySelector('.sync .lbl').textContent") or "").startswith("Offline"), "offline state is shown with pending changes")
@@ -297,7 +297,7 @@ def test_ui_basics(env):
         time.sleep(0.3)
         check(not b.js("return !!document.querySelector('.menu.up')"), "Escape closes an open menu")
         # Help from inside the editor, a modal dialog that keeps the focus.
-        b.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")
+        caret_to_end(b)
         before = editor_text(b)
         b.chord(KEYS["ctrl"], "/")
         # Keys typed right away go to the dialog, not to the note behind it.
@@ -319,7 +319,7 @@ def test_ui_basics(env):
         b.chord(KEYS["shift"], KEYS["tab"])
         check(b.js("return document.activeElement.classList.contains('note-icon')"), "Shift+Tab in the title goes back to the icon")
         # [[Note#Heading]] opens the note at that heading.
-        paste = "const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();" \
+        paste = CARET_TO_END + \
                 "const dt = new DataTransfer(); dt.setData('text/plain', arguments[0]); ed.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));"
         new_note(b, "Plan", "")
         b.js(paste, "intro\n" + "filler\n" * 120 + "## Next steps\nship it")
@@ -367,7 +367,7 @@ def test_ui_basics(env):
 
 def test_new_page_at_top(env):
     b = Browser()
-    paste = "const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();" \
+    paste = CARET_TO_END + \
             "const dt = new DataTransfer(); dt.setData('text/plain', arguments[0]); ed.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));"
     scroll = "return document.querySelector('.main').scrollTop"
     # The title below the sticky header, and above the sticky toolbar.

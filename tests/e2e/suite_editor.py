@@ -4,7 +4,7 @@ colors. suite.py runs them (TESTS)."""
 import time
 
 import wd
-from common import uniq, check, severe_logs, new_note, SELECT_TEXT
+from common import uniq, check, severe_logs, new_note, caret_to_end, paste, SELECT_TEXT
 from wd import Browser, KEYS, editor_text, signup
 
 
@@ -549,12 +549,11 @@ def test_editor_safety(env):
         check(b.js("return window.__opened") == ["https://example.org/"] and not b.js("return !!window.__pwned"),
               "the editor opens web links but not javascript: links")
         # A paste larger than the server accepts in one change is refused; syncing goes on.
-        end = "const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();"
-        b.js(end)
+        caret_to_end(b)
         b.js("const dt = new DataTransfer(); dt.setData('text/plain', 'x'.repeat(2200000)); document.querySelector('.ed').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));")
         b.find_text(".toast", "too large to add at once", 15)
         check(len(editor_text(b)) < 1000, "a paste over the server's update limit is refused")
-        b.js(end)
+        caret_to_end(b)
         b.keys(" after")
         b.wait("return (document.querySelector('.sync .lbl')||{}).textContent == 'Synced'", 20, "synced")
         path = b.js("return location.pathname")
@@ -577,7 +576,7 @@ def test_editor_safety(env):
         b.find_text(".toast", "The note was closed meanwhile", 15)
         check("late.txt" not in editor_text(b) and "other body" in editor_text(b), "a finished upload is not linked into the note opened meanwhile")
         # A native browser edit (reconciled from the DOM) keeps the note's no-break spaces.
-        b.js(end)
+        caret_to_end(b)
         b.js("const dt = new DataTransfer(); dt.setData('text/plain', ' 10\\u00a0km'); document.querySelector('.ed').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));")
         b.wait("return document.querySelector('.ed').textContent.includes('10\\u00a0km')", 5, "no-break space pasted")
         b.js("""
@@ -661,7 +660,7 @@ def test_html(env):
                 "<b>centered</b> <a href=\"javascript:window.__pwned=2\">bad</a> <a href=\"https://example.org/\">ok</a>\n</div>\n\n"
                 "<script>window.__pwned = 3</script>\n\n<img src=x onerror=\"window.__pwned = 4\">\n\n"
                 "<iframe src=\"https://example.org\"></iframe><form><input name=pw></form>\n\nend")
-        b.js("const dt = new DataTransfer(); dt.setData('text/plain', arguments[0]); document.querySelector('.ed').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));", body)
+        paste(b, body)
         time.sleep(0.6)
         check(editor_text(b) == body, "the editor keeps HTML as its source")
         # Live preview: away from the caret an HTML block shows only its preview.
@@ -711,7 +710,6 @@ def test_html(env):
 
 def test_callouts(env):
     b = Browser()
-    paste = "const dt = new DataTransfer(); dt.setData('text/plain', arguments[0]); document.querySelector('.ed').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));"
     def pick(title):
         b.click(".tb[title='Callout']")
         b.click(f".menu.callouts button[title='{title} callout']")
@@ -732,7 +730,7 @@ def test_callouts(env):
         body = ("Intro\n\n> [!WARNING] Mind **the** gap\n> Text in it,\nand a lazy line.\n\n"
                 "> [!tip]\n> No title of its own.\n\n> [!faq]- Folded?\n> Hidden at first.\n\n"
                 "> [!note]\n> > [!bug] Nested\n> > inside\n>\n> outer again\n\n> plain quote\n\nend")
-        b.js(paste, body)
+        paste(b, body)
         time.sleep(0.6)
         check(editor_text(b) == body, "the editor keeps callouts as their Markdown")
         b.chord(KEYS["ctrl"], KEYS["end"])
@@ -792,7 +790,6 @@ def test_callouts(env):
 
 def test_math(env):
     b = Browser()
-    paste = "const dt = new DataTransfer(); dt.setData('text/plain', arguments[0]); document.querySelector('.ed').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));"
     # Whether the text (not the widgets) of the lines matching a selector takes no room.
     folded = """return Array.from(document.querySelectorAll(arguments[0])).every(l =>
         Array.from(l.childNodes).filter(n => !(n.dataset && 'w' in n.dataset)).every(n => {
@@ -803,7 +800,7 @@ def test_math(env):
         body = ("Euler: $e^{i\\pi} + 1 = 0$, prices $5 and $10.\n\n\\$x$ is money.\n\n"
                 "$$\n\\frac{a}{b} = \\sqrt{x^2}\n$$\n\n"
                 "Water: $\\ce{2H2 + O2 -> 2H2O}$ and $\\frac{1}$\n\nend")
-        b.js(paste, body)
+        paste(b, body)
         time.sleep(0.6)
         check(editor_text(b) == body, "the editor keeps math as its LaTeX")
         b.chord(KEYS["ctrl"], KEYS["end"])
@@ -854,7 +851,6 @@ def test_math(env):
 
 def test_diagrams(env):
     b = Browser()
-    paste = "const dt = new DataTransfer(); dt.setData('text/plain', arguments[0]); document.querySelector('.ed').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));"
     loaded = "return performance.getEntriesByType('resource').some(e => e.name.includes('notekpr_diagram_bg.wasm'))"
     folded = """return Array.from(document.querySelectorAll('.ed .ln.code.mmd')).every(l => l.getBoundingClientRect().height === 0)"""
     try:
@@ -864,7 +860,7 @@ def test_diagrams(env):
         body = ("Intro\n\n```mermaid\nflowchart LR\n  A[Start] --> B{Shared?}\n  click B href \"https://example.org/\"\n  A --> L[Linked note]\n  class L internal-link\n```\n\n"
                 "```mermaid\nflowchart LR\n  A -->\n```\n\n"
                 "```mermaid\nflowchart LR\n  X[\"<div class='cover' style='position:fixed;inset:0;background:red'>fake</div>\"] --> Y\n```\n\nend")
-        b.js(paste, body)
+        paste(b, body)
         b.chord(KEYS["ctrl"], KEYS["end"])
         b.find(".ed .w.dg svg", 30)
         check(b.js(loaded), "it loads when a note shows a diagram")
@@ -958,7 +954,7 @@ def test_colors(env):
         # Colors other editors write.
         foreign = '\n\n<font color="#ff0000">legacy</font> and <mark style="background: #BBFABBA6;">marked</mark>'
         b.chord(KEYS["ctrl"], KEYS["end"])
-        b.js("const dt = new DataTransfer(); dt.setData('text/plain', arguments[0]); document.querySelector('.ed').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));", foreign)
+        paste(b, foreign)
         time.sleep(0.6)
         check(b.js("return document.querySelector('.ed .bg-green:not(.mk)')?.textContent") == "marked", "a highlight colored in another editor shows its color")
         b.click(".seg button[title^='Reading']")

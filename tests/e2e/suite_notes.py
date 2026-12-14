@@ -3,7 +3,7 @@ and icons, the file tree (order, menu), duplicates, the trash. suite.py
 runs them (TESTS)."""
 import json, os, time
 
-from common import uniq, check, severe_logs, new_note, share, png_file
+from common import uniq, check, severe_logs, new_note, caret_to_end, share, png_file
 from wd import Browser, KEYS, editor_text, signup
 
 
@@ -13,7 +13,7 @@ def test_quick_notes(env):
     try:
         signup(b, uniq("quinn"))
         # The shortcut, even from inside the editor: a new quick note, ready to type.
-        b.js("const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();")
+        caret_to_end(b)
         b.chord(KEYS["alt"], "q")
         b.wait("return /^\\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d$/.test((document.querySelector('.note-title') || {}).value || '')", 10, "a quick note opens")
         b.wait("return !!document.activeElement.closest('.ed')", 5, "the caret in its editor")

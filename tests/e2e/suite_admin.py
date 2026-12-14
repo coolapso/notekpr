@@ -4,7 +4,8 @@ suite.py runs them (TESTS)."""
 import base64, json, socket, time
 
 from common import (
-    ADMIN, ADMIN2, ADMIN3, uniq, check, severe_logs, new_note, api_patch, cdp, api_get, server_db,
+    ADMIN, ADMIN2, ADMIN3, uniq, check, severe_logs, new_note, new_vault, api_patch, cdp, api_get,
+    server_db,
 )
 from wd import Browser, KEYS, signup
 
@@ -31,10 +32,7 @@ def test_admin(env):
         a.click(".save-limits")
         a.find_text(".toast", "Instance settings saved", 10)
         check(True, "administrators set a limit of vaults per person")
-        b.click(".vault-btn")
-        b.click_el(b.find_text(".vault-menu button", "New vault"))
-        b.type(".modal input", "Second")
-        b.click(".modal button[type=submit]")
+        new_vault(b, "Second")
         b.find_text(".toast", "you can own 1 vault on this server", 10)
         check(True, "a second vault is refused, saying why")
         b.chord(KEYS["escape"])
@@ -49,10 +47,7 @@ def test_admin(env):
         a.click(f"{row} .save-allowances")
         a.wait(f"return (document.querySelector(\"{row} .allowance-usage\")?.textContent || '').includes('1 of 2 vaults')", 10, "rob may own 2 vaults")
         a.shot("admin-limits")
-        b.click(".vault-btn")
-        b.click_el(b.find_text(".vault-menu button", "New vault"))
-        b.type(".modal input", "Second")
-        b.click(".modal button[type=submit]")
+        new_vault(b, "Second")
         b.find_text(".page-head h1", "Second", 15)
         check(True, "a person's own allowance lets them create more")
 

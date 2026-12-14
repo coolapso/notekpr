@@ -10,7 +10,7 @@ apps' drawing files (Obsidian's, Excalidraw's) shown as they are.
 import argparse, base64, json, math, os, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from suite import Env, uniq, check, share, cli_accepts, severe_logs, png_file, CAPTURE_DOWNLOADS  # noqa: E402
+from suite import Env, uniq, check, share, cli_accepts, severe_logs, png_file, CAPTURE_DOWNLOADS, new_vault  # noqa: E402
 from wd import Browser, KEYS, req, base_url  # noqa: E402
 
 CANVAS = ".drawing-canvas"
@@ -124,10 +124,7 @@ def main():
         amy_key = signup(a, an)
         r = cli("login", "--server", env.url.rstrip("/"), "--dev-user", bn, "--device-name", "laptop")
         check(r.returncode == 0, "CLI login")
-        a.click(".vault-btn")
-        a.click_el(a.find_text(".vault-menu button", "New vault"))
-        a.type(".modal input", "Art")
-        a.click(".modal button[type=submit]")
+        new_vault(a, "Art")
         a.find_text(".page-head h1", "Art", 15)
         share(a, ".sb-bottom button:nth-child(2)", bn, by=cli_accepts(cli))
         a.click(".sb-actions button[aria-label='New drawing']")

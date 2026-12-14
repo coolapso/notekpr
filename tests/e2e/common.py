@@ -120,6 +120,31 @@ def new_note(b, title, body):
     time.sleep(0.6)
 
 
+def new_vault(b, name):
+    """Make a vault named `name` from the vault menu. (What comes next waits
+    for it, or for the server's refusal.)"""
+    b.click(".vault-btn")
+    b.click_el(b.find_text(".vault-menu button", "New vault"))
+    b.type(".modal input", name)
+    b.click(".modal button[type=submit]")
+
+
+CARET_TO_END = "const ed=document.querySelector('.ed'); ed.focus(); const s=getSelection(); s.selectAllChildren(ed); s.collapseToEnd();"
+
+
+def caret_to_end(b):
+    """Focus the open note's editor, with the caret at its end."""
+    b.js(CARET_TO_END)
+
+
+PASTE = "const dt = new DataTransfer(); dt.setData('text/plain', arguments[0]); document.querySelector('.ed').dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));"
+
+
+def paste(b, text):
+    """Paste `text` into the open note's editor, as from the clipboard."""
+    b.js(PASTE, text)
+
+
 def address(user):
     """A development login's e-mail address (what invites them)."""
     return f"{user}@example.com"

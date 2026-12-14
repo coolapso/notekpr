@@ -4,8 +4,8 @@ post-quantum keys and signatures. suite.py runs them (TESTS)."""
 import base64, time
 
 from common import (
-    uniq, check, severe_logs, new_note, invite, TO_ACCOUNT_SETTINGS, cdp, TRACK_SOCKETS, api_get,
-    server_db,
+    uniq, check, severe_logs, new_note, new_vault, invite, TO_ACCOUNT_SETTINGS, cdp, TRACK_SOCKETS,
+    api_get, server_db,
 )
 from wd import Browser, KEYS, signup
 
@@ -493,10 +493,7 @@ def test_post_quantum_signatures(env):
         signup(a, an)
         signup(b, bn)
         signup(c, cn)
-        a.click(".vault-btn")
-        a.click_el(a.find_text(".vault-menu button", "New vault"))
-        a.type(".modal input", "Choir")
-        a.click(".modal button[type=submit]")
+        new_vault(a, "Choir")
         a.find_text(".page-head h1", "Choir", 15)
         vault = [v["id"] for v in api_get(a, "/vaults")]
         a.click(".sb-bottom button:nth-child(2)")
@@ -542,10 +539,7 @@ def test_post_quantum_signatures(env):
               "a new member joins with their keys, signed with both halves")
 
         # A new vault starts with them.
-        a.click(".vault-btn")
-        a.click_el(a.find_text(".vault-menu button", "New vault"))
-        a.type(".modal input", "Band")
-        a.click(".modal button[type=submit]")
+        new_vault(a, "Band")
         a.find_text(".page-head h1", "Band", 15)
         made = [api_get(a, f"/vaults/{v['id']}/log")["entries"] for v in api_get(a, "/vaults") if v["id"] not in vault]
         check(len(made) == 1 and made[0][0]["body"]["owner"].get("pq") and all("pq_signature" in e for e in made[0]),
@@ -555,10 +549,7 @@ def test_post_quantum_signatures(env):
         cdp(a, "Page.addScriptToEvaluateOnNewDocument", {"source": HIDE_HYBRID})
         a.go(env.url)
         a.find(".ed .ln, .page-head", 20)
-        a.click(".vault-btn")
-        a.click_el(a.find_text(".vault-menu button", "New vault"))
-        a.type(".modal input", "Duo")
-        a.click(".modal button[type=submit]")
+        new_vault(a, "Duo")
         a.find_text(".toast", "post-quantum signatures", 15)
         check(True, "a server that stops listing them is refused")
         check(not severe_logs(b, c), "no browser errors")

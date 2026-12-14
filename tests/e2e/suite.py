@@ -25,7 +25,7 @@ import suite_sharing
 import suite_ui
 
 # What the other entry points (cross_client.py, drawings.py, …) import from here.
-from common import Env, uniq, check, severe_logs, new_note, cli_accepts, share, CAPTURE_DOWNLOADS, png_file  # noqa: F401
+from common import Env, uniq, check, severe_logs, new_note, new_vault, caret_to_end, cli_accepts, share, CAPTURE_DOWNLOADS, png_file  # noqa: F401
 
 
 TESTS = [

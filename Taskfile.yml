@@ -712,13 +712,12 @@ tasks:
 
   docker:login:
     desc: "Login to GHCR"
+    env:
+      CI_INFISICAL_PROJECT_ID: "{{.CI_INFISICAL_PROJECT_ID}}"
     cmds:
       - |
         if [[ -z $GHCR_PASSWORD ]]; then
-           GHCR_PASSWORD=$(infisical secrets get --plain \
-             --domain="https://eu.infisical.com" \
-             --projectId {{.CI_INFISICAL_PROJECT_ID}} \
-             --env ci ghcr)
+           GHCR_PASSWORD=$(scripts/ci-secret.sh ghcr)
         fi
         echo $GHCR_PASSWORD | docker login ghcr.io -u coolapso --password-stdin
 

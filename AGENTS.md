@@ -173,8 +173,9 @@ tests/e2e       browser tests: run.sh → suite.py (TESTS, the runner; the tests
 scripts/        build-web.sh, build-load-ui.sh · demo.py + demo-files/ · guide-shots.py (task
                 docs:shots) · emoji.py, logo.py, social-card.html · licenses.py + licenses/
                 (third-party notices) · check-docs.py, docs-theme.sh (docs site) ·
-                release-publish.sh (task release's publishing), release-clients.sh,
-                release-copr.sh · macos-dispatch.sh → macos-build.sh (macOS files on a
+                release-publish.sh (task release's publishing), release-logins.sh,
+                release-clients.sh, release-copr.sh · ci-secret.sh (a secret from
+                Infisical) · macos-dispatch.sh → macos-build.sh (macOS files on a
                 remote Mac) · test-s3.sh, clean-worktrees.sh
 docs/site       the docs as a website (docs.notekpr.md): Hugo with the Dockleaf theme, copied
                 into themes/dockleaf; data/docs.yaml lists its pages

@@ -16,10 +16,7 @@ version=${RELEASE_VERSION:?the release version, from the Taskfile}
 project=${COPR_PROJECT:?the COPR project, from the Taskfile}
 
 if [ -z "${COPR_CONFIG:-}" ] && [ -n "${CI:-}" ]; then
-  COPR_CONFIG=$(infisical secrets get --plain \
-    --domain="https://eu.infisical.com" \
-    --projectId "${CI_INFISICAL_PROJECT_ID:?the Infisical project, from the Taskfile}" \
-    --env ci copr)
+  COPR_CONFIG=$(scripts/ci-secret.sh copr)
 fi
 config=$HOME/.config/copr
 if [ -n "${COPR_CONFIG:-}" ]; then

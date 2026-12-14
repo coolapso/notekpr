@@ -14,10 +14,7 @@ GITHUB_TOKEN="${GITHUB_TOKEN:-$(gh auth token)}"
 export GITHUB_TOKEN
 if [ -z "${AUR_KEY:-}" ]; then
   if [ -n "${CI:-}" ]; then
-    AUR_KEY=$(infisical secrets get --plain \
-      --domain="https://eu.infisical.com" \
-      --projectId "${CI_INFISICAL_PROJECT_ID:?the Infisical project, from the Taskfile}" \
-      --env ci aur)
+    AUR_KEY=$(scripts/ci-secret.sh aur)
   else
     key=${AUR_KEY_FILE:-}
     if [ -z "$key" ]; then

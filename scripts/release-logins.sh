@@ -6,7 +6,7 @@
 # Where a step takes a secret from the environment or, in CI, from Infisical,
 # so does its check (AUR_KEY, COPR_CONFIG, GHCR_PASSWORD).
 set -u
-project=${CI_INFISICAL_PROJECT_ID:?the Infisical project, from the Taskfile}
+: "${CI_INFISICAL_PROJECT_ID:?the Infisical project, from the Taskfile}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 bad=
@@ -15,11 +15,7 @@ no() { printf '✗ %s\n' "$1" >&2; bad=1; }
 
 # A secret from Infisical, as the release takes it, never asking: an expired
 # sign-in would otherwise wait for one in a browser.
-secret() {
-  env -u DISPLAY -u WAYLAND_DISPLAY timeout 30 infisical secrets get --plain --silent \
-    --domain="https://eu.infisical.com" --projectId "$project" --env ci "$1" \
-    </dev/null 2>/dev/null
-}
+secret() { "$(dirname "$0")/ci-secret.sh" --no-ask "$1"; }
 
 # GitHub: semrel, GoReleaser, the macOS build and the COPR builds' source.
 if [ -n "${GITHUB_TOKEN:-}${GH_TOKEN:-}" ] || gh auth status >/dev/null 2>&1; then

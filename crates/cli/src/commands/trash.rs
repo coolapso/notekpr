@@ -13,8 +13,7 @@ use super::{Ctx, confirm_or_flag, op, report_push};
 pub(super) async fn trash(ctx: &Ctx, c: TrashCmd) -> Result<()> {
     match c {
         TrashCmd::List { vault } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let list = v.lock().await.trashed();
             // Deleted for good, still kept by the server (owner and admins).
             let gone = match ops::deleted_for_good(&hub, &vault).await {
@@ -85,8 +84,7 @@ pub(super) async fn trash(ctx: &Ctx, c: TrashCmd) -> Result<()> {
             Ok(())
         }
         TrashCmd::Restore { vault, entry } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let (vid, e) = {
                 let mut g = v.lock().await;
                 let e = g.restore(&entry)?;

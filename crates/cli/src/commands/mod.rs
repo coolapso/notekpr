@@ -21,7 +21,7 @@ use crate::manage;
 use crate::note_shares;
 use crate::ops;
 use crate::profile::{Dirs, ProfileLock, ProfileStore};
-use crate::session::Session;
+use crate::session::{Session, SharedVault};
 use crate::{fsutil, recover, transfer, ui};
 
 mod agents;
@@ -74,6 +74,13 @@ impl Ctx {
     /// (or, detached, only reads the local copies).
     pub(crate) async fn hub(&self, vaults: &[&str]) -> Result<Arc<Hub>> {
         self.open_hub(vaults, false).await
+    }
+
+    /// [`Ctx::hub`] for one vault, and that vault (by id or name).
+    async fn hub_vault(&self, vault: &str) -> Result<(Arc<Hub>, SharedVault)> {
+        let hub = self.hub(&[vault]).await?;
+        let v = hub.resolve(vault).await?;
+        Ok((hub, v))
     }
 
     /// A hub with the person's quick notes open (made the first time), and
@@ -522,8 +529,7 @@ async fn execute(ctx: Ctx, command: Command) -> Result<()> {
             accept_new_key,
             without_comments,
         } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let role = match role {
                 ShareRole::Editor => Role::Editor,
                 ShareRole::Viewer => Role::Viewer,
@@ -586,8 +592,7 @@ async fn execute(ctx: Ctx, command: Command) -> Result<()> {
             Ok(())
         }
         Command::Publish { vault, path } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let address = crate::public::publish(&hub, &v, &path).await?;
             if ctx.json {
                 ctx.print_json(&serde_json::json!({ "path": path, "link": address }));
@@ -600,15 +605,13 @@ async fn execute(ctx: Ctx, command: Command) -> Result<()> {
             Ok(())
         }
         Command::Unpublish { vault, path } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             crate::public::unpublish(&hub, &v, &path).await?;
             crate::out!("'{path}' isn't public any more: its link stopped working");
             Ok(())
         }
         Command::PublicNotes { vault } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let list = crate::public::list(&hub, &v).await?;
             if ctx.json {
                 let rows: Vec<_> = list
@@ -639,8 +642,7 @@ async fn execute(ctx: Ctx, command: Command) -> Result<()> {
             Ok(())
         }
         Command::UnshareNote { vault, path, user } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let u = note_shares::unshare_note(&hub.session, &v, &path, &user).await?;
             crate::out!(
                 "stopped sharing '{path}' with {}; the note's key was rotated",
@@ -649,8 +651,7 @@ async fn execute(ctx: Ctx, command: Command) -> Result<()> {
             Ok(())
         }
         Command::RotateNoteKey { vault, path } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let (vid, nid) = {
                 let g = v.lock().await;
                 manage::require_owner(&g)?;
@@ -665,8 +666,7 @@ async fn execute(ctx: Ctx, command: Command) -> Result<()> {
             Ok(())
         }
         Command::NoteShares { vault, path } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let (vid, nid, shared) = {
                 let g = v.lock().await;
                 let (_, e) = g.find_note(&path)?;
@@ -754,8 +754,7 @@ async fn execute(ctx: Ctx, command: Command) -> Result<()> {
         Command::Comments(c) => comments(&ctx, c).await,
         Command::Mentions(a) => mentions(&ctx, a).await,
         Command::Mkdir { vault, path } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let vid = {
                 let mut g = v.lock().await;
                 g.create_folder(&path)?;
@@ -928,8 +927,7 @@ async fn execute(ctx: Ctx, command: Command) -> Result<()> {
             force,
             ..
         } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let r = transfer::export(&hub, &v, &out, force).await?;
             print_transfer("exported", &r);
             Ok(())
@@ -1008,8 +1006,7 @@ async fn execute(ctx: Ctx, command: Command) -> Result<()> {
             skip_existing,
             dry_run,
         } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let r = transfer::import(&hub, &v, &source, into.as_deref(), skip_existing, dry_run)
                 .await?;
             print_transfer(

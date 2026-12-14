@@ -20,8 +20,7 @@ pub(super) async fn ls(
     folder: Option<&str>,
     recursive: bool,
 ) -> Result<()> {
-    let hub = ctx.hub(&[vault]).await?;
-    let v = hub.resolve(vault).await?;
+    let (_hub, v) = ctx.hub_vault(vault).await?;
     let g = v.lock().await;
     let list = g.list(folder.unwrap_or(""), recursive)?;
     if ctx.json {
@@ -78,8 +77,7 @@ pub(super) async fn ls(
 }
 
 pub(super) async fn cat(ctx: &Ctx, vault: &str, path: &str) -> Result<()> {
-    let hub = ctx.hub(&[vault]).await?;
-    let v = hub.resolve(vault).await?;
+    let (hub, v) = ctx.hub_vault(vault).await?;
     let (_, e) = v
         .lock()
         .await

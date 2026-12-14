@@ -87,8 +87,7 @@ pub(super) async fn vault(ctx: &Ctx, c: VaultCmd) -> Result<()> {
             Ok(())
         }
         VaultCmd::Rename { vault, name } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             manage::rename_vault(&hub.session, &v, &name).await?;
             crate::out!("renamed to '{name}'");
             Ok(())
@@ -98,8 +97,7 @@ pub(super) async fn vault(ctx: &Ctx, c: VaultCmd) -> Result<()> {
             icon,
             remove,
         } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let icon = if remove { None } else { icon };
             manage::set_vault_icon(&hub.session, &v, icon.as_deref()).await?;
             match icon {
@@ -109,15 +107,13 @@ pub(super) async fn vault(ctx: &Ctx, c: VaultCmd) -> Result<()> {
             Ok(())
         }
         VaultCmd::Archive { vault, undo } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             manage::set_archived(&hub.session, &v, !undo).await?;
             crate::out!("{}", if undo { "unarchived" } else { "archived" });
             Ok(())
         }
         VaultCmd::ViewersComment { vault, setting } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let on = setting == "on";
             manage::set_viewers_comment(&hub.session, &v, on).await?;
             crate::out!(
@@ -127,8 +123,7 @@ pub(super) async fn vault(ctx: &Ctx, c: VaultCmd) -> Result<()> {
             Ok(())
         }
         VaultCmd::Delete { vault, yes } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let name = v.lock().await.name().to_string();
             if !yes {
                 if !ui::stdin_is_tty() {
@@ -146,8 +141,7 @@ pub(super) async fn vault(ctx: &Ctx, c: VaultCmd) -> Result<()> {
             Ok(())
         }
         VaultCmd::Members { vault } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             manage::grant_pending(&hub).await;
             let list = manage::members(&hub.session, &v).await?;
             if ctx.json {
@@ -212,8 +206,7 @@ pub(super) async fn vault(ctx: &Ctx, c: VaultCmd) -> Result<()> {
             role,
             accept_new_key,
         } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let role = match role {
                 MemberRole::Owner => Role::Owner,
                 MemberRole::Admin => Role::Admin,
@@ -264,8 +257,7 @@ pub(super) async fn vault(ctx: &Ctx, c: VaultCmd) -> Result<()> {
             Ok(())
         }
         VaultCmd::Unshare { vault, user } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let (u, epoch) = manage::unshare(&hub.session, &v, &user).await?;
             crate::out!(
                 "removed {} and rotated the vault key (epoch {epoch}). They keep whatever they already downloaded, \
@@ -275,8 +267,7 @@ pub(super) async fn vault(ctx: &Ctx, c: VaultCmd) -> Result<()> {
             Ok(())
         }
         VaultCmd::Rotate { vault } => {
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let epoch = hub.session.rotate_keys(&v).await?;
             crate::out!("vault key rotated (epoch {epoch})");
             Ok(())
@@ -287,8 +278,7 @@ pub(super) async fn vault(ctx: &Ctx, c: VaultCmd) -> Result<()> {
             remove_mirror,
         } => {
             // Opening the hub catches up and uploads queued changes first.
-            let hub = ctx.hub(&[&vault]).await?;
-            let v = hub.resolve(&vault).await?;
+            let (hub, v) = ctx.hub_vault(&vault).await?;
             let (name, vid, unsynced) = {
                 let g = v.lock().await;
                 (

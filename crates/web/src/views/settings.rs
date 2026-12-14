@@ -1483,7 +1483,24 @@ fn InstanceSettingsPanel(
                         ..Default::default()
                     })>"Save limits"</button>
                 </div>
-                <p class="muted small">"Limits apply to what is created from now on: nothing is removed when you lower one. Accounts count people who aren't disabled; a person's own limits are under Accounts. At the instance storage limit every vault is full until there is room again (deleting for good keeps working): on an instance of its own, the room a family or a team shares however they like. A vault at its storage limit takes no new content until something in it is deleted for good, or you give it more room (Vaults, below), and so many drawings, whoever draws them: give one vault more there too. Invitations: how many one person may have waiting for an answer, and send in a day (cancelled ones count for the day). Someone's Personal storage (quick notes, saved shapes) has its own storage limit, like how many quick notes they may keep: give one person more under Accounts → Limits. Changes a day: what one person (with their agents) may send in a day — notes, revisions, files, keys, sharing; at least 1 KiB each —, refilling over the day. Set it on a server many people share: emptying the trash makes room at once, but deleted things are kept for the undo period, so without it one person could fill the server for everyone."</p>
+                <p class="muted small">
+                    "Limits apply to what is created from now on: nothing is removed when you \
+                     lower one. Accounts count people who aren't disabled; a person's own limits \
+                     are under Accounts. At the instance storage limit every vault is full until \
+                     there is room again (deleting for good keeps working): on an instance of its \
+                     own, the room a family or a team shares however they like. A vault at its \
+                     storage limit takes no new content until something in it is deleted for good, \
+                     or you give it more room (Vaults, below), and so many drawings, whoever draws \
+                     them: give one vault more there too. Invitations: how many one person may \
+                     have waiting for an answer, and send in a day (cancelled ones count for the \
+                     day). Someone's Personal storage (quick notes, saved shapes) has its own \
+                     storage limit, like how many quick notes they may keep: give one person more \
+                     under Accounts → Limits. Changes a day: what one person (with their agents) \
+                     may send in a day — notes, revisions, files, keys, sharing; at least 1 KiB \
+                     each —, refilling over the day. Set it on a server many people share: \
+                     emptying the trash makes room at once, but deleted things are kept for the \
+                     undo period, so without it one person could fill the server for everyone."
+                </p>
                 <div class="row oldest-app">
                     <label class="limit-field">
                         <span class="limit-label">"Oldest app version"</span>
@@ -1589,7 +1606,26 @@ fn InstanceSettingsPanel(
                         })
                     }>"Save server settings"</button>
                 </div>
-                <p class="muted small">"These take effect at once, without a restart. Sizes: the largest attachment, the largest encrypted change (the apps split bigger edits to fit) and the largest snapshot — a note's whole state, which also carries a change too big for one update (automatic: 16 × the update size, at least 32 MiB). Versions: how many each note's history keeps, and how often one person adds one. Something deleted for good can be undone for so many days (0: gone at once; a shorter time applies to what was deleted already, too), and its files stay in the file store that many days longer, so that a database backup restored finds them: keep them at least as long as your backups. Rate limits count per address: raise them when many people share one (an office); and per person, from all their devices and agents. Someone whose apps keep sending what that refuses — a script not waiting as told — is suspended for so many minutes. A new length of sign-ins applies from the next sign-in. Sharing is by invitation: an invitation waits so many days to be answered (at most 90). When sharing, the apps suggest people one already shares a vault or a note with; on a server for a family or a company, everyone, by name. Anyone else is invited by their e-mail address, and the server answers the same whether it has an account or not."</p>
+                <p class="muted small">
+                    "These take effect at once, without a restart. Sizes: the largest attachment, \
+                     the largest encrypted change (the apps split bigger edits to fit) and the \
+                     largest snapshot — a note's whole state, which also carries a change too big \
+                     for one update (automatic: 16 × the update size, at least 32 MiB). Versions: \
+                     how many each note's history keeps, and how often one person adds one. \
+                     Something deleted for good can be undone for so many days (0: gone at once; a \
+                     shorter time applies to what was deleted already, too), and its files stay in \
+                     the file store that many days longer, so that a database backup restored \
+                     finds them: keep them at least as long as your backups. Rate limits count per \
+                     address: raise them when many people share one (an office); and per person, \
+                     from all their devices and agents. Someone whose apps keep sending what that \
+                     refuses — a script not waiting as told — is suspended for so many minutes. A \
+                     new length of sign-ins applies from the next sign-in. Sharing is by \
+                     invitation: an invitation waits so many days to be answered (at most 90). \
+                     When sharing, the apps suggest people one already shares a vault or a note \
+                     with; on a server for a family or a company, everyone, by name. Anyone else \
+                     is invited by their e-mail address, and the server answers the same whether \
+                     it has an account or not."
+                </p>
             </div>
         })}
     }

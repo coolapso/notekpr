@@ -527,7 +527,7 @@ async fn require_signatures(vault_id: &str, made_now: bool) -> Result<(), String
                 Err(e) => return Err(e.message),
             };
         for sh in shares {
-            let Some(Ok(key)) = sh.user.account_key.as_ref().map(|k| k.verify()) else {
+            let Some(key) = notekpr_sync::pq::shown_account_key(&sh.user) else {
                 continue;
             };
             let (st, logged) = step(|c| {

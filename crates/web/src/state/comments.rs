@@ -274,12 +274,7 @@ pub async fn learn_commenters(vault: String, note: String) {
     let who = step(|c| unknown_authors(c, &vault, &note));
     let mut learned = false;
     for id in who {
-        let Ok(u) = crate::api::get::<notekpr_core::protocol::PublicUser>(&format!(
-            "/users/{}",
-            crate::api::q(&id)
-        ))
-        .await
-        else {
+        let Ok(u) = crate::api::user(&id).await else {
             continue;
         };
         step(|c| {

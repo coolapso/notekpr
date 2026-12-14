@@ -511,6 +511,11 @@ async fn pin_everyone() -> Result<(), String> {
             Err(e) if e.status == 404 => continue,
             Err(e) => return Err(e.message),
         };
+        // Only the person asked for: their keys are fetched and pinned
+        // under `user.id`.
+        if user.id != id {
+            continue;
+        }
         let same = user
             .account_key
             .as_ref()

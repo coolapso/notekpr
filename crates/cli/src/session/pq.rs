@@ -451,6 +451,11 @@ impl Session {
                 Err(e) if e.is_not_found() => continue,
                 Err(e) => return Err(anyhow!(e).context("fetching someone's keys")),
             };
+            // Only the person asked for: their keys are pinned under `id`.
+            if user.id != id {
+                tracing::warn!("the server answered with someone else than asked for; skipped");
+                continue;
+            }
             if let Ok(Some(vu)) = self.verify_user(&user)
                 && vu.pin != PinStatus::Changed
                 && let Some(key) = user.account_key.as_ref().and_then(|k| k.verify().ok())

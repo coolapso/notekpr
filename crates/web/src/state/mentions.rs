@@ -118,12 +118,7 @@ pub async fn learn_mention_authors() {
     });
     let mut learned = false;
     for id in unknown {
-        if let Ok(u) = crate::api::get::<notekpr_core::protocol::PublicUser>(&format!(
-            "/users/{}",
-            crate::api::q(&id)
-        ))
-        .await
-        {
+        if let Ok(u) = crate::api::user(&id).await {
             step(|c| c.users.insert(u.id.clone(), u));
             learned = true;
         }

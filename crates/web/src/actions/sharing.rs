@@ -5,12 +5,10 @@ use super::*;
 
 // ------------------------------------------------------------------ sharing
 
+/// The fingerprint of someone's account key as the server shows them: one
+/// for them and self-signed (`None` otherwise, as for no key).
 pub fn fingerprint(user: &PublicUser) -> Option<String> {
-    user.account_key
-        .as_ref()?
-        .verify()
-        .ok()
-        .map(|p| p.fingerprint())
+    notekpr_sync::pq::shown_account_key(user).map(|p| p.fingerprint())
 }
 
 pub fn pin_status(user: &PublicUser) -> Option<PinStatus> {
@@ -36,9 +34,18 @@ pub async fn trust_key(user: &PublicUser) {
     }
 }
 
+/// Someone's account key against its pin (pinned if new). Without a key
+/// (they haven't set up encryption yet) there is nothing to check; a key
+/// that isn't theirs or doesn't verify is refused.
 pub(super) fn check_trust(user: &PublicUser) -> Result<(), String> {
     let Some(fp) = fingerprint(user) else {
-        return Ok(());
+        return match user.account_key {
+            None => Ok(()),
+            Some(_) => Err(format!(
+                "The encryption key the server shows for {} isn't theirs. Tell your administrator.",
+                user.display_name
+            )),
+        };
     };
     step(
         |c| match engine::check_pin(&mut c.prefs.pins, &user.id, &fp) {
@@ -574,7 +581,7 @@ pub async fn grant_missing_keys(vault: &str) {
             .collect()
     });
     for m in &to_pin {
-        let Some(Ok(key)) = m.user.account_key.as_ref().map(|k| k.verify()) else {
+        let Some(key) = notekpr_sync::pq::shown_account_key(&m.user) else {
             continue;
         };
         if let Err(e) = state::pin_member_key(vault, &m.user, m.role.clone(), &key).await {

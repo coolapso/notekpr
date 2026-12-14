@@ -241,7 +241,7 @@ fn share_entry(
     role: &Role,
     kem: &engine::KemKeys,
 ) -> Option<LogEntry> {
-    let key = user.account_key.as_ref()?.verify().ok()?;
+    let key = notekpr_sync::pq::shown_account_key(user)?;
     step(|c| {
         let hybrid = state::pq::takes_hybrid(c).ok()?;
         let member =
@@ -265,9 +265,7 @@ pub async fn set_note_share_role(
 ) -> Result<(), String> {
     let user = match step(|c| c.users.get(user_id).cloned()) {
         Some(u) => u,
-        None => api::get::<PublicUser>(&format!("/users/{user_id}"))
-            .await
-            .map_err(|e| e.message)?,
+        None => api::user(user_id).await.map_err(|e| e.message)?,
     };
     check_trust(&user)?;
     let r = api::patch::<_, ()>(

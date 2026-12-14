@@ -3,7 +3,8 @@
 use std::cell::RefCell;
 
 use notekpr_core::protocol::{
-    APP_HEADER, ApiError, ERROR_SUSPENDED, ERROR_UPDATE_REQUIRED, ERROR_WRITE_LIMIT, app_id,
+    APP_HEADER, ApiError, ERROR_SUSPENDED, ERROR_UPDATE_REQUIRED, ERROR_WRITE_LIMIT, PublicUser,
+    app_id,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -276,6 +277,25 @@ pub async fn get<T: DeserializeOwned>(path: &str) -> Result<T> {
     call::<(), T>("GET", path, None).await
 }
 
+/// The person with this id. An answer for someone else is refused: what it
+/// holds would be used under the id asked for.
+pub async fn user(id: &str) -> Result<PublicUser> {
+    asked_for(id, get(&format!("/users/{}", q(id))).await?)
+}
+
+/// `user` if it is the person asked for by `id` ([`user`]).
+fn asked_for(id: &str, user: PublicUser) -> Result<PublicUser> {
+    if user.id == id {
+        Ok(user)
+    } else {
+        Err(Error {
+            status: 500,
+            code: "unexpected_response".into(),
+            message: "The server answered with someone else than asked for.".into(),
+        })
+    }
+}
+
 pub async fn post<B: Serialize, T: DeserializeOwned>(path: &str, body: &B) -> Result<T> {
     call("POST", path, Some(body)).await
 }
@@ -344,4 +364,22 @@ pub async fn put_bytes(path: &str, data: &[u8]) -> Result<()> {
 /// Encode a value for use in a query string.
 pub fn q(s: &str) -> String {
     js_sys::encode_uri_component(s).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_for_someone_else_is_refused() {
+        let user = |id: &str| PublicUser {
+            id: id.into(),
+            display_name: "Someone".into(),
+            email: None,
+            kind: notekpr_core::protocol::PrincipalKind::Human,
+            account_key: None,
+        };
+        assert_eq!(asked_for("bob", user("bob")).unwrap().id, "bob");
+        assert!(asked_for("bob", user("mallory")).is_err());
+    }
 }

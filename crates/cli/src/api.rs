@@ -622,13 +622,26 @@ impl Api {
             .await
     }
 
+    /// The person with this id. An answer for someone else is refused: what
+    /// it holds would be used under the id asked for.
     pub async fn user(&self, id: &str) -> ApiResult<PublicUser> {
-        self.get(&format!("/users/{id}")).await
+        asked_for(id, self.get(&format!("/users/{id}")).await?)
     }
 
     pub async fn search_users(&self, q: &str) -> ApiResult<Vec<PublicUser>> {
         let q: String = url::form_urlencoded::byte_serialize(q.as_bytes()).collect();
         self.get(&format!("/users/search?q={q}")).await
+    }
+}
+
+/// `user` if it is the person asked for by `id` ([`Api::user`]).
+fn asked_for(id: &str, user: PublicUser) -> ApiResult<PublicUser> {
+    if user.id == id {
+        Ok(user)
+    } else {
+        Err(ApiError::Decode(
+            "it answered with someone else than asked for".into(),
+        ))
     }
 }
 
@@ -753,6 +766,22 @@ async fn decode<T: DeserializeOwned>(resp: reqwest::Response) -> ApiResult<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_for_someone_else_is_refused() {
+        let user = |id: &str| PublicUser {
+            id: id.into(),
+            display_name: "Someone".into(),
+            email: None,
+            kind: notekpr_core::protocol::PrincipalKind::Human,
+            account_key: None,
+        };
+        assert_eq!(asked_for("bob", user("bob")).unwrap().id, "bob");
+        assert!(matches!(
+            asked_for("bob", user("mallory")),
+            Err(ApiError::Decode(_))
+        ));
+    }
 
     fn answer(status: u16, body: &str) -> reqwest::Response {
         reqwest::Response::from(

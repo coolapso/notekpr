@@ -9,6 +9,8 @@ set -u
 : "${CI_INFISICAL_PROJECT_ID:?the Infisical project, from the Taskfile}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# Ctrl+C too: where sh is dash, the keys in it would stay behind otherwise.
+trap 'exit 130' INT TERM HUP
 bad=
 ok() { printf '✓ %s\n' "$1"; }
 no() { printf '✗ %s\n' "$1" >&2; bad=1; }

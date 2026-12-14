@@ -226,7 +226,7 @@ pub fn html_tag_len(s: &[u8]) -> Option<usize> {
         return find(&s[2..], b"-->").map(|i| 2 + i + 3);
     }
     if s.get(1) == Some(&b'/') {
-        let n = tag_name(&s[2..]);
+        let n = html_tag_name(&s[2..]);
         if n == 0 {
             return None;
         }
@@ -234,7 +234,7 @@ pub fn html_tag_len(s: &[u8]) -> Option<usize> {
         let i = i + spaces(&s[i..]);
         return (s.get(i) == Some(&b'>')).then_some(i + 1);
     }
-    let n = tag_name(&s[1..]);
+    let n = html_tag_name(&s[1..]);
     if n == 0 {
         return None;
     }
@@ -292,7 +292,7 @@ pub fn html_tag_len(s: &[u8]) -> Option<usize> {
 
 /// The ASCII tag name at the start of `s` (a letter, then letters, digits
 /// and `-`), as its length.
-fn tag_name(s: &[u8]) -> usize {
+pub fn html_tag_name(s: &[u8]) -> usize {
     if !s.first().is_some_and(u8::is_ascii_alphabetic) {
         return 0;
     }

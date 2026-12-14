@@ -36,6 +36,7 @@ use html5ever::tokenizer::{
     BufferQueue, CharacterTokens, EndTag, StartTag, Tag, TagToken, Token, TokenSink,
     TokenSinkResult, Tokenizer, TokenizerOpts,
 };
+use notekpr_core::markdown::html_tag_name;
 
 use crate::color::{self, Colors};
 use crate::syntax::escape;
@@ -355,18 +356,6 @@ fn starts_with_ci(s: &[u8], p: &str) -> bool {
     s.len() >= p.len() && s[..p.len()].eq_ignore_ascii_case(p.as_bytes())
 }
 
-/// The ASCII tag name at the start of `s` (a letter, then letters, digits
-/// and `-`), as its length.
-fn tag_name(s: &[u8]) -> usize {
-    if !s.first().is_some_and(u8::is_ascii_alphabetic) {
-        return 0;
-    }
-    1 + s[1..]
-        .iter()
-        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'-')
-        .count()
-}
-
 impl BlockKind {
     /// The kind of HTML block `line` starts, if it starts one.
     pub fn start(line: &str) -> Option<BlockKind> {
@@ -403,7 +392,7 @@ impl BlockKind {
             return Some(BlockKind::Declaration);
         }
         let closing = usize::from(rest.first() == Some(&b'/'));
-        let n = tag_name(&rest[closing..]);
+        let n = html_tag_name(&rest[closing..]);
         if n == 0 {
             return None;
         }

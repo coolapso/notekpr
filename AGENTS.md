@@ -102,6 +102,13 @@ Breaking one of these is a bug, even if everything compiles and tests pass.
    in place, copy the table). From 1.0.0 on, every migration also works with
    the previous release (add, start using, drop a release later).
 
+**Crates with rules of their own:** before changing anything under
+`crates/server`, `crates/web`, `crates/editor` or `crates/desktop`, read
+that crate's AGENTS.md ([server](crates/server/AGENTS.md),
+[web](crates/web/AGENTS.md), [editor](crates/editor/AGENTS.md),
+[desktop](crates/desktop/AGENTS.md)). Its rules are as binding as the ones
+here: breaking one is a bug.
+
 ## Layout
 
 ```
@@ -320,6 +327,9 @@ Without go-task, see the plain commands in the [Taskfile](Taskfile.yml) or
 
 ## Things that are easy to get wrong
 
+The server's, the web client's, the editor's and the desktop app's are in
+their crate's AGENTS.md (see "Crates with rules of their own" above).
+
 **Sync and keys**
 - Updates are yrs v1 updates, encrypted per object, appended to a per-vault
   sequence log. Applying is idempotent; pushes are idempotent per
@@ -334,110 +344,6 @@ Without go-task, see the plain commands in the [Taskfile](Taskfile.yml) or
   `412 stale_key`; clients reload keys and re-send. Content that arrives
   before its key is deferred and replayed (`Deferred`, `retry_deferred`).
 - Rotating a vault key must also rotate the document keys of its shared notes.
-
-**Server**
-- sqlx 0.9 only accepts static SQL strings: no `format!` into queries — bind
-  parameters, or write variants out literally.
-- Authorization goes through `access.rs` (`member_role`, `object_access`, …);
-  don't re-implement checks in handlers. SQL lives in `repo/` (the log's in
-  `sync.rs`): handlers don't write queries.
-- A write that depends on a role re-checks it inside its `BEGIN IMMEDIATE`
-  transaction (`access::require_owner(&mut *tx, …)`), and membership, role
-  and share changes run under `write_lock` in such a transaction — see the
-  rule at the top of `access.rs`.
-- Live events go through `hub.rs`'s `EventBus` only; publish log events after
-  the commit, while still holding `write_lock` (its docs list what
-  subscribers rely on).
-- Only the server holding the database's writer lease writes (`writer.rs`):
-  during an update the next version runs beside the old one on the same
-  database. `state.write_lock.lock().await?` refuses on the other one;
-  changing routes (and `GET`s that use something up: `CHANGING_GETS`) are
-  held by `writer_guard` (`routes/mod.rs`), live connections by
-  `ws::handler`; background work that writes runs while it holds
-  `write_lock.work()`. Whatever live connections must hear about — the log,
-  and access ending (sessions, membership, shares) — is written under the
-  write lock. Something read once at start that another server can change is
-  read again when taking over (`lib.rs`, `take_over`).
-- While the server is read-only, every changing route is refused except
-  those in `WRITABLE_WHEN_READ_ONLY` (`routes/mod.rs`): a new route is
-  refused until added there, and only sign-in, revocation and administration
-  belong there. Creating something a limit counts (accounts, vaults, agents)
-  checks it inside the creating transaction (`instance.rs`).
-- Only `routes/admin.rs` takes the `Admin` extractor (people with the admin
-  role, or admin clients, which have no account) and checks a scope in each
-  handler (`admin.require(AdminScope::…)`). Never accept it anywhere else:
-  everything else takes a `Principal`, which keeps admin clients out of
-  vaults.
-
-**Web client**
-- The app state (`state::Core`) is taken only at *edges* — event handlers,
-  socket messages, timers, each step of an async task (between `await`s),
-  views — with `state::step(|c| …)`. Everything else receives it as
-  `c: &mut Core` / `c: &Core`, so it can't be taken twice. Don't add
-  functions that take the state on their own; give them a `c` parameter.
-  Calling `step` while the state is taken panics, naming both places.
-- The editor and DOM calls that may fire events run at edges, outside
-  `step` (e.g. `after_apply` pushes received text into the editor after the
-  step that applied it). Code holding `c` that needs edge work done (e.g.
-  `navigate`) queues it with `state::after_step`.
-- The editor's DOM text must always equal the Markdown source (caret mapping
-  depends on it): the editor element holds one `div.ln` per line and
-  nothing else. Style with classes; hide syntax with CSS (`.mk`); anything
-  that isn't source text must be `contenteditable="false"` with `data-w`.
-  Tables are laid out with CSS `display: table-row/table-cell`, not widgets.
-- Editor changes go through transactions (`crates/editor/src/state.rs`):
-  build one in a command, dispatch it; the view re-renders only the lines it
-  replaced or whose block changed. Never re-render everything per keystroke.
-- Editor borrow rules (`crates/editor/src/view/mod.rs`): the state is only
-  borrowed inside `Editor::model(|st| …)`, whose closure is `'static` — it
-  computes, DOM and host calls happen after it returns. Every entry point is
-  an operation; calls made during one (from host callbacks) are queued and
-  events fired by our own DOM calls are deferred. No DOM changes while an
-  IME composition is open: remote text and refreshes wait for its end.
-- Ask in the app's own dialog, never the browser's (`window.confirm`,
-  `prompt`, `alert`): `ask::confirm(…)` / `ask::input(…)` (`crate::ask`),
-  awaited — from a `spawn_local` task in an event handler, never holding
-  the state. A question that deletes or takes something away is
-  `.danger()`: its Cancel has the focus, so Enter cancels.
-- Leptos 0.8: share values between several closures with `StoredValue` or
-  `Memo` instead of cloning chains; `impl IntoView` returns sometimes need
-  `+ use<>`.
-- Don't use `<For>` for lists whose items change places: tachys 0.2's keyed
-  diff can leave an item in the wrong place when items move and others appear
-  or go in the same update. Render such lists with `collect_view` (as the file
-  tree does). Leptos also delegates events, so `current_target()` isn't the
-  element with the handler: find it with `closest`.
-- `Ctrl+K` inside the editor inserts a link; the quick switcher opens from
-  the sidebar search button (relevant for browser tests).
-
-**The desktop app**
-- The window runs the web client (`crates/web`, `desktop.rs` knows it's
-  there): fix the web client, not around it. It never loads anything but the
-  app's own files; links go to the default browser (`links.rs`).
-- Treat the window as untrusted (an XSS through a note): every IPC command
-  must be safe under someone else's script. Files only through the system's
-  picker (the window gets a number, never names a path); a new server and a
-  Markdown folder only after a yes in a system dialog (switching between
-  the accounts already added doesn't ask). Taking over the folder the CLI
-  keeps for the same person (`from_cli.rs`) is the one thing done outside
-  folders picked: after a yes too. A new command
-  goes into `build.rs` and `capabilities/main.json`, nowhere else.
-- The account secret never crosses IPC: the folder gets the device key and
-  the pinned account key, and unwraps the secret itself
-  (`notekpr_cli::account::adopt`).
-- The window's storage and the Markdown folder's profile are per account
-  (`paths.rs`): never let one server's session reach another. The app
-  never changes account on a server's word, only when the person picks
-  one.
-- A Markdown folder (the app's or the CLI's) is touched only once it is
-  taken (`notekpr_cli::folder_claim`): every sync starts through
-  `Mirror::with_options` or `Mirror::with_claim`, and anything that
-  changes the folder before that (`setup` moving notes in) takes the
-  claim first and hands it over. Its `.notekpr-folder` is someone's
-  file: only read without following links, only replaced by a rename.
-- Running it by hand pops a window up: tests use `tests/e2e/desktop.py`
-  (headless sway). The `auto-launch` crate writes `~/.config/autostart`
-  whatever `XDG_CONFIG_HOME` says: give a test its own `HOME`.
 
 **Builds and tests**
 - `crates/diagram` (merman) is a cargo workspace of its own, with its own

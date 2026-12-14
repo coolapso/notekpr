@@ -1113,9 +1113,12 @@ async fn changes_the_server_holds_back_wait_for_when_it_says() {
         held.explain(1)
     );
     assert!(out.pending_changes > 0);
-    // Not tried again before then (a quarter of an hour at most).
+    // Not tried again before then (a quarter of an hour at most), and said
+    // as the server did: also when another push heard it first.
     let again = live.hub.push(&id).await.unwrap();
-    assert!(again.held.is_some() && again.remaining > 0, "{again:?}");
+    assert!(again.remaining > 0, "{again:?}");
+    let held = again.held.expect("still held back");
+    assert!(!held.suspended && held.wait.as_secs() > 3600, "{held:?}");
     assert!(live.hub.held().is_some());
 
     // Room again: what tries now goes out.

@@ -123,10 +123,11 @@ pub struct Hub {
     online: AtomicBool,
     /// Whether the server refuses changes, as the live connection last said.
     server_read_only: std::sync::Mutex<Option<ReadOnly>>,
-    /// Until when the server holds this person's changes back (their daily
-    /// write allowance is used up, or the account is suspended): nothing is
-    /// pushed before then.
-    held_until: std::sync::Mutex<Option<(std::time::Instant, bool)>>,
+    /// The server holds this person's changes back (their daily write
+    /// allowance is used up, or the account is suspended): nothing is pushed
+    /// before it's time to try again, then; until when the server said; and
+    /// whether suspended.
+    held_until: std::sync::Mutex<Option<(std::time::Instant, std::time::Instant, bool)>>,
     /// A new hold, not said yet ([`Hub::take_held_news`]).
     held_news: std::sync::Mutex<Option<crate::api::Held>>,
     /// Whether "the server's storage is full" was said (once for all its
@@ -517,14 +518,18 @@ impl Hub {
         *self.server_read_only.lock().unwrap()
     }
 
-    /// Whether, and how much longer, the server holds changes back
-    /// ([`Hub::hold`]).
+    /// Whether the server holds changes back until it's time to try again
+    /// ([`Hub::hold`]), and how much longer it said.
     pub fn held(&self) -> Option<crate::api::Held> {
-        let (until, suspended) = (*self.held_until.lock().unwrap())?;
-        until
-            .checked_duration_since(std::time::Instant::now())
+        let (retry, until, suspended) = (*self.held_until.lock().unwrap())?;
+        let now = std::time::Instant::now();
+        retry
+            .checked_duration_since(now)
             .filter(|d| !d.is_zero())
-            .map(|wait| crate::api::Held { wait, suspended })
+            .map(|_| crate::api::Held {
+                wait: until.saturating_duration_since(now),
+                suspended,
+            })
     }
 
     /// The server holds changes back: nothing is pushed until then (or
@@ -532,13 +537,14 @@ impl Hub {
     /// that ended sooner, or for another reason) is said once
     /// ([`Hub::take_held_news`]).
     pub fn hold(&self, h: crate::api::Held) {
-        let until = std::time::Instant::now() + h.retry_in();
+        let now = std::time::Instant::now();
+        let retry = now + h.retry_in();
         let mut held = self.held_until.lock().unwrap();
-        let news = held.is_none_or(|(t, suspended)| {
-            suspended != h.suspended || t + std::time::Duration::from_secs(1) < until
+        let news = held.is_none_or(|(t, _, suspended)| {
+            suspended != h.suspended || t + std::time::Duration::from_secs(1) < retry
         });
         if news {
-            *held = Some((until, h.suspended));
+            *held = Some((retry, now + h.wait, h.suspended));
             *self.held_news.lock().unwrap() = Some(h);
         }
     }

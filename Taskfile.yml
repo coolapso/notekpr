@@ -970,60 +970,15 @@ tasks:
         msg: "HEAD has no release tag: the COPR builds are made for a release (task release)"
       - sh: 'test -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" || gh auth status >/dev/null 2>&1'
         msg: Set GITHUB_TOKEN, or sign in with gh auth login.
+    # RELEASE_…, not TAG and VERSION: a TAG or VERSION already in the shell's
+    # environment would win over these.
+    env:
+      CI_INFISICAL_PROJECT_ID: "{{.CI_INFISICAL_PROJECT_ID}}"
+      COPR_PROJECT: "{{.COPR_PROJECT}}"
+      RELEASE_TAG: "{{.TAG}}"
+      RELEASE_VERSION: "{{.VERSION}}"
     cmds:
-      # copr-cli's configuration (its API token): COPR_CONFIG's contents if
-      # set; in CI the `copr` secret from Infisical; elsewhere your own,
-      # ~/.config/copr. Builds get internet access: cargo fetches the
-      # crates Cargo.lock pins. Ctrl+C stops waiting, not the builds.
-      - |
-        set -eu
-        if [ -z "${COPR_CONFIG:-}" ] && [ -n "${CI:-}" ]; then
-          COPR_CONFIG=$(infisical secrets get --plain \
-            --domain="https://eu.infisical.com" \
-            --projectId {{.CI_INFISICAL_PROJECT_ID}} \
-            --env ci copr)
-        fi
-        config=$HOME/.config/copr
-        if [ -n "${COPR_CONFIG:-}" ]; then
-          config=$(mktemp)
-          trap 'rm -f "$config"' EXIT
-          printf '%s\n' "$COPR_CONFIG" > "$config"
-        elif [ ! -f "$config" ]; then
-          echo "No configuration for copr-cli: save the one https://copr.fedorainfracloud.org/api/ gives you as ~/.config/copr" >&2
-          exit 1
-        fi
-        # The source RPMs, from the source archive on the release: COPR
-        # builds what was published, whatever dist/clients holds.
-        dir=dist/copr/{{.VERSION}}
-        mkdir -p "$dir"
-        gh release download {{.TAG}} --repo coolapso/notekpr --pattern 'notekpr-{{.VERSION}}.tar.gz' --dir "$dir" --clobber
-        packaging/run.sh packaging/rpm/srpm.sh "$dir"
-        # One build per package, kept in $dir/builds ("<package> <build>")
-        # as soon as COPR takes it: run again, this waits for those, and
-        # starts one again only where there is none or it failed.
-        ids=
-        for srpm in "$dir"/*.src.rpm; do
-          name=${srpm##*/}
-          name=${name%-*-*}
-          id=$(awk -v name="$name" '$1 == name { id = $2 } END { print id }' "$dir/builds" 2>/dev/null || true)
-          if [ -n "$id" ]; then
-            state=$(copr-cli --config "$config" status "$id")
-            echo "$name: build $id, $state"
-            case $state in failed|canceled) id= ;; esac
-          fi
-          if [ -z "$id" ]; then
-            out=$(copr-cli --config "$config" build --nowait --enable-net on {{.COPR_PROJECT}} "$srpm") || exit 1
-            printf '%s\n' "$out"
-            id=$(printf '%s\n' "$out" | sed -n 's/^Created builds: //p')
-            if [ -z "$id" ]; then
-              echo "COPR gave no build number for $srpm" >&2
-              exit 1
-            fi
-            echo "$name $id" >> "$dir/builds"
-          fi
-          ids="$ids $id"
-        done
-        copr-cli --config "$config" watch-build $ids
+      - scripts/release-copr.sh
 
   release:prepare:
     internal: true

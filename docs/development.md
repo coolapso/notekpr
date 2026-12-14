@@ -573,8 +573,8 @@ CLI runs only when downloaded with curl, not a browser.
 After GoReleaser, COPR builds the CLI and the desktop app for Fedora in
 `coolapso/notekpr` (both architectures), and the release waits for its
 builds (Ctrl+C stops waiting, not the builds). GoReleaser has no pipe for
-COPR: `task release:copr` downloads the source archive GoReleaser put on
-the release, `packaging/rpm/srpm.sh` makes a source RPM for each spec in
+COPR: `task release:copr` (`scripts/release-copr.sh`) downloads the
+source archive GoReleaser put on the release, `packaging/rpm/srpm.sh` makes a source RPM for each spec in
 `packaging/rpm` with it (`notekpr-cli-<v>-1.src.rpm` and
 `notekpr-desktop-<v>-1.src.rpm` in `dist/copr/<v>`), and `copr-cli`
 uploads them. It keeps the builds' numbers in `dist/copr/<v>/builds`: run

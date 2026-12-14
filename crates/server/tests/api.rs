@@ -35,24 +35,14 @@ async fn private_vaults_are_isolated_and_sharing_works() {
     // Bob cannot see, read or write Alice's private vault.
     let bobs: Vec<VaultInfo> = bob.api.get("/vaults").await;
     assert!(bobs.is_empty());
+    assert_eq!(bob.api.get_status(&format!("/vaults/{v}")).await, 404);
     assert_eq!(
         bob.api
-            .status::<()>(Method::GET, &format!("/vaults/{v}"), None)
+            .get_status(&format!("/vaults/{v}/changes?since=0"))
             .await,
         404
     );
-    assert_eq!(
-        bob.api
-            .status::<()>(Method::GET, &format!("/vaults/{v}/changes?since=0"), None)
-            .await,
-        404
-    );
-    assert_eq!(
-        bob.api
-            .status::<()>(Method::GET, &format!("/vaults/{v}/keys"), None)
-            .await,
-        404
-    );
+    assert_eq!(bob.api.get_status(&format!("/vaults/{v}/keys")).await, 404);
     assert!(bob.load_keys(&v).await.is_err());
     let forged = PushRequest {
         updates: vec![PushUpdate {
@@ -118,12 +108,7 @@ async fn private_vaults_are_isolated_and_sharing_works() {
         bob.share(&v, &carol.id, Role::Viewer).await.unwrap_err().0,
         403
     );
-    assert_eq!(
-        bob.api
-            .status::<()>(Method::DELETE, &format!("/vaults/{v}"), None)
-            .await,
-        403
-    );
+    assert_eq!(bob.api.delete_status(&format!("/vaults/{v}")).await, 403);
 }
 
 #[tokio::test]
@@ -181,7 +166,7 @@ async fn viewers_are_read_only_and_revocation_rotates_keys() {
     assert_eq!(
         carol
             .api
-            .status::<()>(Method::DELETE, &format!("/vaults/{v}/objects/n"), None)
+            .delete_status(&format!("/vaults/{v}/objects/n"))
             .await,
         403
     );
@@ -196,7 +181,7 @@ async fn viewers_are_read_only_and_revocation_rotates_keys() {
         .unwrap();
     assert_eq!(
         bob.api
-            .status::<()>(Method::GET, &format!("/vaults/{v}/changes?since=0"), None)
+            .get_status(&format!("/vaults/{v}/changes?since=0"))
             .await,
         404
     );
@@ -369,7 +354,7 @@ async fn pushes_are_idempotent_and_snapshots_compact() {
     assert_eq!(
         alice
             .api
-            .status::<()>(Method::DELETE, &format!("/vaults/{v}/objects/n"), None)
+            .delete_status(&format!("/vaults/{v}/objects/n"))
             .await,
         204
     );
@@ -630,12 +615,7 @@ async fn the_next_version_takes_over_without_losing_a_change() {
         base: new.base.clone(),
         ..alice.api.clone()
     };
-    assert_eq!(
-        on_new
-            .status::<()>(reqwest::Method::GET, &format!("/vaults/{v}"), None)
-            .await,
-        200
-    );
+    assert_eq!(on_new.get_status(&format!("/vaults/{v}")).await, 200);
     let push = format!("/vaults/{v}/updates");
     let u = note.set_text("during the update").unwrap();
     let held = tokio::spawn({
@@ -678,13 +658,7 @@ async fn the_next_version_takes_over_without_losing_a_change() {
     // What still reaches the old one: reads, and changes are told to try
     // again in a moment; live connections hear it's a restart.
     assert_eq!(ready(&old.base).await, 503);
-    assert_eq!(
-        alice
-            .api
-            .status::<()>(reqwest::Method::GET, &format!("/vaults/{v}"), None)
-            .await,
-        200
-    );
+    assert_eq!(alice.api.get_status(&format!("/vaults/{v}")).await, 200);
     let u = NoteDoc::new().set_text("too late for the old one").unwrap();
     let refused = alice
         .api
@@ -762,7 +736,7 @@ async fn device_enrollment_and_recovery() {
         )
         .await;
     assert_eq!(
-        api2.status::<()>(Method::GET, &format!("/devices/{dev2_id}/envelope"), None)
+        api2.get_status(&format!("/devices/{dev2_id}/envelope"))
             .await,
         409
     );
@@ -873,12 +847,12 @@ async fn device_enrollment_and_recovery() {
     assert_eq!(
         alice
             .api
-            .status::<()>(Method::DELETE, &format!("/devices/{dev2_id}"), None)
+            .delete_status(&format!("/devices/{dev2_id}"))
             .await,
         204
     );
-    assert_eq!(api2.status::<()>(Method::GET, "/me", None).await, 401);
-    assert_eq!(api3.status::<()>(Method::GET, "/me", None).await, 200);
+    assert_eq!(api2.get_status("/me").await, 401);
+    assert_eq!(api3.get_status("/me").await, 200);
     // ...and says so explicitly, so clients can tell it from any other 404
     // before they forget the device's keys.
     let r = api3
@@ -1056,10 +1030,7 @@ async fn agents_are_scoped_to_shared_vaults() {
         )
         .await;
     // Agents cannot create vaults or manage agents.
-    assert_eq!(
-        agent_api.status::<()>(Method::GET, "/agents", None).await,
-        403
-    );
+    assert_eq!(agent_api.get_status("/agents").await, 403);
 
     alice.share(&shared, &aid, Role::Viewer).await.unwrap();
     let vaults: Vec<VaultInfo> = agent_api.get("/vaults").await;
@@ -1069,11 +1040,7 @@ async fn agents_are_scoped_to_shared_vaults() {
     );
     assert_eq!(
         agent_api
-            .status::<()>(
-                Method::GET,
-                &format!("/vaults/{private}/changes?since=0"),
-                None
-            )
+            .get_status(&format!("/vaults/{private}/changes?since=0"))
             .await,
         404
     );
@@ -1119,33 +1086,21 @@ async fn agents_are_scoped_to_shared_vaults() {
 
     // Revoking the credential ends the agent's sessions; other users can't see the agent.
     let bob = new_user(&srv.base, "bob").await;
-    assert_eq!(
-        bob.api
-            .status::<()>(Method::GET, &format!("/users/{aid}"), None)
-            .await,
-        404
-    );
+    assert_eq!(bob.api.get_status(&format!("/users/{aid}")).await, 404);
     let st = alice
         .api
-        .status::<()>(
-            Method::DELETE,
-            &format!("/agents/{aid}/credentials/{}", created.credential.client_id),
-            None,
-        )
+        .delete_status(&format!(
+            "/agents/{aid}/credentials/{}",
+            created.credential.client_id
+        ))
         .await;
     assert_eq!(st, 204);
-    assert_eq!(
-        agent_api.status::<()>(Method::GET, "/vaults", None).await,
-        401
-    );
+    assert_eq!(agent_api.get_status("/vaults").await, 401);
 
     // Deleting it: the owner's apps rotate the vault key it held.
     assert!(!vault_info(&alice, &shared).await.rotation_pending);
     assert_eq!(
-        alice
-            .api
-            .status::<()>(Method::DELETE, &format!("/agents/{aid}"), None)
-            .await,
+        alice.api.delete_status(&format!("/agents/{aid}")).await,
         204
     );
     assert!(vault_info(&alice, &shared).await.rotation_pending);
@@ -1238,19 +1193,11 @@ async fn attachments_prefs_admin_and_limits() {
     // First user is admin; admins see accounts, not content.
     let users: Vec<AdminUser> = alice.api.get("/admin/users").await;
     assert_eq!(users.len(), 2);
-    assert_eq!(
-        bob.api
-            .status::<()>(Method::GET, "/admin/users", None)
-            .await,
-        403
-    );
+    assert_eq!(bob.api.get_status("/admin/users").await, 403);
     let stats: AdminStats = alice.api.get("/admin/stats").await;
     assert_eq!(stats.vaults, 1);
     assert_eq!(
-        alice
-            .api
-            .status::<()>(Method::GET, &format!("/vaults/{v}/audit"), None)
-            .await,
+        alice.api.get_status(&format!("/vaults/{v}/audit")).await,
         200
     );
 
@@ -1268,16 +1215,8 @@ async fn attachments_prefs_admin_and_limits() {
     assert!(resp.results.is_empty());
     assert_eq!(resp.rejected[0].code, REJECT_TOO_LARGE);
     // Unknown API routes are JSON 404s; unauthenticated calls are 401.
-    assert_eq!(
-        alice.api.status::<()>(Method::GET, "/nope", None).await,
-        404
-    );
-    assert_eq!(
-        Api::new(&srv.base)
-            .status::<()>(Method::GET, "/vaults", None)
-            .await,
-        401
-    );
+    assert_eq!(alice.api.get_status("/nope").await, 404);
+    assert_eq!(Api::new(&srv.base).get_status("/vaults").await, 401);
 }
 
 #[tokio::test]
@@ -1537,10 +1476,7 @@ async fn agents_stop_when_their_owner_is_disabled() {
         .unwrap();
     let mut agent_api = Api::new(&srv.base);
     agent_api.token = Some(tok.access_token);
-    assert_eq!(
-        agent_api.status::<()>(Method::GET, "/vaults", None).await,
-        200
-    );
+    assert_eq!(agent_api.get_status("/vaults").await, 200);
 
     let st = admin
         .api
@@ -1554,10 +1490,7 @@ async fn agents_stop_when_their_owner_is_disabled() {
         )
         .await;
     assert_eq!(st, 200);
-    assert_eq!(
-        agent_api.status::<()>(Method::GET, "/vaults", None).await,
-        401
-    );
+    assert_eq!(agent_api.get_status("/vaults").await, 401);
 }
 
 #[tokio::test]
@@ -1788,7 +1721,7 @@ async fn role_dependent_writes_follow_role_changes() {
     assert_eq!(put_attachment(&bob, &v, "a2").await, 201);
     let a1 = format!("/vaults/{v}/attachments/a1");
     let a2 = format!("/vaults/{v}/attachments/a2");
-    assert_eq!(bob.api.status::<()>(Method::DELETE, &a1, None).await, 403);
+    assert_eq!(bob.api.delete_status(&a1).await, 403);
     assert_eq!(
         bob.api
             .status(Method::PUT, &meta_path, Some(&title("Plan B")))
@@ -1850,7 +1783,7 @@ async fn role_dependent_writes_follow_role_changes() {
         204
     );
     assert_eq!(put_attachment(&bob, &v, "a3").await, 403);
-    assert_eq!(bob.api.status::<()>(Method::DELETE, &a2, None).await, 403);
+    assert_eq!(bob.api.delete_status(&a2).await, 403);
     assert_eq!(
         bob.api
             .status(Method::PUT, &meta_path, Some(&title("Plan C")))
@@ -1859,7 +1792,7 @@ async fn role_dependent_writes_follow_role_changes() {
     );
     assert_eq!(
         bob.api
-            .status::<()>(Method::DELETE, &format!("/vaults/{v}/objects/n1"), None)
+            .delete_status(&format!("/vaults/{v}/objects/n1"))
             .await,
         403
     );
@@ -1901,7 +1834,7 @@ async fn role_dependent_writes_follow_role_changes() {
         400
     );
     assert_eq!(bob.load_keys(&v).await, Err(404));
-    assert_eq!(bob.api.status::<()>(Method::DELETE, &a2, None).await, 404);
+    assert_eq!(bob.api.delete_status(&a2).await, 404);
     assert_eq!(
         bob.api
             .status(Method::PUT, &meta_path, Some(&title("Plan D")))
@@ -1909,7 +1842,7 @@ async fn role_dependent_writes_follow_role_changes() {
         404
     );
     // The owner still can.
-    assert_eq!(alice.api.status::<()>(Method::DELETE, &a2, None).await, 204);
+    assert_eq!(alice.api.delete_status(&a2).await, 204);
 }
 
 #[tokio::test]
@@ -2068,10 +2001,7 @@ async fn deleting_ones_account_takes_what_one_has_and_leaves_the_rest() {
     // others are in: someone else is made an owner of it first.
     let mut agent_api = Api::new(&srv.base);
     agent_api.token = Some(agent_token);
-    assert_eq!(
-        agent_api.status::<()>(Method::DELETE, "/me", None).await,
-        403
-    );
+    assert_eq!(agent_api.delete_status("/me").await, 403);
     let (st, msg) = alice
         .api
         .call::<(), serde_json::Value>(Method::DELETE, "/me", None)
@@ -2083,10 +2013,7 @@ async fn deleting_ones_account_takes_what_one_has_and_leaves_the_rest() {
         "{msg}"
     );
     assert_eq!(set_role(&alice, &team, &bob, Role::Owner).await, 204);
-    assert_eq!(
-        alice.api.status::<()>(Method::DELETE, "/me", None).await,
-        204
-    );
+    assert_eq!(alice.api.delete_status("/me").await, 204);
 
     // The vault they shared stays, the other owner's, and they are gone from
     // it at once; the one only they had goes.
@@ -2116,8 +2043,8 @@ async fn deleting_ones_account_takes_what_one_has_and_leaves_the_rest() {
         ["n1"]
     );
     // Their sessions and agents end.
-    assert_eq!(alice.api.status::<()>(Method::GET, "/me", None).await, 401);
-    assert_eq!(agent_api.status::<()>(Method::GET, "/me", None).await, 401);
+    assert_eq!(alice.api.get_status("/me").await, 401);
+    assert_eq!(agent_api.get_status("/me").await, 401);
     // Signing in again is a new account.
     let (_, again) = dev_login(&srv.base, "alice").await;
     assert_ne!(again.user.id, alice.id);

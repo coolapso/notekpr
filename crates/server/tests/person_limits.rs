@@ -87,7 +87,7 @@ async fn refusal(r: reqwest::Response) -> (u16, String, Option<u64>) {
 }
 
 async fn get_me(api: &Api) -> u16 {
-    api.status::<()>(Method::GET, "/me", None).await
+    api.get_status("/me").await
 }
 
 /// An agent of `owner`'s, signed in.
@@ -266,7 +266,7 @@ async fn changes_count_against_the_daily_write_allowance() {
     assert_eq!(
         alice
             .api
-            .status::<()>(Method::DELETE, &format!("/vaults/{v}/objects/a"), None)
+            .delete_status(&format!("/vaults/{v}/objects/a"))
             .await,
         204
     );

@@ -184,10 +184,7 @@ async fn a_public_note_is_read_without_an_account() {
     assert!(theirs.links[0].key_envelope.is_none() && theirs.links[0].verify_key.is_none());
     let carol = new_user(&srv.base, "carol").await;
     assert_eq!(
-        carol
-            .api
-            .status::<()>(Method::GET, &format!("/vaults/{v}/public"), None)
-            .await,
+        carol.api.get_status(&format!("/vaults/{v}/public")).await,
         404
     );
 
@@ -209,11 +206,7 @@ async fn a_public_note_is_read_without_an_account() {
     // Turned off: gone for everyone, and its id is never made again.
     let off = alice
         .api
-        .status::<()>(
-            Method::DELETE,
-            &format!("/vaults/{v}/objects/{o}/public"),
-            None,
-        )
+        .delete_status(&format!("/vaults/{v}/objects/{o}/public"))
         .await;
     assert_eq!(off, 204);
     assert_eq!(read(&srv.base, &keys.id()).await.unwrap_err(), 404);
@@ -422,7 +415,7 @@ async fn links_end_with_their_note_and_their_makers_ownership() {
     assert!(read(&srv.base, &keys.id()).await.is_ok());
     let st = alice
         .api
-        .status::<()>(Method::DELETE, &format!("/vaults/{v}/objects/{o}"), None)
+        .delete_status(&format!("/vaults/{v}/objects/{o}"))
         .await;
     assert!(st == 200 || st == 204, "{st}");
     assert_eq!(read(&srv.base, &keys.id()).await.unwrap_err(), 404);
@@ -525,21 +518,13 @@ async fn administrators_take_links_down_and_turn_public_notes_off() {
     let bob = new_user(&srv.base, "bob").await;
     assert_eq!(
         bob.api
-            .status::<()>(
-                Method::DELETE,
-                &format!("/admin/public/{}", keys.id()),
-                None
-            )
+            .delete_status(&format!("/admin/public/{}", keys.id()))
             .await,
         403
     );
     assert_eq!(
         admin
-            .status::<()>(
-                Method::DELETE,
-                &format!("/admin/public/{}", keys.id()),
-                None
-            )
+            .delete_status(&format!("/admin/public/{}", keys.id()))
             .await,
         204
     );
@@ -572,11 +557,7 @@ async fn a_link_is_turned_off_while_the_server_is_read_only() {
     assert_eq!(
         alice
             .api
-            .status::<()>(
-                Method::DELETE,
-                &format!("/vaults/{v}/objects/{o}/public"),
-                None
-            )
+            .delete_status(&format!("/vaults/{v}/objects/{o}/public"))
             .await,
         204
     );
@@ -616,9 +597,7 @@ async fn people_a_note_is_shared_with_never_hear_it_is_public() {
     ws.expect_silence(300).await;
     // Nor can they list it.
     assert_eq!(
-        bob.api
-            .status::<()>(Method::GET, &format!("/vaults/{v}/public"), None)
-            .await,
+        bob.api.get_status(&format!("/vaults/{v}/public")).await,
         404
     );
 }

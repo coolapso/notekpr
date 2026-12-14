@@ -116,6 +116,21 @@ impl Api {
         r.send().await.unwrap().status().as_u16()
     }
 
+    /// The status of `GET path`.
+    pub async fn get_status(&self, path: &str) -> u16 {
+        self.status::<()>(Method::GET, path, None).await
+    }
+
+    /// The status of `DELETE path`.
+    pub async fn delete_status(&self, path: &str) -> u16 {
+        self.status::<()>(Method::DELETE, path, None).await
+    }
+
+    /// The status of `POST path`, without a body.
+    pub async fn post_status(&self, path: &str) -> u16 {
+        self.status::<()>(Method::POST, path, None).await
+    }
+
     pub async fn call<B: Serialize, T: DeserializeOwned>(
         &self,
         m: reqwest::Method,

@@ -126,16 +126,10 @@ async fn objects_say_once_whether_they_are_drawings() {
 
     // Deleted for good it no longer counts; brought back, it does again.
     let purge = format!("/vaults/{home}/objects/d1");
-    assert_eq!(
-        alice.api.status::<()>(Method::DELETE, &purge, None).await,
-        204
-    );
+    assert_eq!(alice.api.delete_status(&purge).await, 204);
     assert_eq!(drawing_count(&srv, &home).await, 1);
     assert_eq!(
-        alice
-            .api
-            .status::<()>(Method::POST, &format!("{purge}/restore"), None)
-            .await,
+        alice.api.post_status(&format!("{purge}/restore")).await,
         204
     );
     assert_eq!(drawing_count(&srv, &home).await, 2);
@@ -202,10 +196,7 @@ async fn new_drawings_wait_for_room_in_their_vault() {
 
     // Deleting one for good makes room; bringing it back needs room.
     let purge = format!("/vaults/{home}/objects/d1");
-    assert_eq!(
-        alice.api.status::<()>(Method::DELETE, &purge, None).await,
-        204
-    );
+    assert_eq!(alice.api.delete_status(&purge).await, 204);
     alice.make_drawing(&home, "d2").await;
     let (status, body) = alice
         .api

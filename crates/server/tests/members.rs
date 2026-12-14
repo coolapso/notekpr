@@ -24,10 +24,7 @@ async fn membership_changes_carry_owner_signed_log_entries() {
     let s = LogState::verify(&v, &alice.account.public(), &log).unwrap();
     assert_eq!(s.check_key(1, alice.ring(&v).get(1).unwrap()), Ok(true));
     // Members only.
-    let st = bob
-        .api
-        .status::<()>(Method::GET, &format!("/vaults/{v}/log"), None)
-        .await;
+    let st = bob.api.get_status(&format!("/vaults/{v}/log")).await;
     assert_eq!(st, 404);
 
     let (invitation, _) = alice
@@ -353,7 +350,7 @@ async fn owners_are_equal_and_a_vault_keeps_one() {
     // Alice's; her app then signs that he is gone. The log still verifies
     // from her, its creator.
     assert_eq!(set_role(&bob, &v, &alice, Role::Owner).await, 204);
-    assert_eq!(bob.api.status::<()>(Method::DELETE, "/me", None).await, 204);
+    assert_eq!(bob.api.delete_status("/me").await, 204);
     assert_eq!(owner_of(&alice).await, alice.id);
     let gone = alice
         .sign_next(
@@ -591,10 +588,7 @@ async fn a_new_vault_requires_signed_changes_from_its_start() {
     let st = alice.api.status(Method::POST, "/vaults", Some(&req)).await;
     assert_eq!(st, 400);
     assert_eq!(
-        alice
-            .api
-            .status::<()>(Method::GET, &format!("/vaults/{}", req.id), None)
-            .await,
+        alice.api.get_status(&format!("/vaults/{}", req.id)).await,
         404
     );
 
@@ -1222,21 +1216,11 @@ async fn keys_someone_who_left_still_knows_are_marked_for_rotation() {
             .await,
         201
     );
-    assert_eq!(
-        dana.api
-            .status::<()>(Method::DELETE, &member(&dana), None)
-            .await,
-        204
-    );
+    assert_eq!(dana.api.delete_status(&member(&dana)).await, 204);
     assert!(!vault_info(&alice, &v).await.rotation_pending);
 
     // Bob leaves with it: the owner (only) is told, and rotating clears it.
-    assert_eq!(
-        bob.api
-            .status::<()>(Method::DELETE, &member(&bob), None)
-            .await,
-        204
-    );
+    assert_eq!(bob.api.delete_status(&member(&bob)).await, 204);
     assert!(vault_info(&alice, &v).await.rotation_pending);
     assert!(!vault_info(&carol, &v).await.rotation_pending);
     alice.rotate(&v).await;
@@ -1265,12 +1249,7 @@ async fn keys_someone_who_left_still_knows_are_marked_for_rotation() {
             .await,
         400
     );
-    assert_eq!(
-        erin.api
-            .status::<()>(Method::DELETE, &erin_share, None)
-            .await,
-        204
-    );
+    assert_eq!(erin.api.delete_status(&erin_share).await, 204);
     assert_eq!(vault_info(&alice, &v).await.notes_rotation_pending, ["n1"]);
     assert!(
         vault_info(&carol, &v)
@@ -1302,17 +1281,14 @@ async fn keys_someone_who_left_still_knows_are_marked_for_rotation() {
     wa.until(|m| matches!(m, ServerMessage::Synced { .. }).then_some(()))
         .await;
     let n2 = format!("/vaults/{v}/objects/n2");
-    assert_eq!(alice.api.status::<()>(Method::DELETE, &n2, None).await, 204);
+    assert_eq!(alice.api.delete_status(&n2).await, 204);
     assert!(
         vault_info(&alice, &v)
             .await
             .notes_rotation_pending
             .is_empty()
     );
-    let st = alice
-        .api
-        .status::<()>(Method::POST, &format!("{n2}/restore"), None)
-        .await;
+    let st = alice.api.post_status(&format!("{n2}/restore")).await;
     assert!((200..300).contains(&st), "{st}");
     wa.until(|m| {
         matches!(

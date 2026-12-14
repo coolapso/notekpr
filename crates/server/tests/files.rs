@@ -9,7 +9,6 @@ use notekpr_core::protocol::InstanceSettingsUpdate;
 use notekpr_server::config::Config;
 use notekpr_server::error::AppError;
 use notekpr_server::state::AppState;
-use reqwest::Method;
 
 const DAY: i64 = 24 * 3600 * 1000;
 
@@ -125,7 +124,7 @@ async fn files_are_deleted_a_while_after_their_rows() {
         format!("/vaults/{v}/attachments/a1"),
         format!("/vaults/{w}"),
     ] {
-        assert_eq!(alice.api.status::<()>(Method::DELETE, &p, None).await, 204);
+        assert_eq!(alice.api.delete_status(&p).await, 204);
     }
     assert!(row(&srv.state, "a1").await.is_none() && row(&srv.state, "a3").await.is_none());
     let now = notekpr_server::db::now();
@@ -190,7 +189,7 @@ async fn attachments_in_the_database_move_to_the_file_store() {
     assert_eq!(download(&alice, &v, "a1").await.0, b"one");
     // One deleted for good, still undoable: it moves too.
     let a2 = format!("/vaults/{v}/attachments/a2");
-    assert_eq!(alice.api.status::<()>(Method::DELETE, &a2, None).await, 204);
+    assert_eq!(alice.api.delete_status(&a2).await, 204);
     assert!(files_in(&files).is_empty());
 
     // Started again with a folder (the default): they move there by
@@ -215,10 +214,7 @@ async fn attachments_in_the_database_move_to_the_file_store() {
     assert_eq!(files_in(&files).len(), 2);
     assert_eq!(download(&alice, &v, "a1").await.0, b"one");
     let restore = format!("{a2}/restore");
-    assert_eq!(
-        alice.api.status::<()>(Method::POST, &restore, None).await,
-        204
-    );
+    assert_eq!(alice.api.post_status(&restore).await, 204);
     assert_eq!(download(&alice, &v, "a2").await.0, b"two");
 
     // Back to the database store: refused, saying why.

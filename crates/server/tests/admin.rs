@@ -45,6 +45,17 @@ async fn status(r: reqwest::RequestBuilder) -> u16 {
     r.send().await.unwrap().status().as_u16()
 }
 
+/// `GET path` as the "operator" admin client: the answer, decoded.
+async fn get_json<T: serde::de::DeserializeOwned>(srv: &TestServer, path: &str) -> T {
+    operator(srv, Method::GET, path)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
 async fn settings(srv: &TestServer, change: serde_json::Value) -> AdminSettings {
     let r = operator(srv, Method::PATCH, "/admin/settings")
         .json(&change)
@@ -107,13 +118,7 @@ async fn an_admin_client_manages_the_instance_but_never_reaches_a_vault() {
         .unwrap();
 
     // Settings, accounts and usage.
-    let s: AdminSettings = operator(&srv, Method::GET, "/admin/settings")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let s: AdminSettings = get_json(&srv, "/admin/settings").await;
     // The defaults, but the tests' rates and cooldown (`build_for_tests`).
     let tests = InstanceSettings {
         rate_limit_rps: 10_000,
@@ -125,43 +130,15 @@ async fn an_admin_client_manages_the_instance_but_never_reaches_a_vault() {
     assert_eq!(s.settings, tests);
     assert_eq!(s.read_only, None);
     assert!(s.storage_bytes > 0);
-    let users: Vec<AdminUser> = operator(&srv, Method::GET, "/admin/users")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let users: Vec<AdminUser> = get_json(&srv, "/admin/users").await;
     assert_eq!(users.len(), 2);
-    let found: Vec<AdminUser> = operator(&srv, Method::GET, "/admin/users?identity=dev:bob")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let found: Vec<AdminUser> = get_json(&srv, "/admin/users?identity=dev:bob").await;
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].id, bob.id);
-    let alices: Vec<AdminUser> = operator(
-        &srv,
-        Method::GET,
-        "/admin/users?email=&identity=dev%3Aalice",
-    )
-    .send()
-    .await
-    .unwrap()
-    .json()
-    .await
-    .unwrap();
+    let alices: Vec<AdminUser> = get_json(&srv, "/admin/users?email=&identity=dev%3Aalice").await;
     assert_eq!(alices[0].owned_vault_count, 1);
     assert_eq!(alices[0].vault_allowance, Allowance::Default);
-    let stats: AdminStats = operator(&srv, Method::GET, "/admin/stats")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let stats: AdminStats = get_json(&srv, "/admin/stats").await;
     assert_eq!(stats.vaults, 1);
     // The version the server was built as, as in `/info`.
     assert_eq!(stats.version, notekpr_core::VERSION);
@@ -178,7 +155,7 @@ async fn an_admin_client_manages_the_instance_but_never_reaches_a_vault() {
         .await
         .unwrap();
     assert_eq!(r.status().as_u16(), 200);
-    assert_eq!(bob.api.status::<()>(Method::GET, "/me", None).await, 401);
+    assert_eq!(bob.api.get_status("/me").await, 401);
 
     // No vault, note, key or account route accepts its token.
     for (m, path) in [
@@ -232,13 +209,7 @@ async fn an_admin_client_manages_the_instance_but_never_reaches_a_vault() {
         401
     );
     let carol = new_user(&srv.base, "carol").await;
-    assert_eq!(
-        carol
-            .api
-            .status::<()>(Method::GET, "/admin/settings", None)
-            .await,
-        403
-    );
+    assert_eq!(carol.api.get_status("/admin/settings").await, 403);
     // The administrators (people) have the settings by default.
     let s: AdminSettings = alice.api.get("/admin/settings").await;
     assert!(!s.settings.read_only);
@@ -414,11 +385,7 @@ async fn admin_clients_have_their_scopes_and_hand_out_no_more() {
     assert_eq!(
         alice
             .api
-            .status::<()>(
-                Method::DELETE,
-                &format!("/admin/clients/{}", billing.client.id),
-                None
-            )
+            .delete_status(&format!("/admin/clients/{}", billing.client.id))
             .await,
         204
     );
@@ -453,11 +420,7 @@ async fn an_adminless_instance_has_no_administrators_among_its_people() {
             "/admin/settings",
             "/admin/clients",
         ] {
-            assert_eq!(
-                u.api.status::<()>(Method::GET, path, None).await,
-                403,
-                "{path}"
-            );
+            assert_eq!(u.api.get_status(path).await, 403, "{path}");
         }
         assert_eq!(
             u.api
@@ -487,13 +450,7 @@ async fn an_adminless_instance_has_no_administrators_among_its_people() {
         .await
         .unwrap();
     assert_eq!(r.status().as_u16(), 400);
-    let users: Vec<AdminUser> = operator(&srv, Method::GET, "/admin/users")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let users: Vec<AdminUser> = get_json(&srv, "/admin/users").await;
     assert!(users.iter().all(|u| !u.is_admin));
 }
 
@@ -830,13 +787,7 @@ async fn read_only_mode_keeps_everything_but_refuses_changes() {
         .await
         .unwrap();
     assert_eq!(r.status().as_u16(), 201);
-    assert_eq!(
-        alice
-            .api
-            .status::<()>(Method::DELETE, &format!("/vaults/{v}"), None)
-            .await,
-        503
-    );
+    assert_eq!(alice.api.delete_status(&format!("/vaults/{v}")).await, 503);
     // No new accounts; reading, signing in and out, revoking still work.
     let r = reqwest::Client::new()
         .post(format!("{}/auth/dev-login", srv.base))
@@ -854,15 +805,11 @@ async fn read_only_mode_keeps_everything_but_refuses_changes() {
     assert_eq!(
         alice
             .api
-            .status::<()>(
-                Method::DELETE,
-                &format!("/me/sessions/{}", s.session.id),
-                None
-            )
+            .delete_status(&format!("/me/sessions/{}", s.session.id))
             .await,
         204
     );
-    assert_eq!(second.status::<()>(Method::GET, "/me", None).await, 401);
+    assert_eq!(second.get_status("/me").await, 401);
     // A connection made now hears it first thing.
     let late = Ws::connect(&srv.ws, &token).await;
     assert_eq!(late.read_only, Some(ReadOnly::Manual));
@@ -918,7 +865,7 @@ async fn a_full_database_fills_every_vault_until_there_is_room() {
     assert_eq!(
         alice
             .api
-            .status::<()>(Method::DELETE, &format!("/vaults/{v}/objects/old"), None)
+            .delete_status(&format!("/vaults/{v}/objects/old"))
             .await,
         204
     );
@@ -1006,10 +953,7 @@ async fn quick_notes_hold_as_many_notes_as_allowed() {
 
     // Deleting one for good makes room.
     let purge = format!("/vaults/{q}/objects/n1");
-    assert_eq!(
-        alice.api.status::<()>(Method::DELETE, &purge, None).await,
-        204
-    );
+    assert_eq!(alice.api.delete_status(&purge).await, 204);
     let r = alice
         .push(&q, vec![quick_note(&alice, &q, "n3")])
         .await
@@ -1039,24 +983,12 @@ async fn quick_notes_hold_as_many_notes_as_allowed() {
         .await
         .unwrap();
     assert!(r.rejected.is_empty());
-    let users: Vec<AdminUser> = operator(&srv, Method::GET, "/admin/users")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let users: Vec<AdminUser> = get_json(&srv, "/admin/users").await;
     let a = users.iter().find(|u| u.id == alice.id).unwrap();
     assert_eq!(a.quick_note_allowance, Allowance::Max(3));
     assert_eq!(a.quick_note_count, 3);
     assert_eq!((a.vault_count, a.owned_vault_count), (0, 0));
-    let stats: AdminStats = operator(&srv, Method::GET, "/admin/stats")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let stats: AdminStats = get_json(&srv, "/admin/stats").await;
     assert_eq!(stats.vaults, 0, "quick notes are no vault");
 
     // Back to the instance's default, lowered: nothing is taken away.
@@ -1115,13 +1047,7 @@ async fn apps_older_than_the_server_accepts_are_told_to_update() {
     let srv = start_with_operator().await;
     let alice = new_user(&srv.base, "alice").await;
     let token = alice.api.token.clone().unwrap();
-    let s: AdminSettings = operator(&srv, Method::GET, "/admin/settings")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let s: AdminSettings = get_json(&srv, "/admin/settings").await;
     assert_eq!(
         s.build_oldest_app_version,
         notekpr_server::apps::OLDEST_APP_VERSION.to_string()
@@ -1267,13 +1193,7 @@ async fn a_full_vault_takes_no_new_content_until_it_has_room() {
         .await
         .unwrap();
     let object = |o: &str| format!("/vaults/{v}/objects/{o}");
-    assert_eq!(
-        alice
-            .api
-            .status::<()>(Method::DELETE, &object("old"), None)
-            .await,
-        204
-    );
+    assert_eq!(alice.api.delete_status(&object("old")).await, 204);
 
     let s = settings(&srv, serde_json::json!({ "storage_per_vault_mb": 1 })).await;
     assert_eq!(s.settings.storage_per_vault_mb, Limit::Max(1));
@@ -1342,7 +1262,7 @@ async fn a_full_vault_takes_no_new_content_until_it_has_room() {
     assert_eq!(
         alice
             .api
-            .status::<()>(Method::POST, &format!("{}/restore", object("old")), None)
+            .post_status(&format!("{}/restore", object("old")))
             .await,
         507
     );
@@ -1372,11 +1292,7 @@ async fn a_full_vault_takes_no_new_content_until_it_has_room() {
     assert_eq!(
         alice
             .api
-            .status::<()>(
-                Method::DELETE,
-                &format!("/vaults/{v}/attachments/photo"),
-                None
-            )
+            .delete_status(&format!("/vaults/{v}/attachments/photo"))
             .await,
         204
     );
@@ -1389,11 +1305,7 @@ async fn a_full_vault_takes_no_new_content_until_it_has_room() {
     assert_eq!(
         alice
             .api
-            .status::<()>(
-                Method::POST,
-                &format!("/vaults/{v}/attachments/photo/restore"),
-                None
-            )
+            .post_status(&format!("/vaults/{v}/attachments/photo/restore"))
             .await,
         204
     );
@@ -1455,13 +1367,7 @@ async fn administrators_see_vaults_by_size_and_give_one_more_room() {
     );
     assert!(big.storage_bytes > 50_000);
     assert_eq!(big.storage_allowance, Allowance::Default);
-    let raw: Vec<serde_json::Value> = operator(&srv, Method::GET, "/admin/vaults")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let raw: Vec<serde_json::Value> = get_json(&srv, "/admin/vaults").await;
     let mut fields: Vec<&str> = raw[0]
         .as_object()
         .unwrap()
@@ -1491,13 +1397,7 @@ async fn administrators_see_vaults_by_size_and_give_one_more_room() {
     assert_eq!(bobs[0].id, recipes);
     assert!(list("?id=nothing-like-it".into()).await.is_empty());
     // A person's total is what their vaults take.
-    let users: Vec<AdminUser> = operator(&srv, Method::GET, "/admin/users")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let users: Vec<AdminUser> = get_json(&srv, "/admin/users").await;
     let theirs = users.iter().find(|u| u.id == alice.id).unwrap();
     assert_eq!(
         theirs.storage_bytes,
@@ -1566,12 +1466,7 @@ async fn administrators_see_vaults_by_size_and_give_one_more_room() {
     )
     .json(&serde_json::json!({ "storage_allowance": 1 }));
     assert_eq!(status(patch).await, 403);
-    assert_eq!(
-        bob.api
-            .status::<()>(Method::GET, "/admin/vaults", None)
-            .await,
-        403
-    );
+    assert_eq!(bob.api.get_status("/admin/vaults").await, 403);
 }
 
 /// Someone's quick notes have a storage limit of their own, like how many
@@ -1607,25 +1502,13 @@ async fn quick_notes_have_a_storage_limit_of_their_own_per_person() {
     assert_eq!(refused.0, 507);
 
     // Administrators see them with the person, not among the vaults.
-    let vaults: Vec<AdminVault> = operator(&srv, Method::GET, "/admin/vaults")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let vaults: Vec<AdminVault> = get_json(&srv, "/admin/vaults").await;
     assert!(vaults.iter().all(|v| v.id != q));
     let patch_vault = operator(&srv, Method::PATCH, &format!("/admin/vaults/{q}"))
         .json(&serde_json::json!({ "storage_allowance": 5 }));
     assert_eq!(status(patch_vault).await, 404);
     let person = || async {
-        let users: Vec<AdminUser> = operator(&srv, Method::GET, "/admin/users")
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
+        let users: Vec<AdminUser> = get_json(&srv, "/admin/users").await;
         users.into_iter().find(|u| u.id == alice.id).unwrap()
     };
     let p = person().await;
@@ -1708,13 +1591,7 @@ async fn administrators_set_how_many_drawings_a_vault_may_hold() {
         Limit::Max(1)
     );
     bob.put_key(&v, "d2", &key).await.unwrap();
-    let vaults: Vec<AdminVault> = operator(&srv, Method::GET, "/admin/vaults")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let vaults: Vec<AdminVault> = get_json(&srv, "/admin/vaults").await;
     let garden = vaults.iter().find(|a| a.id == v).unwrap();
     assert_eq!(
         (garden.drawing_count, garden.drawing_allowance),
@@ -1840,16 +1717,10 @@ async fn sizes_rates_and_sign_ins_change_without_a_restart() {
     let profile = format!("/users/{}", bob.id);
     assert!(found("bo").await.is_empty());
     assert!(found("bob@example.com").await.is_empty());
-    assert_eq!(
-        alice.api.status::<()>(Method::GET, &profile, None).await,
-        404
-    );
+    assert_eq!(alice.api.get_status(&profile).await, 404);
     settings(&srv, serde_json::json!({"user_directory": "search"})).await;
     assert_eq!(found("bo").await.len(), 1);
-    assert_eq!(
-        alice.api.status::<()>(Method::GET, &profile, None).await,
-        200
-    );
+    assert_eq!(alice.api.get_status(&profile).await, 200);
     // Stored as it was before (by exact address only): private now.
     let s = settings(&srv, serde_json::json!({"user_directory": "exact_email"})).await;
     assert_eq!(s.settings.user_directory, UserDirectory::Private);
@@ -1863,13 +1734,7 @@ async fn sizes_rates_and_sign_ins_change_without_a_restart() {
         .await
         .unwrap();
     assert_eq!(error_code(r).await.0, 400);
-    let s: AdminSettings = operator(&srv, Method::GET, "/admin/settings")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let s: AdminSettings = get_json(&srv, "/admin/settings").await;
     assert_eq!(
         (s.settings.max_update_kb, s.settings.rate_limit_rps),
         (2048, 10_000)

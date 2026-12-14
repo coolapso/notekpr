@@ -26,7 +26,7 @@ async fn the_app_signs_itself_in_and_nothing_else_can() {
 
     let info: ServerInfo = api.get("/info").await;
     assert!(!info.app_sign_in && !info.dev_mode && !info.oidc_enabled);
-    assert_eq!(api.status::<()>(Method::GET, "/me", None).await, 401);
+    assert_eq!(api.get_status("/me").await, 401);
 
     // Every way to sign in from outside is gone, as for unknown paths.
     let dev = DevLoginRequest {
@@ -60,11 +60,7 @@ async fn the_app_signs_itself_in_and_nothing_else_can() {
 
     // No agents, no administration, no metrics, even with a session.
     for path in ["/agents", "/admin/stats", "/admin/settings", "/admin/users"] {
-        assert_eq!(
-            api.status::<()>(Method::GET, path, None).await,
-            404,
-            "{path}"
-        );
+        assert_eq!(api.get_status(path).await, 404, "{path}");
     }
     let raw = reqwest::Client::new();
     let get = |path: &str| raw.get(format!("{}{path}", server.origin())).send();

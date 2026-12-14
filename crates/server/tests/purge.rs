@@ -43,16 +43,11 @@ async fn only_the_owner_and_admins_delete_for_good() {
 
     // Editors can't destroy what others wrote, nor read the activity log.
     for (who, what) in [(&bob, object("n1")), (&carol, object("n1"))] {
-        assert_eq!(who.api.status::<()>(Method::DELETE, &what, None).await, 403);
+        assert_eq!(who.api.delete_status(&what).await, 403);
     }
     for who in [&bob, &carol] {
-        assert_eq!(
-            who.api
-                .status::<()>(Method::DELETE, &attachment("a1"), None)
-                .await,
-            403
-        );
-        assert_eq!(who.api.status::<()>(Method::GET, &audit, None).await, 403);
+        assert_eq!(who.api.delete_status(&attachment("a1")).await, 403);
+        assert_eq!(who.api.get_status(&audit).await, 403);
     }
 
     // Made an admin, bob still writes, and empties the trash.
@@ -75,18 +70,8 @@ async fn only_the_owner_and_admins_delete_for_good() {
     bob.push(&v, vec![bob.encrypt_update(&v, "n3", &u)])
         .await
         .unwrap();
-    assert_eq!(
-        bob.api
-            .status::<()>(Method::DELETE, &object("n1"), None)
-            .await,
-        204
-    );
-    assert_eq!(
-        bob.api
-            .status::<()>(Method::DELETE, &attachment("a1"), None)
-            .await,
-        204
-    );
+    assert_eq!(bob.api.delete_status(&object("n1")).await, 204);
+    assert_eq!(bob.api.delete_status(&attachment("a1")).await, 204);
     let ch: ChangesResponse = carol.api.get(&format!("/vaults/{v}/changes?since=0")).await;
     assert!(ch.purged.iter().any(|p| p.object_id == "n1"));
     let log: Vec<AuditEntry> = bob.api.get(&audit).await;
@@ -122,27 +107,10 @@ async fn only_the_owner_and_admins_delete_for_good() {
             .await,
         204
     );
-    assert_eq!(
-        bob.api
-            .status::<()>(Method::DELETE, &object("n2"), None)
-            .await,
-        403
-    );
-    assert_eq!(bob.api.status::<()>(Method::GET, &audit, None).await, 403);
-    assert_eq!(
-        alice
-            .api
-            .status::<()>(Method::DELETE, &object("n2"), None)
-            .await,
-        204
-    );
-    assert_eq!(
-        alice
-            .api
-            .status::<()>(Method::DELETE, &attachment("a2"), None)
-            .await,
-        204
-    );
+    assert_eq!(bob.api.delete_status(&object("n2")).await, 403);
+    assert_eq!(bob.api.get_status(&audit).await, 403);
+    assert_eq!(alice.api.delete_status(&object("n2")).await, 204);
+    assert_eq!(alice.api.delete_status(&attachment("a2")).await, 204);
 
     // Agents are never admins: not when added, not later.
     let agent: CreateAgentResponse = alice
@@ -308,20 +276,11 @@ async fn deleting_for_good_can_be_undone_for_a_while() {
         .await;
 
     for path in [object("n1"), object("n2"), attachment("a1")] {
-        assert_eq!(
-            alice.api.status::<()>(Method::DELETE, &path, None).await,
-            204
-        );
+        assert_eq!(alice.api.delete_status(&path).await, 204);
     }
     // Once more while it is kept: nothing changes.
     let head: ChangesResponse = bob.api.get(&format!("/vaults/{v}/changes?since=0")).await;
-    assert_eq!(
-        alice
-            .api
-            .status::<()>(Method::DELETE, &object("n1"), None)
-            .await,
-        204
-    );
+    assert_eq!(alice.api.delete_status(&object("n1")).await, 204);
     let again: ChangesResponse = bob.api.get(&format!("/vaults/{v}/changes?since=0")).await;
     assert_eq!(again.head_seq, head.head_seq);
     let purge_seq = wb
@@ -339,7 +298,7 @@ async fn deleting_for_good_can_be_undone_for_a_while() {
         format!("{}/snapshots", object("n1")),
         attachment("a1"),
     ] {
-        assert_eq!(bob.api.status::<()>(Method::GET, &path, None).await, 404);
+        assert_eq!(bob.api.get_status(&path).await, 404);
     }
     let one: ChangesResponse = bob
         .api
@@ -353,13 +312,10 @@ async fn deleting_for_good_can_be_undone_for_a_while() {
     );
 
     // Only the owner and admins see what can be undone, and undo it.
-    assert_eq!(
-        bob.api.status::<()>(Method::GET, &purged_list, None).await,
-        403
-    );
+    assert_eq!(bob.api.get_status(&purged_list).await, 403);
     assert_eq!(
         bob.api
-            .status::<()>(Method::POST, &format!("{}/restore", object("n1")), None)
+            .post_status(&format!("{}/restore", object("n1")))
             .await,
         403
     );
@@ -393,11 +349,7 @@ async fn deleting_for_good_can_be_undone_for_a_while() {
         format!("{}/restore", object("n2")),
         format!("{}/restore", attachment("a1")),
     ] {
-        assert_eq!(
-            alice.api.status::<()>(Method::POST, &path, None).await,
-            204,
-            "{path}"
-        );
+        assert_eq!(alice.api.post_status(&path).await, 204, "{path}");
     }
     let restore_seq = wb
         .until(|m| match m {
@@ -410,7 +362,7 @@ async fn deleting_for_good_can_be_undone_for_a_while() {
     assert_eq!(
         alice
             .api
-            .status::<()>(Method::POST, &format!("{}/restore", object("n1")), None)
+            .post_status(&format!("{}/restore", object("n1")))
             .await,
         404
     );
@@ -430,12 +382,7 @@ async fn deleting_for_good_can_be_undone_for_a_while() {
         .await;
     let (_, notes) = decode_changes(bob.ring(&v), &[one]);
     assert_eq!(notes["n1"].text(), "worth keeping");
-    assert_eq!(
-        bob.api
-            .status::<()>(Method::GET, &attachment("a1"), None)
-            .await,
-        200
-    );
+    assert_eq!(bob.api.get_status(&attachment("a1")).await, 200);
     assert!(
         alice
             .api
@@ -466,10 +413,7 @@ async fn deleting_for_good_can_be_undone_for_a_while() {
 
     // Deleted again and kept past the period: erased, for good.
     for path in [object("n1"), attachment("a1")] {
-        assert_eq!(
-            alice.api.status::<()>(Method::DELETE, &path, None).await,
-            204
-        );
+        assert_eq!(alice.api.delete_status(&path).await, 204);
     }
     let month = 31 * 24 * 3600 * 1000_i64;
     for q in [
@@ -492,7 +436,7 @@ async fn deleting_for_good_can_be_undone_for_a_while() {
     assert_eq!(
         alice
             .api
-            .status::<()>(Method::POST, &format!("{}/restore", object("n1")), None)
+            .post_status(&format!("{}/restore", object("n1")))
             .await,
         404
     );
@@ -514,13 +458,7 @@ async fn deleting_for_good_can_be_undone_for_a_while() {
     // Still reported as deleted, and refused.
     let ch: ChangesResponse = bob.api.get(&format!("/vaults/{v}/changes?since=0")).await;
     assert!(ch.purged.iter().any(|p| p.object_id == "n1"));
-    assert_eq!(
-        alice
-            .api
-            .status::<()>(Method::DELETE, &object("n1"), None)
-            .await,
-        404
-    );
+    assert_eq!(alice.api.delete_status(&object("n1")).await, 404);
 }
 
 /// With `purge_undo_days` 0, deleting for good is what it says, at once.
@@ -544,17 +482,8 @@ async fn without_an_undo_period_deleting_for_good_is_immediate() {
         format!("/vaults/{v}/objects/n1"),
         format!("/vaults/{v}/attachments/a1"),
     ] {
-        assert_eq!(
-            alice.api.status::<()>(Method::DELETE, &path, None).await,
-            204
-        );
-        assert_eq!(
-            alice
-                .api
-                .status::<()>(Method::POST, &format!("{path}/restore"), None)
-                .await,
-            404
-        );
+        assert_eq!(alice.api.delete_status(&path).await, 204);
+        assert_eq!(alice.api.post_status(&format!("{path}/restore")).await, 404);
     }
     let left: i64 = sqlx::query_scalar(
         "SELECT (SELECT COUNT(*) FROM updates WHERE object_id = 'n1')

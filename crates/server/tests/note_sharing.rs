@@ -46,7 +46,7 @@ async fn note_recipients_find_only_who_shared_with_them() {
     // note, no (as if there were nobody).
     let lookup = |u: &User, id: &str| {
         let (api, path) = (u.api.clone(), format!("/users/{id}"));
-        async move { api.status::<()>(Method::GET, &path, None).await }
+        async move { api.get_status(&path).await }
     };
     assert_eq!(lookup(&bob, &alice.id).await, 200);
     assert_eq!(lookup(&bob, &carol.id).await, 404);
@@ -244,11 +244,10 @@ async fn individual_note_sharing() {
     assert_eq!((bob_snaps.len(), alice_snaps.len()), (1, 2));
     assert_eq!(
         bob.api
-            .status::<()>(
-                Method::GET,
-                &format!("/vaults/{v}/objects/n1/snapshots/{}", pre.snapshot_id),
-                None
-            )
+            .get_status(&format!(
+                "/vaults/{v}/objects/n1/snapshots/{}",
+                pre.snapshot_id
+            ))
             .await,
         404
     );
@@ -267,11 +266,7 @@ async fn individual_note_sharing() {
         format!("/vaults/{v}/attachments/a1"),
         format!("/vaults/{v}/objects/n1/shares"),
     ] {
-        assert_eq!(
-            bob.api.status::<()>(Method::GET, &path, None).await,
-            404,
-            "{path}"
-        );
+        assert_eq!(bob.api.get_status(&path).await, 404, "{path}");
     }
     let vaults: Vec<VaultInfo> = bob.api.get("/vaults").await;
     assert!(vaults.is_empty());
@@ -480,9 +475,7 @@ async fn individual_note_sharing() {
         409
     );
     assert_eq!(
-        bob.api
-            .status::<()>(Method::GET, &format!("/vaults/{v}/objects/n1"), None)
-            .await,
+        bob.api.get_status(&format!("/vaults/{v}/objects/n1")).await,
         200
     );
     assert_eq!(
@@ -505,9 +498,7 @@ async fn individual_note_sharing() {
         .await;
     assert!(!rotated_first);
     assert_eq!(
-        bob.api
-            .status::<()>(Method::GET, &format!("/vaults/{v}/objects/n1"), None)
-            .await,
+        bob.api.get_status(&format!("/vaults/{v}/objects/n1")).await,
         404
     );
     ar.doc_keys.insert("n1".into(), next);
@@ -592,7 +583,7 @@ async fn individual_note_sharing() {
     assert_eq!(
         alice
             .api
-            .status::<()>(Method::DELETE, &format!("/vaults/{v}/objects/n1"), None)
+            .delete_status(&format!("/vaults/{v}/objects/n1"))
             .await,
         204
     );
@@ -887,7 +878,7 @@ async fn note_recipients_never_see_the_vaults_sequence_numbers() {
     // Deleted for good: she loses it, without hearing the vault's number.
     let st = alice
         .api
-        .status::<()>(Method::DELETE, &format!("/vaults/{v}/objects/n"), None)
+        .delete_status(&format!("/vaults/{v}/objects/n"))
         .await;
     assert_eq!(st, 204);
     wc.until(|m| match m {
@@ -939,11 +930,7 @@ async fn note_positions_count_from_where_sharing_last_started() {
     assert_eq!(
         carol
             .api
-            .status::<()>(
-                Method::DELETE,
-                &format!("/vaults/{v}/objects/n/shares/{}", carol.id),
-                None
-            )
+            .delete_status(&format!("/vaults/{v}/objects/n/shares/{}", carol.id))
             .await,
         204
     );

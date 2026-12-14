@@ -8,7 +8,6 @@ use notekpr_core::protocol::InstanceSettingsUpdate;
 use object_store::aws::AmazonS3Builder;
 use object_store::path::Path;
 use object_store::{ObjectStore, ObjectStoreExt};
-use reqwest::Method;
 
 const DAY: i64 = 24 * 3600 * 1000;
 
@@ -55,7 +54,7 @@ async fn attachments_live_in_s3_compatible_storage() {
     // Deleted for good: gone from the bucket after the grace period, and
     // only that file.
     let a1 = format!("/vaults/{v}/attachments/a1");
-    assert_eq!(alice.api.status::<()>(Method::DELETE, &a1, None).await, 204);
+    assert_eq!(alice.api.delete_status(&a1).await, 204);
     let later = notekpr_server::db::now() + 15 * DAY;
     assert_eq!(delete_due(&a.state, later).await, 1);
     assert_eq!(delete_due(&b.state, later).await, 0);

@@ -74,7 +74,7 @@ async fn whoever_can_read_a_note_can_comment_on_it() {
     assert_eq!(
         alice
             .api
-            .status::<()>(Method::DELETE, &format!("/vaults/{v}/objects/c_n"), None)
+            .delete_status(&format!("/vaults/{v}/objects/c_n"))
             .await,
         400
     );
@@ -204,7 +204,7 @@ async fn whoever_can_read_a_note_can_comment_on_it() {
     assert_eq!(
         alice
             .api
-            .status::<()>(Method::DELETE, &format!("/vaults/{v}/objects/n"), None)
+            .delete_status(&format!("/vaults/{v}/objects/n"))
             .await,
         204
     );

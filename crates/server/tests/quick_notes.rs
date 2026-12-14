@@ -155,7 +155,7 @@ async fn quick_notes_are_one_per_person_and_never_shared() {
         format!("/vaults/{q}/keys"),
         format!("/vaults/{q}/changes?since=0"),
     ] {
-        assert_eq!(bob.api.status::<()>(Method::GET, &path, None).await, 404);
+        assert_eq!(bob.api.get_status(&path).await, 404);
     }
     let bobs: Vec<VaultInfo> = bob.api.get("/vaults").await;
     assert!(bobs.is_empty());
@@ -164,7 +164,7 @@ async fn quick_notes_are_one_per_person_and_never_shared() {
     assert_eq!(
         alice
             .api
-            .status::<()>(Method::DELETE, &format!("/vaults/{q}/objects/n"), None)
+            .delete_status(&format!("/vaults/{q}/objects/n"))
             .await,
         204
     );

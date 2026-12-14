@@ -106,19 +106,8 @@ async fn keys_are_seen_where_the_account_key_is() {
     }
     let of = |id: &str| format!("/users/{id}/pq-keys");
     // Strangers see nothing, keys or not (dave has none).
-    assert_eq!(
-        bob.api
-            .status::<()>(Method::GET, &of(&alice.id), None)
-            .await,
-        404
-    );
-    assert_eq!(
-        alice
-            .api
-            .status::<()>(Method::GET, &of(&dave.id), None)
-            .await,
-        404
-    );
+    assert_eq!(bob.api.get_status(&of(&alice.id)).await, 404);
+    assert_eq!(alice.api.get_status(&of(&dave.id)).await, 404);
 
     let v = alice.create_vault("Family").await;
     alice.share(&v, &bob.id, Role::Editor).await.unwrap();
@@ -142,12 +131,7 @@ async fn keys_are_seen_where_the_account_key_is() {
         k.verify(&public.account.public()).unwrap();
     }
     for u in [&carol, &dave] {
-        assert_eq!(
-            u.api
-                .status::<()>(Method::GET, &format!("/vaults/{v}/pq-keys"), None)
-                .await,
-            404
-        );
+        assert_eq!(u.api.get_status(&format!("/vaults/{v}/pq-keys")).await, 404);
     }
 }
 
@@ -163,21 +147,21 @@ async fn owners_see_the_keys_of_whoever_accepted() {
     let v = alice.create_vault("Family").await;
     alice.share(&v, &bob.id, Role::Editor).await.unwrap();
     let of = format!("/users/{}/pq-keys", erin.id);
-    assert_eq!(alice.api.status::<()>(Method::GET, &of, None).await, 404);
+    assert_eq!(alice.api.get_status(&of).await, 404);
 
     let inv = alice
         .invite(&v, None, &format!("erin@{DEV_EMAIL_DOMAIN}"), Role::Viewer)
         .await
         .unwrap();
     // Not before they accepted.
-    assert_eq!(alice.api.status::<()>(Method::GET, &of, None).await, 404);
+    assert_eq!(alice.api.get_status(&of).await, 404);
     accept_as(&erin.api, &erin.account, &erin.id, &inv.id)
         .await
         .unwrap();
     let keys: AccountPqKeys = alice.api.get(&of).await;
     keys.verify(&erin.account.public()).unwrap();
     // A member who isn't an owner doesn't.
-    assert_eq!(bob.api.status::<()>(Method::GET, &of, None).await, 404);
+    assert_eq!(bob.api.get_status(&of).await, 404);
 }
 
 #[tokio::test]
@@ -748,11 +732,7 @@ async fn deleted_boxes_are_overwritten() {
     // Bob leaves: his boxes are deleted, and nothing takes their place.
     assert_eq!(
         bob.api
-            .status::<()>(
-                Method::DELETE,
-                &format!("/vaults/{v}/members/{}", bob.id),
-                None
-            )
+            .delete_status(&format!("/vaults/{v}/members/{}", bob.id))
             .await,
         204
     );

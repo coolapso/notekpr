@@ -110,10 +110,7 @@ async fn sharing_is_by_invitation() {
 
     // Declining: gone for Bob; the owners aren't told and see it unanswered.
     let decline = format!("/invitations/{}/decline", to_bob.id);
-    assert_eq!(
-        bob.api.status::<()>(Method::POST, &decline, None).await,
-        204
-    );
+    assert_eq!(bob.api.post_status(&decline).await, 204);
     wb.until(told).await;
     wa.expect_silence(300).await;
     assert!(list(&bob).await.received.is_empty());
@@ -135,14 +132,8 @@ async fn sharing_is_by_invitation() {
     assert_eq!(bob.accept(&to_bob.id).await.unwrap_err().0, 404);
     // Cancelled: it ends for everyone; then a new one may go.
     let cancel = format!("/vaults/{v}/invitations/{}", to_bob.id);
-    assert_eq!(
-        alice.api.status::<()>(Method::DELETE, &cancel, None).await,
-        204
-    );
-    assert_eq!(
-        alice.api.status::<()>(Method::DELETE, &cancel, None).await,
-        404
-    );
+    assert_eq!(alice.api.delete_status(&cancel).await, 204);
+    assert_eq!(alice.api.delete_status(&cancel).await, 404);
     assert!(list(&alice).await.sent.iter().all(|i| i.id != to_bob.id));
 
     // Accepting is signed with the key the owner's app wraps to.

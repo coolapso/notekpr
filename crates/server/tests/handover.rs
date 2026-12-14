@@ -142,13 +142,7 @@ async fn a_stopping_server_hands_over_to_the_next_one() {
     // It answers a moment longer, while proxies move to the next one:
     // reads, and changes are told to try again.
     let vault = format!("/vaults/{v}");
-    assert_eq!(
-        alice
-            .api
-            .status::<()>(reqwest::Method::GET, &vault, None)
-            .await,
-        200
-    );
+    assert_eq!(alice.api.get_status(&vault).await, 200);
     let refused = alice
         .api
         .req(reqwest::Method::POST, &push)

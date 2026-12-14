@@ -167,8 +167,9 @@ crates/desktop  the desktop app (its AGENTS.md: rules): Tauri 2 around crates/we
 crates/load     load test (`task load`): simulated people = real clients (the CLI's library)
                 against the server image with CPU/memory limits; load-events: what it streams;
                 load-ui: its live dashboard (wasm32, canvas)
-tests/e2e       browser tests: run.sh → suite.py, cross_client.py, drawings.py, desktop.py;
-                perf.py, import_perf.py · wd.py (stdlib WebDriver)
+tests/e2e       browser tests: run.sh → suite.py (TESTS, the runner; the tests in suite_*.py by
+                topic, common.py: Env and shared helpers), cross_client.py, drawings.py,
+                desktop.py; perf.py, import_perf.py · wd.py (stdlib WebDriver)
 scripts/        build-web.sh, build-load-ui.sh · demo.py + demo-files/ · guide-shots.py (task
                 docs:shots) · emoji.py, logo.py, social-card.html · licenses.py + licenses/
                 (third-party notices) · check-docs.py, docs-theme.sh (docs site) ·
@@ -243,7 +244,8 @@ Every other task (load test, S3 test, release builds, `task release`, …):
     `crates/editor` (native); the editor's DOM behaviour (typing, IME,
     selection, native edits) → `crates/editor/tests/browser.rs`
     (`task test:editor`)
-  - UI flows → `tests/e2e/suite.py` (several users = several browsers)
+  - UI flows → `tests/e2e/suite_*.py`, one file per topic, listed in
+    `suite.py`'s TESTS (several users = several browsers)
   - load test → unit tests in `crates/load`, `crates/load-events`
 - Docs follow the code: API or wire change → `docs/protocol.md`; anything
   about keys, trust or metadata → `docs/security.md`; new CLI commands →

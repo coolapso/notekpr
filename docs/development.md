@@ -218,6 +218,10 @@ changes that). It runs `/usr/bin/chromium`; for another browser set
 `-k NAME` (`task test:e2e -- -k collab`) runs only the tests whose name
 contains NAME; the browser ↔ CLI tests are `cross_client` and `drawings`
 (drawing in the browser, checked with the CLI), the desktop app's `desktop`.
+The suite's tests are in `tests/e2e/suite_*.py`, one file per topic
+(`suite_editor.py`, `suite_sharing.py`, …); `suite.py` lists them in TESTS,
+in the order they run, and `common.py` has `Env` (the server and
+chromedriver) and the helpers several of them use.
 
 The CLI's and the server's tests are one test program each, `cli` and
 `server` (`tests/main.rs` lists their files, and a test fails if one is

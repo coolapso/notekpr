@@ -7,7 +7,8 @@ it, by the suite they are in:
 
 - **S** = `cargo test -p notekpr-server` (`crates/server/tests/`)
 - **C** = `cargo test -p notekpr-core`
-- **E** = browser suite `tests/e2e/run.sh`
+- **E** = browser suite `tests/e2e/run.sh` (the tests in
+  `tests/e2e/suite_*.py`, by topic)
 - **L** = CLI tests `cargo test -p notekpr-cli` (`crates/cli/tests`)
 - **X** = browser ↔ CLI test `tests/e2e/cross_client.py`
 - **R** = drawings' formats and editor `cargo test -p notekpr-draw` (unit

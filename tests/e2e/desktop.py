@@ -280,7 +280,7 @@ def main():
         # the app opens the server's sign-in page in the default browser, and
         # the browser comes back to the app with a code that the app swaps
         # for a session. The identity provider's part is the server's tests'
-        # (crates/server/tests/oidc.rs), the page in a real browser suite.py's
+        # (crates/server/tests/oidc.rs), the page in a real browser suite_admin.py's
         # test_app_sign_in; here the sign-in waiting for the person's yes is
         # put in place as the provider's return leaves it.
         def post_json(path, body):

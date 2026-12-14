@@ -1731,21 +1731,11 @@ fn inline(line: &str, from: usize, s: &mut Styled, resolves: &dyn Fn(&str) -> bo
         if c != '#' || s.flags[i] & (PROTECT | MK) != 0 {
             continue;
         }
-        // As in the reading view, where text after inline HTML starts anew.
-        let prev_ok = i == from
-            || k == 0
-            || chars[k - 1].1.is_whitespace()
-            || chars[k - 1].1 == '('
-            || s.flags[i - 1] & HTML != 0;
-        if !prev_ok {
-            continue;
-        }
-        let len: usize = line[i + 1..]
-            .chars()
-            .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
-            .map(char::len_utf8)
-            .sum();
-        if len > 0 && !line[i + 1..i + 1 + len].chars().all(|c| c.is_ascii_digit()) {
+        // The index's rule; as in the reading view, text after inline HTML
+        // starts anew.
+        let anew = i == from || k == 0 || s.flags[i - 1] & HTML != 0;
+        let prev = (!anew).then(|| chars[k - 1].1);
+        if let Some(len) = notekpr_core::markdown::tag_after_hash(prev, &line[i + 1..]) {
             set(&mut s.flags, i, i + 1 + len, TAG);
             s.atoms.push((i, i + 1 + len));
         }

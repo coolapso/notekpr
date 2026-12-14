@@ -934,6 +934,30 @@ fn inline_styles() {
 }
 
 #[test]
+fn tags_are_what_the_index_finds() {
+    // After a comma too; a `/` at the end isn't part of the tag.
+    let line = "a,#tag #work/ x#no (#p) #12 #a/b/.";
+    let s = flags_of(line);
+    let mut tags = vec![];
+    let mut i = 0;
+    while i < line.len() {
+        if s.flags[i] & TAG == 0 {
+            i += 1;
+            continue;
+        }
+        let end = (i..line.len())
+            .find(|&j| s.flags[j] & TAG == 0)
+            .unwrap_or(line.len());
+        tags.push(&line[i..end]);
+        i = end;
+    }
+    assert_eq!(tags, vec!["#tag", "#work", "#p", "#a/b"]);
+    let at = |sub: &str| line.find(sub).unwrap();
+    assert!(s.atoms.contains(&(at("#tag"), at("#tag") + 4)));
+    assert!(s.atoms.contains(&(at("#work"), at("#work") + 5)));
+}
+
+#[test]
 fn multibyte_text_never_panics() {
     for line in [
         "# Welcome 👋 **bold** ✓",

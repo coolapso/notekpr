@@ -30,6 +30,7 @@ use pulldown_cmark::{
 };
 
 use notekpr_core::dates::{self, Date};
+use notekpr_core::markdown;
 use notekpr_core::paths::{self, Media};
 
 use crate::editor::code::{self, Carry, FenceInfo, Indent};
@@ -209,10 +210,11 @@ fn text_with_tags(s: &str, place: Place, ctx: &Ctx) -> String {
     let mut k = 0;
     while k < chars.len() {
         let (i, c) = chars[k];
-        let prev_ok = k == 0 || chars[k - 1].1.is_whitespace() || chars[k - 1].1 == '(';
+        // Each piece of text starts anew, e.g. the text after inline HTML.
+        let prev = (k > 0).then(|| chars[k - 1].1);
         // A date: its label, which isn't the source (no offset).
         if c == '@'
-            && dates::starts_date((k > 0).then(|| chars[k - 1].1))
+            && dates::starts_date(prev)
             && let Some((len, day)) = dates::date_after_at(&s[i + 1..])
         {
             out.push_str(&esc_at(&s[last..i], place.after(last), ctx));
@@ -230,26 +232,21 @@ fn text_with_tags(s: &str, place: Place, ctx: &Ctx) -> String {
             }
             continue;
         }
-        if c == '#' && prev_ok {
-            let len: usize = s[i + 1..]
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
-                .map(char::len_utf8)
-                .sum();
-            if len > 0 && !s[i + 1..i + 1 + len].chars().all(|c| c.is_ascii_digit()) {
-                out.push_str(&esc_at(&s[last..i], place.after(last), ctx));
-                let tag = &s[i + 1..i + 1 + len];
-                out.push_str(&format!(
-                    "<a class=\"tg\" data-tag=\"{}\">{}</a>",
-                    esc(tag),
-                    esc_at(&s[i..i + 1 + len], place.after(i), ctx)
-                ));
-                last = i + 1 + len;
-                while k < chars.len() && chars[k].0 < last {
-                    k += 1;
-                }
-                continue;
+        if c == '#'
+            && let Some(len) = markdown::tag_after_hash(prev, &s[i + 1..])
+        {
+            out.push_str(&esc_at(&s[last..i], place.after(last), ctx));
+            let tag = &s[i + 1..i + 1 + len];
+            out.push_str(&format!(
+                "<a class=\"tg\" data-tag=\"{}\">{}</a>",
+                esc(tag),
+                esc_at(&s[i..i + 1 + len], place.after(i), ctx)
+            ));
+            last = i + 1 + len;
+            while k < chars.len() && chars[k].0 < last {
+                k += 1;
             }
+            continue;
         }
         k += 1;
     }

@@ -544,27 +544,36 @@ fn is_tag_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '-' || c == '/'
 }
 
-fn scan_tags(masked: &str, orig: &str, out: &mut Vec<String>) {
-    if heading(masked).is_some() {
-        // Heading markers aren't tags, but tags inside heading text are.
+/// The tag right after a `#` that follows `prev` (`None`: the text starts
+/// there), at the start of `rest`: its name's length. A tag starts at the
+/// start, after a space, `(` or `,` — not inside a word or a link — and is
+/// letters, digits, `_`, `-` and `/` (`#garden/tomatoes`), without a `/` at
+/// its end, and not only digits (`#123`). The one rule for the index, the
+/// editor and the reading view.
+pub fn tag_after_hash(prev: Option<char>, rest: &str) -> Option<usize> {
+    if !prev.is_none_or(|p| p.is_whitespace() || p == '(' || p == ',') {
+        return None;
     }
+    let len: usize = rest
+        .chars()
+        .take_while(|c| is_tag_char(*c))
+        .map(char::len_utf8)
+        .sum();
+    let tag = rest[..len].trim_end_matches('/');
+    (!tag.is_empty() && !tag.chars().all(|c| c.is_ascii_digit())).then_some(tag.len())
+}
+
+fn scan_tags(masked: &str, orig: &str, out: &mut Vec<String>) {
+    // Heading markers aren't tags (a `#` before a space or another `#`
+    // names none), but tags inside heading text are.
     let chars: Vec<(usize, char)> = masked.char_indices().collect();
     for (k, &(i, c)) in chars.iter().enumerate() {
         if c != '#' {
             continue;
         }
-        let prev_ok = k == 0 || {
-            let p = chars[k - 1].1;
-            p.is_whitespace() || p == '(' || p == ','
-        };
-        if !prev_ok {
-            continue;
-        }
         let rest = &orig[i + 1..];
-        let tag: String = rest.chars().take_while(|c| is_tag_char(*c)).collect();
-        let tag = tag.trim_end_matches('/').to_string();
-        if !tag.is_empty() && !tag.chars().all(|c| c.is_ascii_digit()) {
-            out.push(tag);
+        if let Some(len) = tag_after_hash((k > 0).then(|| chars[k - 1].1), rest) {
+            out.push(rest[..len].to_string());
         }
     }
 }
@@ -927,6 +936,33 @@ mod tests {
             &src[info.links[0].start..info.links[0].end],
             "[[Other Note|alias]]"
         );
+    }
+
+    #[test]
+    fn tags_after_a_hash() {
+        let t = tag_after_hash;
+        assert_eq!(t(None, "work"), Some(4));
+        assert_eq!(t(Some(' '), "to-read now"), Some(7));
+        assert_eq!(t(Some('('), "a_b)"), Some(3));
+        assert_eq!(t(Some(','), "tag"), Some(3));
+        assert_eq!(t(None, "garden/tomatoes."), Some(15));
+        // A `/` at the end isn't part of it.
+        assert_eq!(t(None, "work/"), Some(4));
+        assert_eq!(t(None, "work// x"), Some(4));
+        assert_eq!(t(None, "café"), Some(5));
+        assert_eq!(t(None, "12a"), Some(3));
+        // Inside a word or a link, only digits, or nothing.
+        assert_eq!(t(Some('a'), "tag"), None);
+        assert_eq!(t(Some('/'), "fragment"), None);
+        assert_eq!(t(Some('#'), "tag"), None);
+        assert_eq!(t(None, "123"), None);
+        assert_eq!(t(None, "123/"), None);
+        assert_eq!(t(None, "/"), None);
+        assert_eq!(t(None, " Title"), None);
+        assert_eq!(t(None, ""), None);
+        // What the index finds.
+        let info = analyze("#start a,#comma (#paren) #work/ #a/b/. x#no #1\n");
+        assert_eq!(info.tags, vec!["start", "comma", "paren", "work", "a/b"]);
     }
 
     #[test]

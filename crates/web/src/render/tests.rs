@@ -247,6 +247,26 @@ fn only_web_and_mail_links_are_external() {
 }
 
 #[test]
+fn tags_are_what_the_index_finds() {
+    // After a comma too; a `/` at the end isn't part of the tag.
+    let h = render("a,#tag #work/ x#no (#p) #12 #a/b/.\n");
+    assert!(
+        h.contains("a,<a class=\"tg\" data-tag=\"tag\">#tag</a> "),
+        "{h}"
+    );
+    assert!(
+        h.contains("<a class=\"tg\" data-tag=\"work\">#work</a>/ "),
+        "{h}"
+    );
+    assert!(h.contains("(<a class=\"tg\" data-tag=\"p\">#p</a>)"), "{h}");
+    assert!(
+        h.contains("<a class=\"tg\" data-tag=\"a/b\">#a/b</a>/."),
+        "{h}"
+    );
+    assert_eq!(h.matches("class=\"tg\"").count(), 4, "{h}");
+}
+
+#[test]
 fn wiki_tasks_tags_code() {
     let h = render(
         "- [ ] todo #home\n\n[[Known]] [[Missing]]\n\n![[pic.png]]\n\n```rust\nfn x() {}\n```\n",

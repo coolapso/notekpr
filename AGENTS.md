@@ -22,7 +22,6 @@ Rust: a zero-knowledge sync server, a browser client compiled to WebAssembly,
 a command-line client, the CLI (sync daemon, Markdown mirror, agent
 gateway), and a desktop app: the browser client in a window of its own
 (Tauri), with a tray and a Markdown folder — a separate client, not the CLI.
-The original requirements are in [spec.md](spec.md).
 
 | Doc | Read it when you… |
 |---|---|

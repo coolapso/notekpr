@@ -1,3 +1,4 @@
+use super::langs::LANGS;
 use super::*;
 use crate::syntax::classes;
 

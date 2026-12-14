@@ -9,6 +9,7 @@ use notekpr_core::doc::{IndexDoc, NoteDoc};
 use notekpr_core::keys::{self, AccountSecret, DeviceKey, RecoveryKey, VaultKey, VaultKeyring};
 use notekpr_core::protocol::*;
 use notekpr_core::{crypto::Purpose, random_id};
+use reqwest::Method;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio_tungstenite::tungstenite::Message;
@@ -1039,4 +1040,146 @@ pub async fn download(u: &User, v: &str, id: &str) -> (Vec<u8>, Option<u64>) {
         u.ring(v).decrypt(Purpose::Attachment, id, &bytes).unwrap(),
         len,
     )
+}
+
+pub async fn put_attachment(u: &User, v: &str, id: &str) -> u16 {
+    let blob = u
+        .ring(v)
+        .encrypt(Purpose::Attachment, id, b"bytes")
+        .unwrap();
+    u.api
+        .raw()
+        .put(format!("{}/vaults/{v}/attachments/{id}", u.api.base))
+        .bearer_auth(u.api.token.clone().unwrap())
+        .body(blob)
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+pub async fn put_key(u: &User, v: &str, o: &str, req: &ObjectKeyUpdate) -> Result<(), u16> {
+    u.api
+        .call::<_, ()>(
+            Method::PUT,
+            &format!("/vaults/{v}/objects/{o}/key"),
+            Some(req),
+        )
+        .await
+        .map_err(|e| e.0)
+}
+
+/// Add `who` to a signed vault as `owner` does: their key and a signed entry.
+pub async fn add_signed(owner: &User, v: &str, who: &User, role: Role) -> u16 {
+    use notekpr_core::memberlog::{LogBody, LogMember};
+    let (epoch, key) = owner.ring(v).current().unwrap();
+    let envelope = keys::wrap_vault_key(
+        key,
+        v,
+        epoch,
+        &who.id,
+        notekpr_core::keys::Recipient::X25519(&who.account.public().enc_public),
+    )
+    .unwrap();
+    let entry = owner
+        .sign_next(
+            v,
+            LogBody::Add {
+                member: LogMember::new(&who.id, role.clone(), &who.account.public()),
+            },
+        )
+        .await;
+    let invitation = match owner
+        .invited_and_accepted(v, None, &who.id, role.clone())
+        .await
+    {
+        Ok((id, _)) => id,
+        Err((status, _)) => return status,
+    };
+    owner
+        .api
+        .status(
+            Method::POST,
+            &format!("/vaults/{v}/members"),
+            Some(&AddMemberRequest {
+                user_id: who.id.clone(),
+                role,
+                key_envelope: Some(KeyEnvelope {
+                    user_id: who.id.clone(),
+                    epoch,
+                    envelope,
+                    signature: None,
+                    signed_by: None,
+                    pq_signature: None,
+                }),
+                log_entry: Some(entry),
+                invitation_id: Some(invitation),
+            }),
+        )
+        .await
+}
+
+/// `by` gives `who` a role in a signed vault, with the entry that says so.
+pub async fn set_role(by: &User, v: &str, who: &User, role: Role) -> u16 {
+    use notekpr_core::memberlog::LogBody;
+    let body = match role {
+        Role::Owner => LogBody::MakeOwner {
+            user_id: who.id.clone(),
+        },
+        _ => LogBody::Role {
+            user_id: who.id.clone(),
+            role: role.clone(),
+        },
+    };
+    let entry = by.sign_next(v, body).await;
+    by.api
+        .status(
+            Method::PATCH,
+            &format!("/vaults/{v}/members/{}", who.id),
+            Some(&UpdateMemberRequest {
+                role,
+                log_entry: Some(entry),
+            }),
+        )
+        .await
+}
+
+/// A signed comment on note `note` by `u`, encrypted with `ring` (the vault's
+/// or the note's own key).
+pub fn comment_update(
+    u: &User,
+    v: &str,
+    note: &str,
+    ring: &keys::VaultKeyring,
+    body: &str,
+) -> PushUpdate {
+    use notekpr_core::comments::{Action, Anchor, Record, Signed};
+    let record = Record::new(
+        &u.id,
+        1,
+        Action::Comment {
+            body: body.into(),
+            anchor: Anchor {
+                start: vec![1],
+                end: vec![2],
+                quote: "text".into(),
+            },
+        },
+    );
+    let signed = Signed::sign(&u.account, v, note, &record).unwrap();
+    let object = comments_object(note);
+    PushUpdate {
+        payload: ring
+            .encrypt(Purpose::Update, &object, &signed.to_payload())
+            .unwrap(),
+        object_id: object,
+        client_update_id: random_id(),
+        signature: None,
+        kind: Default::default(),
+    }
+}
+
+pub async fn vault_info(u: &User, v: &str) -> VaultInfo {
+    u.api.get(&format!("/vaults/{v}")).await
 }

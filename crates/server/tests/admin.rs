@@ -1228,10 +1228,6 @@ async fn put_attachment(u: &User, v: &str, id: &str, size: usize) -> u16 {
         .as_u16()
 }
 
-async fn vault_info(u: &User, v: &str) -> VaultInfo {
-    u.api.get(&format!("/vaults/{v}")).await
-}
-
 /// What a `vault_full` message says of vault `v`.
 fn vault_full(m: &ServerMessage, v: &str) -> Option<bool> {
     match m {

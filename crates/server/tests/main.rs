@@ -8,16 +8,23 @@ mod common;
 mod admin;
 mod api;
 mod commands;
+mod comments;
+mod drawings;
 mod embedded;
 mod export;
 mod files;
 mod handover;
+mod invitations;
+mod members;
+mod note_sharing;
 mod oidc;
 mod page;
 mod person_limits;
 mod pq_keys;
 mod pq_signatures;
 mod public;
+mod purge;
+mod quick_notes;
 mod s3;
 
 /// With `autotests = false`, a file in tests/ that isn't a module here would

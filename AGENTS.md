@@ -29,10 +29,15 @@ The original requirements are in [spec.md](spec.md).
 | [docs/architecture.md](docs/architecture.md) | need the big picture and why things are the way they are |
 | [docs/protocol.md](docs/protocol.md) | touch the HTTP API, WebSocket messages or ciphertext formats |
 | [docs/security.md](docs/security.md) | touch keys, crypto, authorization, logging or anything a server could learn |
+| [docs/roles.md](docs/roles.md), [docs/comments.md](docs/comments.md) | change who may do what in a vault, or comments on notes |
 | [docs/development.md](docs/development.md) | set up a machine, run things locally, run tests |
 | [docs/acceptance.md](docs/acceptance.md) | want to know which test proves which requirement |
+| [docs/features.md](docs/features.md) | add or change a user-facing feature (it lists every one) |
+| [docs/getting-started.md](docs/getting-started.md), [writing.md](docs/writing.md), [drawings.md](docs/drawings.md) | change what the user guide describes |
 | [docs/cli.md](docs/cli.md), [docs/operations.md](docs/operations.md) | change the CLI or deployment/ops behaviour |
 | [docs/desktop.md](docs/desktop.md) | change the desktop app |
+| [docs/own-editor.md](docs/own-editor.md), [agents.md](docs/agents.md) (+ `docs/*.example.md`) | change the Markdown folder as people and their agents use it |
+| [docs/recovery.md](docs/recovery.md) | touch encrypted exports or `notekpr recover` |
 | [docs/load-test.md](docs/load-test.md) | run or change the load test and its live view |
 
 Known work and review findings are issues on the
@@ -111,115 +116,78 @@ here: breaking one is a bug.
 
 ## Layout
 
+Module names are files or folders under the crate's `src/`.
+
 ```
-crates/core     crypto.rs (envelopes, HPKE, signatures) · comments.rs (signed comment
-                records, folding into threads, anchors) · keys.rs (account/device/
-                recovery/vault/document keys) · engine.rs (VaultReplica: apply,
-                encrypt, defer, snapshot; sharing helpers) · doc.rs (yrs CRDT index
-                + notes) · protocol.rs (every API/WS type) · memberlog.rs (owner-signed
-                membership log) · recover.rs (offline export decryption) · order.rs
-                (the file tree's order: folders first, places set by drag and
-                drop, A–Z) · moving.rs (a note or folder to another vault: what
-                goes, where, what stays) · version.rs (release versions, for apps
-                too old for a server) · account_export.rs (vaults and quick notes
-                as one Markdown .zip, to move servers) · markdown, search, paths,
-                textdiff
-crates/sync     the client sync engine both clients use (sans-IO): outbox (merge, hold,
-                batch pushes, acks and refusals), rollback recovery, edit splitting ·
-                members.rs (membership log checks, whom to trust) · snapshot.rs (when
-                a snapshot may be stored)
-crates/server   axum + SQLite. routes/ (REST) · ws.rs (WebSocket, subscriptions) ·
-                sync.rs (encrypted log, snapshots, key checks) · access.rs (who may
-                do what) · repo/ (all other SQL) · hub.rs (EventBus: live events) ·
-                blobs.rs (attachments: a folder, S3 or the database) · instance.rs (runtime settings: limits,
-                read-only mode) · person_limits.rs (requests, changes a day and suspensions per
-                person, in memory) · apps.rs (apps too old for the server:
-                OLDEST_APP_VERSION) · admin_clients.rs (scripts administering the
-                instance: scopes, tokens) · auth.rs (sessions; Admin: admins and
-                admin clients), oidc.rs · page.rs (the web client's page: its link
-                previews' addresses) · writer.rs (the writer lease: one server
-                writes to a database; an update's next version takes over) ·
-                migrations/
-crates/editor   the live-preview Markdown editor. Pure model (native tests): text.rs
-                (source + line index) · change.rs (ChangeSet: compose, transform,
-                map) · state.rs (EditorState, Transaction) · decorations.rs
-                (incremental block classification) · syntax.rs · code.rs (code
-                block options, syntax highlighting) · html.rs (HTML in notes:
-                the allow list, HTML blocks) · math.rs (`$…$`, `$$…$$` as
-                MathML: math-core; chemistry via crates/mhchem) · diagram.rs
-                (```mermaid blocks; the host draws them) · commands.rs · vim.rs.
-                DOM view: view/ (contenteditable, line patches, IME, native edits)
-crates/mhchem   mhchem's \ce{…} and \pu{…} as TeX: a port of mhchemParser (Apache-2.0,
-                like the crate), its upstream tests
-crates/diagram  Mermaid diagrams as SVG (merman, pinned: an alpha), a wasm module of its own
-                that the app loads the first time a note shows a diagram (web's
-                diagrams.rs, boot.js) and a cargo workspace of its own;
-                docs/development.md "Diagrams (Mermaid)" says why and how to replace it
-crates/notion   Notion's HTML exports as notes (sans-IO, for both clients' imports):
-                dom.rs (the page as a tree) · read.rs (pages, databases, rows,
-                templates, where each sits) · write.rs (where each goes, then the
-                Markdown, links resolved) · text.rs (names, escaping, front matter)
-crates/web      Leptos CSR → wasm32. state/ (Core + Ui in mod.rs; session, vaults,
-                members, shares, sync, presence, prefs, nav, offline, comments) · cache.rs
-                (IndexedDB copy) · static/sw.js (service worker, only with offline
-                use on) · actions.rs (user operations; NoteHost = the editor's Host) ·
-                editor.rs (re-exports crates/editor) · views/ · render.rs (reading view)
-                · ask.rs (the app's own questions) · diagrams.rs (loads the
-                diagram module, keeps drawings) · emoji/ (the icon picker's
-                table, generated by scripts/emoji.py)
-crates/cli      `notekpr` CLI: session.rs + livesync.rs (sync), mirror.rs
-                (Markdown files), gateway.rs, ops.rs, note_shares.rs, setup.rs
-                (`notekpr setup`: sign-in, the folder, existing notes moved in)
-crates/desktop  the desktop app (`notekpr-desktop`): Tauri 2 around crates/web, its files
-                built in (TAURI_CONFIG's build.frontendDist; a placeholder without) · app.rs
-                (window, tray, close to tray, single instance) · commands.rs (the IPC the
-                window may call: capabilities/main.json, build.rs) · signin.rs (system
-                browser, loopback + PKCE) · folder.rs (the Markdown folder: the CLI's
-                library with this computer's device; notes brought in) · from_cli.rs
-                (taking over the CLI's folder: systemd over D-Bus) · paths.rs,
-                settings.rs, status.rs
-crates/load     load test (`task load`): simulated people = real clients (the CLI's
-                library) against the server image with CPU/memory limits; crash,
-                check, report. load-events: what it streams; load-ui: its live
-                dashboard (wasm32, canvas; scripts/build-load-ui.sh → dist/load)
-tests/e2e       browser tests: run.sh (entry point) → suite.py, cross_client.py, drawings.py;
-                perf.py (typing latency), import_perf.py (a big import arriving) ·
-                wd.py (stdlib WebDriver)
-scripts/        build-web.sh, build-load-ui.sh (wasm builds) · guide-shots.py (the user
-                guide's screenshots: task docs:shots) · emoji.py (the emoji
-                table, from Unicode's data) · demo.py (task demo),
-                demo-files/ (what it can't make, e.g. a video) · logo.py (the logo
-                and icon in docs/assets, by hand) · social-card.html (the picture
-                a shared link to a server shows: task web:card) · test-s3.sh
-                (task test:s3: the S3 file store against Garage in Docker) ·
-                clean-worktrees.sh (task clean:worktrees) · check-docs.py,
-                docs-theme.sh (the docs site) · licenses.py (third-party
-                notices: docs/licenses.md, the web app's licenses.html;
-                task licenses)
-docs/site       the docs as a website (docs.notekpr.md): Hugo with the Dockleaf theme,
-                copied into themes/dockleaf; data/docs.yaml lists its pages
-packaging/      the CLI's and the desktop app's release builds (GoReleaser,
-                .goreleaser.yaml): Dockerfile (the image it runs in: Ubuntu 22.04, the
-                oldest the app is for) · run.sh (a command in that image) · completions.sh
-                · systemd/ (the sync user unit) · desktop/ (the app's desktop entry and
-                AppStream page) · rpm/ (COPR's source RPMs: the specs, srpm.sh) ·
-                flatpak/ (the app's Flatpak: manifest template, build.sh, generate.py) ·
-                windows/ (the Windows installers, NSIS: made by the Windows builds'
-                hooks) · macos/ (the app's .app and .dmg, the CLI's archive: on a
-                Mac, task build:macos; for releases a remote Mac over SSH,
-                scripts/macos-dispatch.sh, or GitHub's macOS runner,
-                .github/workflows/macos.yml) · screenshots/ (app stores' pictures);
-                Linux: .tar.gz, .deb, .rpm, AUR, COPR, a .flatpak on the release;
-                Windows (x64): installers; macOS (Apple Silicon): .dmg, .tar.gz
+crates/core     shared by the server and every client (native + wasm32): crypto (envelopes, HPKE,
+                signatures) · keys · engine (VaultReplica: apply, encrypt, defer, snapshot) · doc
+                (yrs CRDT: vault index + notes) · protocol (every API/WS type) · memberlog
+                (owner-signed membership log) · invitation · public (public links) · comments ·
+                quick (quick notes) · library (saved shapes) · attachments, pictures · moving (to
+                another vault) · order (the file tree's) · account_export · recover (offline) ·
+                version · markdown, search, paths, textdiff, dates. Mind the names: drawing = a
+                drawing as a CRDT, drawings = how many a vault may hold; crates/draw and
+                crates/web have library modules of their own
+crates/sync     the client sync engine both clients use (sans-IO): outbox (merge, hold, batch
+                pushes, acks, refusals, rollback recovery) · edits (edit splitting) · members
+                (membership log checks, whom to trust) · pq (post-quantum key checks, pins) ·
+                snapshot (when one may be stored)
+crates/server   axum + SQLite (its AGENTS.md: rules): routes/ (REST) · ws · sync (encrypted log,
+                snapshots, key checks) · access (who may do what) · repo/ (all other SQL) · hub
+                (EventBus) · writer (writer lease) · instance (runtime settings, read-only) ·
+                person_limits · apps (OLDEST_APP_VERSION) · admin_clients · auth, oidc · blobs
+                (file store) · embedded (the desktop app's own server) · page · migrations/
+crates/editor   the live-preview Markdown editor (its AGENTS.md: rules). Pure model, native tests:
+                text, change, state (EditorState, Transaction), decorations, syntax, commands,
+                vim; code, html, math (+ crates/mhchem), diagram, callout, color. DOM view: view/
+crates/draw     drawings, Excalidraw-compatible (native + wasm32): scene, file, restore, obsidian,
+                library · rough/, freehand/ (the hand-drawn look) · svg, export, embed · edit/
+                (the editor's logic). Largely ports (PORTED.md) that follow upstream step for
+                step so drawings come out number for number the same: keep them shaped like
+                upstream, don't tidy them
+crates/mhchem   mhchem's \ce{…} and \pu{…} as TeX: a port of mhchemParser (Apache-2.0, like the
+                crate), its upstream tests
+crates/diagram  Mermaid as SVG (merman, pinned: an alpha): a wasm module the app loads the first
+                time a note shows a diagram, and a cargo workspace of its own (docs/development.md
+                "Diagrams (Mermaid)" says why and how to replace it)
+crates/notion   Notion's HTML exports as notes (sans-IO; only crates/web uses it, for its import)
+crates/web      Leptos CSR → wasm32 (its AGENTS.md: rules): state/ (Core + Ui) · actions (user
+                operations; NoteHost = the editor's Host) · views/ · render (reading view) ·
+                drawing/ (the drawing editor, canvas) · graph/ (the graph view's data) · cache
+                (IndexedDB) · ask · diagrams · desktop (inside the desktop app) · emoji/
+                (scripts/emoji.py) · static/ (hand-written: boot.js, style.css, sw.js: the service
+                worker, only with offline use on)
+crates/cli      `notekpr`: cli (clap) → commands · session + livesync (sync) · mirror, folder_claim
+                (the Markdown folder) · gateway, ops (local HTTP API) · hub, vault, store (local
+                replica) · setup · manage, invitations, note_shares, public · transfer, recover.
+                Its library is also what crates/desktop and crates/load run
+crates/desktop  the desktop app (its AGENTS.md: rules): Tauri 2 around crates/web, its files built
+                in (TAURI_CONFIG's build.frontendDist; placeholder/ without) · app (window, tray)
+                · commands (IPC: capabilities/main.json, build.rs) · signin · folder, from_cli ·
+                local (notes only on this computer) · update · notify · flatpak · paths, settings
+crates/load     load test (`task load`): simulated people = real clients (the CLI's library)
+                against the server image with CPU/memory limits; load-events: what it streams;
+                load-ui: its live dashboard (wasm32, canvas)
+tests/e2e       browser tests: run.sh → suite.py, cross_client.py, drawings.py, desktop.py;
+                perf.py, import_perf.py · wd.py (stdlib WebDriver)
+scripts/        build-web.sh, build-load-ui.sh · demo.py + demo-files/ · guide-shots.py (task
+                docs:shots) · emoji.py, logo.py, social-card.html · licenses.py + licenses/
+                (third-party notices) · check-docs.py, docs-theme.sh (docs site) ·
+                release-publish.sh (task release's publishing) · macos-dispatch.sh →
+                macos-build.sh (macOS files on a remote Mac) · test-s3.sh, clean-worktrees.sh
+docs/site       the docs as a website (docs.notekpr.md): Hugo with the Dockleaf theme, copied
+                into themes/dockleaf; data/docs.yaml lists its pages
+packaging/      the CLI's and the desktop app's release builds: GoReleaser in Docker (Dockerfile:
+                Ubuntu 22.04, the oldest the app is for; run.sh) · systemd/, desktop/, rpm/
+                (COPR), flatpak/, windows/ (NSIS), macos/ (on a Mac: task build:macos; GitHub's
+                runner as fallback: .github/workflows/macos.yml) · screenshots/
 fuzz/           fuzz targets, a separate workspace (fuzz/run.sh, task fuzz)
-vendor/yrs      yrs 0.28 with fixes for panics found by fuzzing, via [patch.crates-io];
-                the changes are in vendor/yrs/NOTEKPR.md — re-apply on upgrade
-deploy/         Kubernetes manifests, Dex (dev OIDC), examples/ (optional reverse
-                proxies: Caddy, Traefik — never required, TLS is the operator's choice)
-.agents/skills  skills for agents working on notekpr (any harness that reads them;
-                .claude/skills links here for Claude Code)
-(root)          Dockerfile, docker-compose.yml, docker-compose.dev.yml, Taskfile.yml,
-                .goreleaser.yaml
+vendor/yrs      yrs 0.28 with fixes for panics found by fuzzing, via [patch.crates-io]; the
+                changes are in vendor/yrs/NOTEKPR.md — re-apply on upgrade
+deploy/         Kubernetes manifests, Dex (dev OIDC), examples/ (optional reverse proxies: Caddy,
+                Traefik — never required, TLS is the operator's choice)
+.agents/skills  skills for agents working on notekpr (.claude/skills links here)
+(root)          Dockerfile, docker-compose*.yml, Taskfile.yml, .goreleaser.yaml
 ```
 
 Searches (ripgrep and tools built on it) skip what `.ignore` lists: the
@@ -240,26 +208,21 @@ everything.
 ```sh
 task dev                         # build + run a dev-mode server on http://localhost:8080
 task demo                        # a dev-mode server with demo users, vaults and shared notes (:8099)
-task load                        # load test with a live view (:8098): USERS= DURATION= CPUS= MEMORY=
 task web:watch                   # rebuild the web client on change (then reload the browser)
 task cli -- --profile alice ls Family   # run the CLI;  task cli:login DEV_USER=alice
 task desktop                     # the desktop app (unoptimized web client inside); -- --profile bob for a second person
-task build:desktop               # the desktop app's release build
 task fmt / task lint             # rustfmt; clippy with warnings as errors
 task test                        # all Rust tests
-task test:s3                     # attachments in S3-compatible storage (Garage in Docker)
 task test:e2e -- -k sharing      # browser tests (chromium + chromedriver + python3)
 task test:editor                 # the editor's DOM view in headless Chromium (wasm-bindgen-test)
-task build:clients               # the CLI's release files and packages into dist/clients (Docker, nothing published)
 task docs:serve / task docs:check   # the docs as a website (:8091); build it and check its links (hugo)
-task docs:deploy                 # check, build and publish the docs site (Cloudflare Pages, wrangler)
 task docs:shots                  # the user guide's screenshots, from a demo of their own (chromium)
 task ci                          # exactly what CI runs: ci:check (incl. audit) + ci:image + ci:clients
-task release                     # from main: CI's checks, tag the next version (semrel), then at once: images → CLI and app → COPR; macOS files; docs site
 ```
 
-Without go-task, see the plain commands in the [Taskfile](Taskfile.yml) or
-[docs/development.md](docs/development.md).
+Every other task (load test, S3 test, release builds, `task release`, …):
+`task --list`. Without go-task, see the plain commands in the
+[Taskfile](Taskfile.yml) or [docs/development.md](docs/development.md).
 
 ## Before you call a change done
 

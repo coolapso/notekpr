@@ -2,29 +2,8 @@
 
 ## Layout
 
-```
-crates/core     shared crypto, keys, CRDT model, protocol, engine, markdown, search
-crates/sync     client sync engine both clients use (outbox, refusals, snapshots, membership log)
-crates/server   sync server (axum + SQLite)            → notekpr-server
-crates/editor   live-preview Markdown editor (model + DOM view), used by crates/web
-crates/mhchem   mhchem's \ce{…} and \pu{…} as TeX (a port of mhchemParser, Apache-2.0)
-crates/diagram  Mermaid diagrams as SVG (merman), a wasm module the app loads when needed
-crates/web      browser client (Leptos → wasm32)       → dist/web
-crates/notion   Notion's HTML exports as notes, for both clients' imports
-crates/cli      the CLI, Markdown mirror, gateway      → notekpr
-crates/desktop  the desktop app (Tauri 2 around crates/web) → notekpr-desktop
-crates/load     load test runner (task load)           → notekpr-load
-crates/load-events  what the load runner streams to its live view
-crates/load-ui  the load test's live view (wasm32)     → dist/load
-scripts/        build-web.sh, build-load-ui.sh, demo.py (task demo), logo.py (the logo), emoji.py (the emoji table),
-                check-docs.py + docs-theme.sh (the docs site), licenses.py (third-party notices, task licenses)
-tests/e2e       browser end-to-end tests (Python stdlib + chromedriver)
-fuzz/           fuzz targets, a separate workspace (fuzz/run.sh, task fuzz)
-vendor/yrs      yrs 0.28 with fixes, via [patch.crates-io] (see its NOTEKPR.md)
-deploy/         Kubernetes, Dex (dev OIDC), examples/ (optional reverse proxies)
-docs/           architecture, protocol, security, operations, agents, CLI;
-                assets/ (the logo and icon); site/ (the docs as a website, Hugo → dist/docs)
-```
+What each crate and folder of the repository holds, and the rules for
+changing them, are in [AGENTS.md](../AGENTS.md#layout).
 
 ## Development dependencies
 

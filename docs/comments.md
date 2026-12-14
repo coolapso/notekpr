@@ -286,7 +286,7 @@ device's screen, like any app's notifications.
 1. core: records, folding, record signatures, re-encryption for sharing —
    unit tests.
 2. server: migrations, creating, access, the vault setting, key and snapshot
-   rules — `crates/server/tests/api.rs` (viewers can comment unless turned
+   rules — `crates/server/tests/comments.rs` (viewers can comment unless turned
    off, can't edit notes; share recipients; refused snapshots; purge).
 3. engine and sync: comment objects in `VaultReplica`, author checks, outbox —
    unit and property tests in `crates/sync`.

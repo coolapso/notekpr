@@ -5,7 +5,7 @@ each. Criteria 1–18 are those the first release had to meet; the others
 came with the features they cover. Each criterion's tests are listed under
 it, by the suite they are in:
 
-- **S** = `cargo test -p notekpr-server` (`crates/server/tests/api.rs`)
+- **S** = `cargo test -p notekpr-server` (`crates/server/tests/`)
 - **C** = `cargo test -p notekpr-core`
 - **E** = browser suite `tests/e2e/run.sh`
 - **L** = CLI tests `cargo test -p notekpr-cli` (`crates/cli/tests`)

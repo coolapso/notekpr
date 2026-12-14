@@ -139,7 +139,7 @@ crates/server   axum + SQLite (its AGENTS.md: rules): routes/ (REST) · ws · sy
 crates/editor   the live-preview Markdown editor (its AGENTS.md: rules). Pure model, native tests:
                 text, change, state (EditorState, Transaction), decorations, syntax, commands,
                 vim; code, html, math (+ crates/mhchem), diagram, callout, color. DOM view: view/
-crates/draw     drawings, Excalidraw-compatible (native + wasm32): scene, file, restore, obsidian,
+crates/draw     drawings (native + wasm32): scene, file, restore, obsidian,
                 library · rough/, freehand/ (the hand-drawn look) · svg, export, embed · edit/
                 (the editor's logic). Largely ports (PORTED.md) that follow upstream step for
                 step so drawings come out number for number the same: keep them shaped like
@@ -232,8 +232,8 @@ Every other task (load test, S3 test, release builds, `task release`, …):
   editor.
 - New behaviour has a test at the right level:
   - crypto, formats, CRDT, Markdown → unit tests in `crates/core`
-  - API, authorization, sync rules → `crates/server/tests/api.rs` (real
-    client-side crypto against an in-process server)
+  - API, authorization, sync rules → `crates/server/tests/`, one file per
+    topic (real client-side crypto against an in-process server)
   - outbox, refusals, snapshots, membership-log rules → unit and property
     tests in `crates/sync` (`src/tests.rs`, `tests/properties.rs`)
   - CLI, mirror, gateway → `crates/cli/tests/`

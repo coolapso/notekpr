@@ -1,5 +1,9 @@
+use super::replica::MAX_DEFERRED;
 use super::*;
-use crate::doc::EntryKind;
+use crate::crypto::Purpose;
+use crate::doc::{EntryKind, NoteDoc};
+use crate::keys::{self, RecoveryKey, VaultKey};
+use crate::protocol::*;
 
 #[test]
 fn a_shared_notes_icon_reaches_its_recipients() {

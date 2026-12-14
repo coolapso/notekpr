@@ -338,7 +338,10 @@ their crate's AGENTS.md (see "Crates with rules of their own" above).
   (`packaging/Dockerfile`; tools pinned there with their checksums). Its
   Rust builder expects binaries in `target/<target>/release`, so don't set
   `CARGO_TARGET_DIR` for it: `packaging/run.sh` mounts `target-release/target`
-  there instead. Packaging changes → `task ci:clients`.
+  there instead. Packaging changes → `task ci:clients`, from the main
+  checkout: in a worktree the container can't read git (its `.git` points
+  outside what is mounted), so the version comes out as "none" and the
+  desktop app's build refuses it.
 
 ## Git
 

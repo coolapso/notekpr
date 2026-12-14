@@ -215,6 +215,10 @@ deploy/         Kubernetes manifests, Dex (dev OIDC), examples/ (optional revers
                 .goreleaser.yaml
 ```
 
+Searches (ripgrep and tools built on it) skip what `.ignore` lists: the
+third-party notices, `Cargo.lock` files, the emoji table and `vendor/`;
+`rg --no-ignore` (or `rg -uu`) reaches them, e.g. `vendor/yrs`.
+
 ## Commands
 
 Requires Rust ≥ 1.95 (1.94 without the web client's diagram module) with

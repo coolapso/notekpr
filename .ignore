@@ -1,0 +1,17 @@
+# Read by ripgrep and the search tools built on it (not by git): generated,
+# vendored or copied text that only clutters searches. `rg --no-ignore`
+# (or `rg -uu`) still reaches it.
+
+# Third-party notices, written by scripts/licenses.py, and the licence texts it copies
+/docs/licenses.md
+/crates/web/static/licenses.html
+/scripts/licenses/
+
+# Lock files
+Cargo.lock
+
+# The emoji table, written by scripts/emoji.py
+/crates/web/src/emoji/table.rs
+
+# Vendored crates (yrs with notekpr's fixes: vendor/yrs/NOTEKPR.md)
+/vendor/

@@ -505,8 +505,8 @@ named after the app's identifier, which is the window's app id too (desktops
 match them); its icons are `crates/desktop/icons` and the favicon. It is pushed with the
 SSH key your own ssh uses for `aur.archlinux.org` (`AUR_KEY_FILE` to choose
 another), in CI (`$CI` set) with the `aur` secret in Infisical; the key's
-contents in `AUR_KEY` take precedence over both. The key must have no
-passphrase.
+contents in `AUR_KEY` take precedence over both
+(`scripts/release-clients.sh`). The key must have no passphrase.
 
 GoReleaser has no pipe for Windows installers (the paid one does): each
 Windows build's hook runs `makensis` on its script in `packaging/windows`

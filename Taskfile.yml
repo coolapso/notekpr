@@ -839,6 +839,11 @@ tasks:
         msg: "wrangler is missing, which publishes the docs site (Arch: wrangler)"
       - sh: 'test -n "${CLOUDFLARE_API_TOKEN:-}" || wrangler whoami 2>/dev/null | grep -q "You are logged in"'
         msg: "wrangler isn't signed in, so the docs site couldn't be published: wrangler login (or CLOUDFLARE_API_TOKEN in the environment)"
+      # The images are pushed with GHCR's password from Infisical
+      # (docker:login): checked now, since publishing can't ask for a
+      # sign-in. No input, so that signed out it fails at once.
+      - sh: 'test -n "${GHCR_PASSWORD:-}" || infisical secrets get --plain --silent --domain="https://eu.infisical.com" --projectId {{.CI_INFISICAL_PROJECT_ID}} --env ci ghcr </dev/null >/dev/null 2>&1'
+        msg: "Infisical isn't signed in (or its CLI is missing), which pushing the images needs (docker:login: GHCR's password): infisical login"
     cmds:
       # Nothing is released unless the code passes its tests on Linux and
       # on macOS: a release with broken macOS files would need another to
@@ -898,6 +903,11 @@ tasks:
     preconditions:
       - sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD
         msg: "HEAD has no release tag: task release publishes a release"
+      # The images are pushed with GHCR's password from Infisical
+      # (docker:login): checked now, since publishing can't ask for a
+      # sign-in. No input, so that signed out it fails at once.
+      - sh: 'test -n "${GHCR_PASSWORD:-}" || infisical secrets get --plain --silent --domain="https://eu.infisical.com" --projectId {{.CI_INFISICAL_PROJECT_ID}} --env ci ghcr </dev/null >/dev/null 2>&1'
+        msg: "Infisical isn't signed in (or its CLI is missing), which pushing the images needs (docker:login: GHCR's password): infisical login"
     cmds:
       - scripts/release-publish.sh
 

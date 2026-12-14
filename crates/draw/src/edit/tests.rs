@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::bounds;
 
 /// Repeatable ids, seeds and time.
 struct Seq(u32);

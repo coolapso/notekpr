@@ -324,13 +324,6 @@ async fn exports_carry_comments_that_imports_leave_out() {
     assert_eq!(paths, ["Projects/Plan.md", "Quiet.md"]);
 }
 
-async fn run(srv: &TestServer, who: &str, args: &[&str]) -> anyhow::Result<()> {
-    use clap::Parser;
-    let mut argv = vec!["notekpr", "-q", "--profile", who];
-    argv.extend_from_slice(args);
-    notekpr_cli::commands::run_in(notekpr_cli::cli::Cli::try_parse_from(argv)?, srv.dirs(who)).await
-}
-
 fn picture() -> Picture {
     Picture::new(
         "image/png",

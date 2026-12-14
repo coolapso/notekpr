@@ -4,7 +4,7 @@
 
 use std::future::Future;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -77,6 +77,19 @@ impl TestServer {
     pub fn path(&self, p: &str) -> PathBuf {
         self.dir.path().join(p)
     }
+}
+
+/// Run a command line for the test client `who` (its own config/data dirs).
+pub async fn run(srv: &TestServer, who: &str, args: &[&str]) -> anyhow::Result<()> {
+    use clap::Parser;
+    let mut argv = vec!["notekpr", "-q", "--profile", who];
+    argv.extend_from_slice(args);
+    notekpr_cli::commands::run_in(notekpr_cli::cli::Cli::try_parse_from(argv)?, srv.dirs(who)).await
+}
+
+pub fn write(p: &Path, s: &str) {
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, s).unwrap();
 }
 
 /// Dev-login `name` into profile `name` (first login creates the account).

@@ -5,17 +5,9 @@
 use std::path::Path;
 
 use crate::common::*;
-use clap::Parser;
-use notekpr_cli::cli::Cli;
 use notekpr_cli::profile::ProfileStore;
-use notekpr_cli::{commands, manage, ops};
+use notekpr_cli::{manage, ops};
 use notekpr_core::protocol::Role;
-
-async fn run(srv: &TestServer, who: &str, args: &[&str]) -> anyhow::Result<()> {
-    let mut argv = vec!["notekpr", "-q", "--profile", who];
-    argv.extend_from_slice(args);
-    commands::run_in(Cli::try_parse_from(argv)?, srv.dirs(who)).await
-}
 
 /// `setup` for `who` on the test server, with these options.
 async fn setup(srv: &TestServer, who: &str, args: &[&str]) -> anyhow::Result<()> {
@@ -29,11 +21,6 @@ async fn setup(srv: &TestServer, who: &str, args: &[&str]) -> anyhow::Result<()>
     ];
     argv.extend_from_slice(args);
     run(srv, who, &argv).await
-}
-
-fn write(p: &Path, s: &str) {
-    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    std::fs::write(p, s).unwrap();
 }
 
 /// The files below `dir` with their content, the vault's marker left out.

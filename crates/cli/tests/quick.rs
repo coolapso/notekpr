@@ -3,9 +3,6 @@
 //! notes leave it by moving to a vault (`--move`, `mv --to-vault`).
 
 use crate::common::*;
-use clap::Parser;
-use notekpr_cli::cli::Cli;
-use notekpr_cli::commands;
 use notekpr_cli::hub::Hub;
 use notekpr_cli::ops;
 use notekpr_cli::vault::Vault;
@@ -13,12 +10,6 @@ use notekpr_core::engine::{self, VaultMeta, VaultReplica};
 use notekpr_core::protocol::{
     DEFAULT_QUICK_NOTES_PER_USER, InstanceSettingsUpdate, Limit, VaultInfo, VaultKind,
 };
-
-async fn run(srv: &TestServer, who: &str, args: &[&str]) -> anyhow::Result<()> {
-    let mut argv = vec!["notekpr", "-q", "--profile", who];
-    argv.extend_from_slice(args);
-    commands::run_in(Cli::try_parse_from(argv)?, srv.dirs(who)).await
-}
 
 /// The quick notes as (name, text), newest first.
 async fn quick_notes(h: &Hub) -> Vec<(String, String)> {

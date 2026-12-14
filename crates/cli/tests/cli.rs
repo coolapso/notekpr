@@ -4,17 +4,9 @@
 use crate::common::*;
 use clap::Parser;
 use notekpr_cli::cli::Cli;
-use notekpr_cli::commands;
 use notekpr_cli::profile::ProfileStore;
 use notekpr_cli::ui;
 use notekpr_core::doc::Picture;
-
-/// Run a command line for the test client `who` (its own config/data dirs).
-async fn run(srv: &TestServer, who: &str, args: &[&str]) -> anyhow::Result<()> {
-    let mut argv = vec!["notekpr", "-q", "--profile", who];
-    argv.extend_from_slice(args);
-    commands::run_in(Cli::try_parse_from(argv)?, srv.dirs(who)).await
-}
 
 /// `who` accepts every invitation to them, with `notekpr invitations
 /// accept`, and `owner`'s `notekpr invitations list` adds them.

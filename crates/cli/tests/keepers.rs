@@ -18,11 +18,6 @@ async fn refused(hub: std::sync::Arc<notekpr_cli::hub::Hub>, root: &Path) -> Str
     }
 }
 
-fn write(p: &Path, s: &str) {
-    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    std::fs::write(p, s).unwrap();
-}
-
 /// Two people — in settings neither knows of, as with a copy of the app
 /// that has folders of its own — on one folder: the second never starts
 /// there, while the first runs or after it stopped, until told to take it

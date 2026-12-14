@@ -4,19 +4,10 @@
 //! trash; a drawing, replacing its original. Single notes: `quick.rs`.
 
 use crate::common::*;
-use clap::Parser;
-use notekpr_cli::cli::Cli;
-use notekpr_cli::commands;
 use notekpr_cli::hub::Hub;
 use notekpr_cli::ops;
 use notekpr_core::doc::{EntryKind, Picture};
 use notekpr_core::protocol::{InstanceSettingsUpdate, Limit};
-
-async fn run(srv: &TestServer, who: &str, args: &[&str]) -> anyhow::Result<()> {
-    let mut argv = vec!["notekpr", "-q", "--profile", who];
-    argv.extend_from_slice(args);
-    commands::run_in(Cli::try_parse_from(argv)?, srv.dirs(who)).await
-}
 
 async fn file(h: &Hub, vault: &str, path: &str) -> Option<Vec<u8>> {
     let v = h.resolve(vault).await.unwrap();

@@ -16,8 +16,7 @@ fn read(p: &Path) -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mirror_syncs_both_ways_and_merges_external_edits() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Shared").await.unwrap();
     let alice_hub = hub(&alice).await;
@@ -201,8 +200,7 @@ async fn mirror_syncs_both_ways_and_merges_external_edits() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_offline_creation_gives_two_files_not_a_lost_note() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Ideas").await.unwrap();
     let alice_hub = hub(&alice).await;
@@ -289,10 +287,7 @@ async fn shared_mirror(
 async fn one_bad_file_does_not_stop_the_mirror() {
     use notekpr_core::doc::EntryKind;
     use notekpr_core::protocol::INDEX_OBJECT_ID;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Long").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, _alice, h) = start_alice_with_vault("Long").await;
     let v = h.resolve("Long").await.unwrap();
     let vid = v.lock().await.id().to_string();
     ops::put_document(&h, &vid, "Good.md", "good\n", None)
@@ -381,10 +376,7 @@ async fn a_file_edited_here_while_trashed_elsewhere_is_kept() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_replaced_by_a_symlink_is_not_trashed() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Links").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, _alice, h) = start_alice_with_vault("Links").await;
     let vid = h
         .resolve("Links")
         .await
@@ -433,10 +425,7 @@ async fn note_count(h: &notekpr_cli::hub::Hub, vid: &str) -> usize {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_vanished_folder_or_mass_deletion_is_held_not_trashed() {
     use notekpr_cli::mirror::MirrorOptions;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Many").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, _alice, h) = start_alice_with_vault("Many").await;
     let vid = h
         .resolve("Many")
         .await
@@ -580,10 +569,7 @@ async fn reverting_a_file_to_an_older_version_is_synced() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn leftover_files_are_not_imported_into_a_new_vault_with_the_same_name() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Diary").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, alice, h) = start_alice_with_vault("Diary").await;
     let old = h.resolve("Diary").await.unwrap();
     let old_id = old.lock().await.id().to_string();
     ops::put_document(&h, &old_id, "Secret.md", "old vault\n", None)
@@ -641,8 +627,7 @@ async fn leftover_files_are_not_imported_into_a_new_vault_with_the_same_name() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn case_insensitive_file_systems_keep_case_variants_apart() {
     use notekpr_cli::mirror::MirrorOptions;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     manage::create_vault(&alice, "Notes").await.unwrap();
     manage::create_vault(&alice, "notes").await.unwrap();
     let h = hub(&alice).await;
@@ -719,10 +704,7 @@ async fn case_insensitive_file_systems_keep_case_variants_apart() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn server_limits_are_remembered_and_enforced_offline() {
     use notekpr_cli::profile::{ProfileStore, ServerLimits};
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Files").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, _alice, h) = start_alice_with_vault("Files").await;
     let vid = h
         .resolve("Files")
         .await
@@ -776,10 +758,7 @@ async fn server_limits_are_remembered_and_enforced_offline() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_named_with_separate_accent_marks_is_the_same_note() {
     use notekpr_cli::mirror::MirrorOptions;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Notes").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, _alice, h) = start_alice_with_vault("Notes").await;
     let vid = h
         .resolve("Notes")
         .await
@@ -824,8 +803,7 @@ async fn a_file_named_with_separate_accent_marks_is_the_same_note() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_note_renamed_in_the_folder_is_renamed_for_whom_it_is_shared_with() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let carol = login(&srv, "carol").await;
     manage::create_vault(&alice, "Home").await.unwrap();
     let ah = hub(&alice).await;
@@ -856,8 +834,7 @@ async fn a_note_renamed_in_the_folder_is_renamed_for_whom_it_is_shared_with() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn quick_notes_are_a_flat_folder_that_deletes_for_good() {
     use notekpr_core::protocol::{InstanceSettingsUpdate, Limit};
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     manage::create_vault(&alice, "Home").await.unwrap();
     let change = InstanceSettingsUpdate {
         quick_notes_per_user: Some(Limit::Max(6)),
@@ -923,8 +900,7 @@ async fn quick_notes_are_a_flat_folder_that_deletes_for_good() {
 /// then it waits on disk.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn quick_notes_folder_takes_files_only_for_their_notes() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let h = hub(&alice).await;
     let q = h.quick_notes().await.unwrap();
     let qid = q.lock().await.id().to_string();
@@ -959,10 +935,7 @@ async fn quick_notes_folder_takes_files_only_for_their_notes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_folder_deleted_with_what_is_in_it_goes_to_the_trash() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Work").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, _alice, h) = start_alice_with_vault("Work").await;
     let v = h.resolve("Work").await.unwrap();
     let vid = v.lock().await.id().to_string();
     for i in 0..4 {
@@ -1016,10 +989,7 @@ fn newer_kind_entry(index: &notekpr_core::doc::IndexDoc, id: &str, path: &str) -
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_deleted_folder_takes_what_a_newer_release_added_in_it_along() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Work").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, _alice, h) = start_alice_with_vault("Work").await;
     let v = h.resolve("Work").await.unwrap();
     let vid = v.lock().await.id().to_string();
     for i in 0..4 {
@@ -1061,10 +1031,7 @@ async fn drawings_are_files_merged_element_by_element() {
     use notekpr_draw::file::read_drawing;
     use notekpr_draw::restore::Ids;
     use notekpr_draw::scene::ElementType;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Art").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, _alice, h) = start_alice_with_vault("Art").await;
     let v = h.resolve("Art").await.unwrap();
     let vid = v.lock().await.id().to_string();
     let file = include_str!("../../draw/tests/fixtures/example.excalidraw");
@@ -1264,10 +1231,7 @@ fn shape<'a>(items: &'a mut [serde_json::Value], id: &str) -> &'a mut serde_json
 /// shape against what it last held.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn saved_shapes_are_a_file_merged_shape_by_shape() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Home").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, alice, h) = start_alice_with_vault("Home").await;
     let q = h.quick_notes().await.unwrap();
     let qid = q.lock().await.id().to_string();
     let root = srv.path("alice-mirror");

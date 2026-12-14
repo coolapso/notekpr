@@ -7,8 +7,7 @@ use notekpr_core::protocol::Role;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn day_words_become_dates_when_written() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Home").await.unwrap();
     let h = hub(&alice).await;

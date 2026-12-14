@@ -7,8 +7,7 @@ use notekpr_core::protocol::{InstanceSettingsUpdate, Role};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn shared_vault_reaches_running_sync_live() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Family").await.unwrap();
     let alice_hub = hub(&alice).await;
@@ -62,8 +61,7 @@ async fn shared_vault_reaches_running_sync_live() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn owners_share_a_vault_and_it_outlives_its_creator() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let carol = login(&srv, "carol").await;
     manage::create_vault(&alice, "Family").await.unwrap();
@@ -124,8 +122,7 @@ async fn dead_url() -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn offline_edits_reconcile_and_pending_queue_survives_restart() {
     use notekpr_cli::profile::ProfileStore;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Notes").await.unwrap();
     let alice_hub = hub(&alice).await;
@@ -264,8 +261,7 @@ async fn offline_edits_reconcile_and_pending_queue_survives_restart() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn revocation_rotates_keys_and_keeps_local_copy_read_only() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Team").await.unwrap();
     let alice_hub = hub(&alice).await;
@@ -315,10 +311,7 @@ async fn revocation_rotates_keys_and_keeps_local_copy_read_only() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn editing_sessions_leave_revisions() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Journal").await.unwrap();
-    let h = hub(&alice).await;
+    let (_srv, _alice, h) = start_alice_with_vault("Journal").await;
     let mut text = String::new();
     for i in 0..6 {
         text.push_str(&format!("entry {i}\n"));
@@ -342,8 +335,7 @@ async fn editing_sessions_leave_revisions() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn live_uploads_resume_after_a_reconnect_with_a_read_only_vault() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Was shared").await.unwrap();
     let alice_hub = hub(&alice).await;
@@ -382,10 +374,7 @@ async fn live_uploads_resume_after_a_reconnect_with_a_read_only_vault() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_server_error_from_a_proxy_counts_as_offline() {
     use notekpr_cli::profile::ProfileStore;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Notes").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, _alice, h) = start_alice_with_vault("Notes").await;
     ops::put_document(&h, "Notes", "A.md", "a\n", None)
         .await
         .unwrap();
@@ -573,8 +562,7 @@ async fn a_change_too_large_for_one_update_reaches_others_in_a_snapshot() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_owner_shares_a_new_vault_with_several_people_in_a_row() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let others = ["bob", "carol", "dave", "erin"];
     for o in others {
         login(&srv, o).await;
@@ -601,8 +589,7 @@ async fn an_owner_shares_a_new_vault_with_several_people_in_a_row() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn writing_into_a_note_before_it_arrived_still_merges() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Team").await.unwrap();
     let ah = hub(&alice).await;
@@ -636,8 +623,7 @@ async fn writing_into_a_note_before_it_arrived_still_merges() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_rename_from_an_older_copy_keeps_what_others_typed_meanwhile() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let carol = login(&srv, "carol").await;
     manage::create_vault(&alice, "Team").await.unwrap();
@@ -708,8 +694,7 @@ async fn a_rename_from_an_older_copy_keeps_what_others_typed_meanwhile() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn opening_a_new_vault_twice_at_once_keeps_one_copy() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let bh = hub(&bob).await;
     for round in 0..5 {
@@ -739,8 +724,7 @@ async fn opening_a_new_vault_twice_at_once_keeps_one_copy() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn typing_into_a_note_whose_key_has_not_arrived_keeps_the_text() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Team").await.unwrap();
     let ah = hub(&alice).await;
@@ -857,8 +841,7 @@ async fn unsent_edits_refused_because_their_note_is_gone_are_kept() {
 /// goes back to the trash, and its text comes back to everyone's copy.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn deleting_for_good_can_be_undone() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Home").await.unwrap();
     let ah = hub(&alice).await;
@@ -912,8 +895,7 @@ async fn deleting_for_good_can_be_undone() {
 /// vault's admins'. The owner makes someone an admin in the signed log.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_the_owner_and_admins_empty_the_trash() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Home").await.unwrap();
     let ah = hub(&alice).await;
@@ -965,8 +947,7 @@ async fn only_the_owner_and_admins_empty_the_trash() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_read_only_server_keeps_edits_until_it_accepts_them_again() {
     use notekpr_core::protocol::{InstanceSettingsUpdate, ReadOnly};
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     manage::create_vault(&alice, "Notes").await.unwrap();
     let live = live(hub(&alice).await).await;
     let v = live.hub.resolve("Notes").await.unwrap();
@@ -1019,8 +1000,7 @@ async fn a_read_only_server_keeps_edits_until_it_accepts_them_again() {
 #[tokio::test]
 async fn new_vaults_know_their_storage_limit_at_once() {
     use notekpr_core::protocol::{InstanceSettingsUpdate, Limit};
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let change = InstanceSettingsUpdate {
         storage_per_vault_mb: Some(Limit::Max(100)),
         quick_notes_storage_mb: Some(Limit::Max(20)),

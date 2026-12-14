@@ -6,8 +6,7 @@ use notekpr_core::protocol::Role;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn single_note_sharing_end_to_end() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Private").await.unwrap();
     let ah = hub(&alice).await;
@@ -138,8 +137,7 @@ async fn sharing_needs_an_exact_name_not_a_prefix() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn strangers_are_invited_by_address_and_join_once_they_accept() {
     use notekpr_cli::{invitations, manage::Shared};
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Plans").await.unwrap();
     let ah = hub(&alice).await;
@@ -207,8 +205,7 @@ async fn strangers_are_invited_by_address_and_join_once_they_accept() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_note_key_is_never_renewed_for_a_changed_account_key() {
     use notekpr_cli::profile::ProfileStore;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let _bob = login(&srv, "bob").await;
     let carol = login(&srv, "carol").await;
     manage::create_vault(&alice, "Private").await.unwrap();
@@ -252,8 +249,7 @@ async fn a_note_key_is_never_renewed_for_a_changed_account_key() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_vault_key_rotation_leaves_out_a_member_whose_key_changed() {
     use notekpr_cli::profile::ProfileStore;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let _bob = login(&srv, "bob").await;
     let carol = login(&srv, "carol").await;
     manage::create_vault(&alice, "Home").await.unwrap();
@@ -287,8 +283,7 @@ async fn a_vault_key_rotation_leaves_out_a_member_whose_key_changed() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn icons_and_new_names_reach_the_people_a_note_is_shared_with() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Home").await.unwrap();
     let ah = hub(&alice).await;
@@ -372,10 +367,7 @@ async fn icons_and_new_names_reach_the_people_a_note_is_shared_with() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn notes_and_folders_keep_the_order_they_are_put_in() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Home").await.unwrap();
-    let ah = hub(&alice).await;
+    let (_srv, alice, ah) = start_alice_with_vault("Home").await;
     for p in ["B.md", "A.md", "C.md", "Garden/Tomatoes.md"] {
         ops::put_document(&ah, "Home", p, "x\n", None)
             .await

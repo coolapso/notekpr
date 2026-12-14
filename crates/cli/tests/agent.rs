@@ -29,8 +29,7 @@ async fn start_gateway(hub: Arc<Hub>, token: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn agent_gateway_is_scoped_audited_and_syncs() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     manage::create_vault(&alice, "Agent memory").await.unwrap();
     manage::create_vault(&alice, "Diary").await.unwrap();
     let alice_hub = hub(&alice).await;
@@ -505,8 +504,7 @@ async fn agent_gateway_is_scoped_audited_and_syncs() {
 /// file, and adds those of one (once each).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_gateway_reads_and_adds_saved_shapes() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (_srv, alice) = start_alice().await;
     let h = hub(&alice).await;
     let base = start_gateway(h.clone(), "t").await;
     let http = reqwest::Client::new();
@@ -638,10 +636,7 @@ async fn the_gateway_reads_and_adds_saved_shapes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn gateway_streams_change_events() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Inbox").await.unwrap();
-    let writer = hub(&alice).await;
+    let (_srv, alice, writer) = start_alice_with_vault("Inbox").await;
     let watcher = live(hub(&alice).await).await;
     let base = start_gateway(watcher.hub.clone(), "t").await;
     let mut resp = reqwest::Client::new()
@@ -673,8 +668,7 @@ async fn gateway_streams_change_events() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_rotated_secret_that_cannot_be_saved_revokes_nothing() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (_srv, alice) = start_alice().await;
     let created = manage::create_agent(&alice, "helper").await.unwrap();
     let id = created.agent.id.clone();
     let live = |agents: Vec<notekpr_core::protocol::AgentInfo>| {
@@ -713,10 +707,7 @@ async fn a_rotated_secret_that_cannot_be_saved_revokes_nothing() {
 /// sent to a `.drawing` path makes a drawing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn agents_read_and_make_drawings() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Board").await.unwrap();
-    let h = hub(&alice).await;
+    let (_srv, _alice, h) = start_alice_with_vault("Board").await;
     let base = start_gateway(h.clone(), "t").await;
     let http = reqwest::Client::new();
     let drawing = serde_json::json!({

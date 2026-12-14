@@ -49,8 +49,7 @@ async fn set_limit(srv: &TestServer, limit: Limit) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn quick_notes_need_no_vault_and_stay_flat() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
 
     // No vault needed: the quick notes are made the first time.
     run(&srv, "alice", &["quick", "Call", "the", "dentist"])
@@ -155,8 +154,7 @@ async fn quick_notes_need_no_vault_and_stay_flat() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn quick_notes_move_to_a_vault_with_their_attachments() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     run(&srv, "alice", &["vault", "create", "Home"])
         .await
         .unwrap();
@@ -286,8 +284,7 @@ async fn quick_notes_move_to_a_vault_with_their_attachments() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn quick_notes_hold_as_many_as_allowed() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     set_limit(&srv, Limit::Max(2)).await;
     run(&srv, "alice", &["quick", "one"]).await.unwrap();
     run(&srv, "alice", &["quick", "two"]).await.unwrap();
@@ -327,8 +324,7 @@ async fn quick_notes_hold_as_many_as_allowed() {
 /// quick notes are caught up and it has been unlinked for a while.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn quick_notes_keep_files_only_for_their_notes() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (_srv, alice) = start_alice().await;
     let h = hub(&alice).await;
     let made = ops::create_quick_note(&h, "Receipts: ![](scan.png) ![](keep.png)")
         .await

@@ -57,8 +57,7 @@ async fn sql(srv: &TestServer, q: &'static str, binds: &[&str]) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_member_the_owner_never_added_gets_no_keys() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let eve = login(&srv, "eve").await;
     manage::create_vault(&alice, "Family").await.unwrap();
     let ah = hub(&alice).await;
@@ -95,8 +94,7 @@ async fn a_member_the_owner_never_added_gets_no_keys() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_vault_key_the_owner_never_made_is_refused() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Family").await.unwrap();
     let ah = hub(&alice).await;
@@ -145,8 +143,7 @@ async fn a_vault_key_the_owner_never_made_is_refused() {
 /// it is never put in place, so nothing is written under it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_open_vault_never_takes_a_key_the_owner_never_made() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Family").await.unwrap();
     let ah = hub(&alice).await;
@@ -247,8 +244,7 @@ async fn a_new_device_knows_the_vault_had_a_log() {
 /// makes it exempt. Quick notes too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_vault_is_signed_from_its_start() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     manage::create_vault(&alice, "Family").await.unwrap();
     manage::create_quick_notes(&alice).await.unwrap().unwrap();
     // A server that doesn't store the requirement with the vault (or an
@@ -292,8 +288,7 @@ async fn a_new_vault_is_signed_from_its_start() {
 /// people the log has the note shared with get it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_note_recipient_the_owner_never_added_gets_no_key() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let eve = login(&srv, "eve").await;
     manage::create_vault(&alice, "Family").await.unwrap();
@@ -346,8 +341,7 @@ async fn a_note_recipient_the_owner_never_added_gets_no_key() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_rolled_back_membership_log_is_noticed() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let carol = login(&srv, "carol").await;
     manage::create_vault(&alice, "Family").await.unwrap();
@@ -376,8 +370,7 @@ async fn a_rolled_back_membership_log_is_noticed() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_older_vault_gets_a_signed_checkpoint() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let carol = login(&srv, "carol").await;
     // A vault from before the log, shared the old way: Bob is a member, and
@@ -570,8 +563,7 @@ async fn slip_in(
 async fn content_a_server_slips_in_is_refused() {
     use notekpr_core::crypto::Purpose;
     use notekpr_core::memberlog;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let vic = login(&srv, "vic").await;
     manage::create_vault(&alice, "Family").await.unwrap();
@@ -642,8 +634,7 @@ async fn content_a_server_slips_in_is_refused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_note_key_counts_only_from_an_owner_the_log_shows() {
     use notekpr_core::memberlog;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let rita = login(&srv, "rita").await;
     let eve = login(&srv, "eve").await;
@@ -743,8 +734,7 @@ async fn a_note_key_counts_only_from_an_owner_the_log_shows() {
 /// it (their app takes a key only from an owner).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_note_key_from_an_owner_since_demoted_is_signed_again() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let rita = login(&srv, "rita").await;
     manage::create_vault(&alice, "Family").await.unwrap();
@@ -794,8 +784,7 @@ async fn a_note_key_from_an_owner_since_demoted_is_signed_again() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_note_key_the_owner_never_gave_is_refused() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let rita = login(&srv, "rita").await;
     manage::create_vault(&alice, "Family").await.unwrap();
     let ah = hub(&alice).await;
@@ -865,8 +854,7 @@ async fn a_note_key_the_owner_never_gave_is_refused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_older_settings_copy_is_never_saved_again_without_whom_we_trust() {
     use serde_json::{Map, Value, json};
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let pin = |who: &'static str, fp: &'static str| {
         move |p: &mut Map<String, Value>| {
             let mut pins = p.get("pins").cloned().unwrap_or_else(|| json!({}));

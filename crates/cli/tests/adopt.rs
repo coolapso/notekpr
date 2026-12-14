@@ -6,9 +6,9 @@
 use crate::common::*;
 use notekpr_cli::account::{self, Adopt};
 use notekpr_cli::api::{Api, Credentials};
+use notekpr_cli::ops;
 use notekpr_cli::secrets::SecretStore;
 use notekpr_cli::session::Session;
-use notekpr_cli::{manage, ops};
 use notekpr_core::protocol::BindDeviceRequest;
 use zeroize::Zeroizing;
 
@@ -51,10 +51,7 @@ async fn bind(s: &Session) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_handed_over_device_syncs_as_the_same_device() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Notes").await.unwrap();
-    let alice_hub = hub(&alice).await;
+    let (srv, alice, alice_hub) = start_alice_with_vault("Notes").await;
     let vid = alice_hub
         .resolve("Notes")
         .await
@@ -104,8 +101,7 @@ async fn a_handed_over_device_syncs_as_the_same_device() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_hand_over_that_doesnt_add_up_is_refused() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     bind(&alice).await;
     bind(&bob).await;

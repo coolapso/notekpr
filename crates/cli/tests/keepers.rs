@@ -64,8 +64,7 @@ async fn two_never_keep_one_folder() {
 /// more.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_sync_never_reaches_into_another_s_folder() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     manage::create_vault(&alice, "Mine").await.unwrap();
     let root = srv.path("Notes");
     let alice_hub = hub(&alice).await;
@@ -103,8 +102,7 @@ async fn a_sync_never_reaches_into_another_s_folder() {
 /// folder: nothing of another's Markdown folder is read or written.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn nothing_in_another_s_folder_is_read_or_written() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     manage::create_vault(&alice, "Mine").await.unwrap();
     let root = srv.path("Notes");
     let alice_hub = hub(&alice).await;
@@ -142,8 +140,7 @@ async fn nothing_in_another_s_folder_is_read_or_written() {
 /// made there): not the one taken, so nothing in it is touched.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_folder_made_in_place_of_the_one_kept_is_left_alone() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     manage::create_vault(&alice, "Mine").await.unwrap();
     let root = srv.path("Notes");
     let alice_hub = hub(&alice).await;

@@ -5,10 +5,7 @@ use notekpr_cli::{manage, ops, recover};
 
 #[tokio::test]
 async fn an_encrypted_export_decrypts_into_plain_files() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Family").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, alice, h) = start_alice_with_vault("Family").await;
     ops::put_document(&h, "Family", "Plans/Trip.md", "Pack sunscreen ☀\n", None)
         .await
         .unwrap();
@@ -75,8 +72,7 @@ async fn an_export_with_keys_sealed_to_kem_keys_recovers() {
         EXPORT_FORMAT_PQ, OwnKeyEnvelope, OwnKeysRequest, VaultKeysResponse,
     };
 
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let v = manage::create_vault(&alice, "Family").await.unwrap();
     let vid = v.replica.id.clone();
     let h = hub(&alice).await;
@@ -368,8 +364,7 @@ async fn a_recovery_checks_what_the_apps_check() {
     use notekpr_core::memberlog;
     use notekpr_core::protocol::*;
     use notekpr_core::recover::{RecoveredVault, SHARED_DIR, UNCHECKED, decrypt_export};
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let eve = login(&srv, "eve").await;
     manage::create_vault(&alice, "Family").await.unwrap();

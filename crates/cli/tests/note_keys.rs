@@ -25,8 +25,7 @@ fn note_epoch(k: &VaultKeysResponse, oid: &str) -> Option<u32> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_note_is_never_under_the_vault_key_and_sharing_starts_a_fresh_key() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Private").await.unwrap();
     let ah = hub(&alice).await;
@@ -101,8 +100,7 @@ async fn a_new_note_is_never_under_the_vault_key_and_sharing_starts_a_fresh_key(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn removing_a_member_renews_every_notes_key() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let carol = login(&srv, "carol").await;
     manage::create_vault(&alice, "Team").await.unwrap();
@@ -162,8 +160,7 @@ async fn removing_a_member_renews_every_notes_key() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_older_note_moves_to_its_own_key_at_its_next_snapshot() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Old").await.unwrap();
     let ah = hub(&alice).await;
@@ -216,8 +213,7 @@ async fn an_older_note_moves_to_its_own_key_at_its_next_snapshot() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn keys_someone_who_left_knows_are_renewed_by_the_owners_sync() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let carol = login(&srv, "carol").await;
     manage::create_vault(&alice, "Team").await.unwrap();

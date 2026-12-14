@@ -92,6 +92,23 @@ pub fn write(p: &Path, s: &str) {
     std::fs::write(p, s).unwrap();
 }
 
+/// A server with alice signed in: how most tests start.
+pub async fn start_alice() -> (TestServer, Arc<Session>) {
+    let srv = start().await;
+    let alice = login(&srv, "alice").await;
+    (srv, alice)
+}
+
+/// [`start_alice`], and a vault of hers named `vault`, with her [`hub`].
+pub async fn start_alice_with_vault(vault: &str) -> (TestServer, Arc<Session>, Arc<Hub>) {
+    let (srv, alice) = start_alice().await;
+    notekpr_cli::manage::create_vault(&alice, vault)
+        .await
+        .unwrap();
+    let h = hub(&alice).await;
+    (srv, alice, h)
+}
+
 /// Dev-login `name` into profile `name` (first login creates the account).
 pub async fn login(srv: &TestServer, name: &str) -> Arc<Session> {
     login_profile(srv, name, name).await

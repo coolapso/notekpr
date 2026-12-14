@@ -5,7 +5,7 @@
 use crate::common::*;
 use clap::Parser;
 use notekpr_cli::cli::Cli;
-use notekpr_cli::{commands, manage, ops, public};
+use notekpr_cli::{commands, ops, public};
 use notekpr_core::protocol::{PublicCopyResponse, Role};
 use notekpr_core::public::{PublicNote, Reader, parse_address};
 
@@ -37,10 +37,7 @@ async fn read(srv: &TestServer, address: &str) -> Option<(Reader, PublicNote)> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_note_published_from_the_cli_follows_its_changes() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Garden").await.unwrap();
-    let ah = hub(&alice).await;
+    let (srv, alice, ah) = start_alice_with_vault("Garden").await;
     ops::put_attachment(
         &ah,
         "Garden",
@@ -133,10 +130,7 @@ async fn a_note_published_from_the_cli_follows_its_changes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_one_shot_command_updates_the_page_before_it_ends() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Notes").await.unwrap();
-    let ah = hub(&alice).await;
+    let (srv, alice, ah) = start_alice_with_vault("Notes").await;
     ops::put_document(&ah, "Notes", "Plan.md", "first\n", None)
         .await
         .unwrap();
@@ -169,10 +163,7 @@ async fn a_one_shot_command_updates_the_page_before_it_ends() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_link_turned_off_is_never_used_again_whatever_the_server_says() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Notes").await.unwrap();
-    let ah = hub(&alice).await;
+    let (srv, alice, ah) = start_alice_with_vault("Notes").await;
     ops::put_document(&ah, "Notes", "Plan.md", "first\n", None)
         .await
         .unwrap();

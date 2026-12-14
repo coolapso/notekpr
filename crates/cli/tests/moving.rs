@@ -18,8 +18,7 @@ async fn file(h: &Hub, vault: &str, path: &str) -> Option<Vec<u8>> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_folder_moves_to_another_vault_with_everything_in_it() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     for v in ["Home", "Work"] {
         run(&srv, "alice", &["vault", "create", v]).await.unwrap();
     }
@@ -249,8 +248,7 @@ async fn a_drawing_moves_only_to_a_vault_with_room() {
 /// shows the copies.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_drawing_moves_with_its_pictures() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     notekpr_cli::manage::create_vault(&alice, "Home")
         .await
         .unwrap();
@@ -308,8 +306,7 @@ async fn a_drawing_moves_with_its_pictures() {
 /// person's editor moved a file) take nothing along.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_note_moves_with_the_attachments_only_it_uses() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     run(&srv, "alice", &["vault", "create", "Home"])
         .await
         .unwrap();

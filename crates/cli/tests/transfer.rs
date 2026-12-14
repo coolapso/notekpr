@@ -37,8 +37,7 @@ async fn snapshot(hub: &Hub, vault: &str) -> BTreeMap<String, Vec<u8>> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn export_import_round_trip_preserves_paths_and_content() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     manage::create_vault(&alice, "Source").await.unwrap();
     manage::create_vault(&alice, "From dir").await.unwrap();
     manage::create_vault(&alice, "From zip").await.unwrap();
@@ -184,10 +183,7 @@ async fn export_import_round_trip_preserves_paths_and_content() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn import_skip_existing_and_dry_run_change_nothing_they_should_not() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Notes").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, _alice, h) = start_alice_with_vault("Notes").await;
     ops::put_document(&h, "Notes", "README.md", "mine\n", None)
         .await
         .unwrap();
@@ -233,10 +229,7 @@ async fn import_skip_existing_and_dry_run_change_nothing_they_should_not() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn exports_are_private_and_never_left_half_written() {
     use std::os::unix::fs::PermissionsExt;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Private").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, _alice, h) = start_alice_with_vault("Private").await;
     ops::put_document(&h, "Private", "Diary/Today.md", "secret\n", None)
         .await
         .unwrap();
@@ -267,8 +260,7 @@ async fn exports_are_private_and_never_left_half_written() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn exports_carry_comments_that_imports_leave_out() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     manage::create_vault(&alice, "Source").await.unwrap();
     manage::create_vault(&alice, "Copy").await.unwrap();
     let h = hub(&alice).await;
@@ -520,10 +512,7 @@ async fn vaults_and_quick_notes_move_to_another_server() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn writing_a_drawing_file_makes_a_drawing() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Art").await.unwrap();
-    let h = hub(&alice).await;
+    let (_srv, _alice, h) = start_alice_with_vault("Art").await;
     let file = include_str!("../../draw/tests/fixtures/obsidian.excalidraw.md");
     let out = ops::put_drawing(&h, "Art", "Plans/Board", file)
         .await
@@ -573,10 +562,7 @@ async fn writing_a_drawing_file_makes_a_drawing() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn importing_other_apps_drawings_makes_drawings() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Obsidian").await.unwrap();
-    let h = hub(&alice).await;
+    let (srv, _alice, h) = start_alice_with_vault("Obsidian").await;
     // An Obsidian vault: the plugin's drawings (one renamed: only its front
     // matter says what it is), Excalidraw's file, and a note that only has
     // the name.
@@ -614,8 +600,7 @@ async fn importing_other_apps_drawings_makes_drawings() {
 /// and an import makes it a file of that vault too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pictures_in_drawings_are_files_of_the_vault() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     manage::create_vault(&alice, "Art").await.unwrap();
     manage::create_vault(&alice, "Copy").await.unwrap();
     let h = hub(&alice).await;
@@ -695,10 +680,7 @@ async fn src_id_of(hub: &Hub, vault: &str) -> String {
 /// `ls` lists a drawing as one, with its size, not as a folder.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn drawings_are_listed_as_drawings() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
-    manage::create_vault(&alice, "Art").await.unwrap();
-    let h = hub(&alice).await;
+    let (_srv, _alice, h) = start_alice_with_vault("Art").await;
     let file =
         r#"{"type":"excalidraw","version":2,"elements":[{"id":"a","type":"ellipse","width":5}]}"#;
     ops::put_drawing(&h, "Art", "Plans/Sketch", file)

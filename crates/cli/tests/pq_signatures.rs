@@ -12,8 +12,7 @@ use crate::common::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_vault_starts_with_keys_and_people_join_with_theirs() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Family").await.unwrap();
     let h = hub(&alice).await;
@@ -56,8 +55,7 @@ async fn a_new_vault_starts_with_keys_and_people_join_with_theirs() {
 /// for them (what a server would show once it can forge Ed25519): refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_log_giving_other_keys_than_pinned_is_refused() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Family").await.unwrap();
     let h = hub(&alice).await;
@@ -90,8 +88,7 @@ async fn a_member_without_keys_is_made_an_owner_only_once_they_have_them() {
     use notekpr_core::engine::{self, KemKeys, VaultMeta};
     use zeroize::Zeroizing;
 
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     // Bob's account, made without post-quantum keys, in a profile that
     // never upgrades it.
     let s = Api::new(&srv.url, Credentials::None)
@@ -236,8 +233,7 @@ async fn a_member_without_keys_is_made_an_owner_only_once_they_have_them() {
 /// their other apps take it from.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_replaced_pin_reaches_the_synced_settings() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     manage::create_vault(&alice, "Family").await.unwrap();
     let h = hub(&alice).await;
@@ -285,8 +281,7 @@ async fn a_replaced_pin_reaches_the_synced_settings() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_shared_notes_proof_with_other_keys_than_pinned_is_refused() {
     use notekpr_cli::{note_shares, ops};
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let rita = login(&srv, "rita").await;
     manage::create_vault(&alice, "Family").await.unwrap();
     let h = hub(&alice).await;
@@ -324,8 +319,7 @@ async fn a_shared_notes_proof_with_other_keys_than_pinned_is_refused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_invitations_from_before_get_their_second_half() {
     use notekpr_cli::invitations;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     login(&srv, "bob").await;
     let v = manage::create_vault(&alice, "Family").await.unwrap();
     let vid = v.replica.id.clone();
@@ -387,8 +381,7 @@ async fn devices_and_recovery_keys_are_signed_with_both_halves() {
     use notekpr_cli::account::{self, LoginOptions};
     use notekpr_cli::api::{Api, Credentials};
     use notekpr_core::engine;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     assert!(alice.pq_published().await.unwrap());
     let recovery_key = manage::rotate_recovery(&alice).await.unwrap();
     let opts = LoginOptions {

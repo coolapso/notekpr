@@ -300,8 +300,7 @@ async fn commands_do_not_overwrite_a_running_daemons_local_copies() {
 async fn leaving_uploads_first_and_can_remove_the_mirror() {
     use notekpr_cli::manage;
     use notekpr_core::protocol::Role;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     login(&srv, "bob").await;
     for name in ["Family", "Work"] {
         manage::create_vault(&alice, name).await.unwrap();
@@ -599,8 +598,7 @@ const TINY_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\
 /// replaced by an emoji.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pictures_as_icons_on_the_command_line() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     login(&srv, "bob").await;
     run(&srv, "alice", &["vault", "create", "Home"])
         .await

@@ -174,8 +174,7 @@ async fn an_interrupted_upgrade_sends_the_key_it_saved() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn keys_go_to_kem_keys_and_pinned_ones_hold() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     // New accounts start with their keys.
     for s in [&alice, &bob] {
@@ -261,8 +260,7 @@ async fn a_folder_leaves_the_windows_device_alone() {
 /// the account key of.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pins_are_shared_and_made_only_against_checked_keys() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let carol = login(&srv, "carol").await;
     let v = notekpr_cli::manage::create_vault(&alice, "Family")
@@ -315,8 +313,7 @@ async fn pins_are_shared_and_made_only_against_checked_keys() {
 /// isn't approved: its code isn't even shown.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_device_without_a_kem_key_isnt_approved_once_they_are_used() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let s = Api::new(&srv.url, Credentials::None)
         .unwrap()
         .dev_login("alice")
@@ -348,8 +345,7 @@ async fn a_device_without_a_kem_key_isnt_approved_once_they_are_used() {
 /// with its post-quantum keys.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_retried_agent_setup_keeps_its_post_quantum_keys() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let created = notekpr_cli::manage::create_agent(&alice, "Assistant")
         .await
         .unwrap();
@@ -446,8 +442,7 @@ async fn a_refused_upgrade_is_tried_again() {
 /// connect).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_vault_left_doesnt_hold_the_upgrade_up() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     notekpr_cli::manage::create_vault(&alice, "Team")
         .await

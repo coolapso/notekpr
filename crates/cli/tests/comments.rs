@@ -7,8 +7,7 @@ use notekpr_core::protocol::Role;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn viewers_comment_and_everyone_sees_the_threads() {
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let carol = login(&srv, "carol").await;
     manage::create_vault(&alice, "Family").await.unwrap();
     let ah = hub(&alice).await;
@@ -126,8 +125,7 @@ async fn viewers_comment_and_everyone_sees_the_threads() {
 async fn a_note_is_shared_with_its_comments_unless_told_otherwise() {
     use notekpr_cli::note_shares;
     use notekpr_core::protocol::ChangesResponse;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let rita = login(&srv, "rita").await;
     let sam = login(&srv, "sam").await;
     manage::create_vault(&alice, "Home").await.unwrap();
@@ -187,8 +185,7 @@ async fn a_note_is_shared_with_its_comments_unless_told_otherwise() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn members_are_mentioned_and_read_everywhere() {
     use notekpr_cli::mentions;
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let carol = login(&srv, "carol").await;
     let _dave = login(&srv, "dave").await;
@@ -271,8 +268,7 @@ async fn members_are_mentioned_and_read_everywhere() {
 async fn people_a_note_is_shared_with_comment_from_the_cli() {
     use notekpr_cli::mentions;
     use notekpr_cli::note_shares::{self, SharedCommentAct};
-    let srv = start().await;
-    let alice = login(&srv, "alice").await;
+    let (srv, alice) = start_alice().await;
     let bob = login(&srv, "bob").await;
     let _carol = login(&srv, "carol").await;
     let rita = login(&srv, "rita").await;

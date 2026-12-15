@@ -38,9 +38,9 @@ Never the model that wrote the change. As set up now:
 | Review | Reviewer | Effort |
 |---|---|---|
 | Code, design | Codex, `gpt-6.1-sol` | `high` |
-| Cryptography (the security review) | Codex, `gpt-daybreak-blue-latest` (Daybreak Blue) | `xhigh` |
+| Cryptography (the security review) | Codex, `gpt-6-sol` with Daybreak on | `medium` |
 
-Daybreak Blue is for cryptography reviews only, never design reviews.
+Daybreak is for cryptography reviews only, never design reviews.
 
 The maintainer may name others; this table changes with them.
 
@@ -51,16 +51,19 @@ earlier one:
 
 ```sh
 command codex exec -C <repository path> \
-  -m gpt-6.1-sol -c model_reasoning_effort=high \
+  -m gpt-6.1-sol -c model_reasoning_effort=high -c daybreak=false \
   -s read-only \
   -o "${TMPDIR:-/tmp}/notekpr-code-review.md" \
   - < <brief file>
 ```
 
 A design review runs the same way. For a cryptography review, use `-m
-gpt-daybreak-blue-latest -c model_reasoning_effort=xhigh`. Name the
+gpt-6-sol -c model_reasoning_effort=medium -c daybreak=true`. Name the
 output file after the review.
 
+- `-c daybreak=…` says it each time, whatever Codex's own settings say:
+  Codex refuses a model that has no Daybreak (`gpt-6.1-sol`) while it is
+  on.
 - `command` skips a shell alias that adds flags, such as one that changes
   the sandbox. `-s read-only` lets the reviewer read files and run
   commands, but not change anything.

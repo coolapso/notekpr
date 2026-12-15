@@ -55,7 +55,7 @@ names have no version):
 |---|---|
 | Windows 10, 11 | the release's installer, [`notekpr-desktop_windows_amd64_setup.exe`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_windows_amd64_setup.exe) (x64; Windows 11 on ARM runs it too): for you only, without administrator rights ([below](#on-windows)) |
 | macOS 14 or newer, on Apple Silicon (M1 and newer) | the release's disk image, [`notekpr-desktop_darwin_arm64.dmg`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_darwin_arm64.dmg): open it and drag notekpr into *Applications*. Not fully tested yet ([below](#on-macos)) |
-| Any Linux | the release's Flatpak, [`notekpr-desktop_x86_64.flatpak`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_x86_64.flatpak): `flatpak install --user ./notekpr-desktop_x86_64.flatpak` (it brings GNOME's runtime from Flathub; it doesn't update itself yet: install a newer release's the same way; [below](#the-flatpak)) |
+| Any Linux | the Flatpak (x86_64), from notekpr's own Flatpak repository: `flatpak install --user https://flatpak.notekpr.md/md.notekpr.Notekpr.flatpakref` (it adds the repository, brings GNOME's runtime from Flathub, and updates with your other Flatpaks). Or the release's file, [`notekpr-desktop_x86_64.flatpak`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_x86_64.flatpak): `flatpak install --user ./notekpr-desktop_x86_64.flatpak`, which takes its updates from the same repository ([below](#the-flatpak)) |
 | Arch | from the AUR: `notekpr-desktop-bin` |
 | Debian 12+, Ubuntu 22.04+, Mint 21+ | the release's [`notekpr-desktop_amd64.deb`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_amd64.deb) ([`notekpr-desktop_arm64.deb`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_arm64.deb) on ARM): `sudo apt install ./notekpr-desktop_amd64.deb` |
 | Fedora | from COPR: `sudo dnf copr enable coolapso/notekpr`, then `sudo dnf install notekpr-desktop`; or the release's [`notekpr-desktop_x86_64.rpm`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_x86_64.rpm) ([`notekpr-desktop_aarch64.rpm`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_aarch64.rpm) on ARM): `sudo dnf install ./notekpr-desktop_x86_64.rpm` |
@@ -130,7 +130,7 @@ Install the new version the way you installed the app (the links
 |---|---|
 | The Windows installer | run the newer release's installer: a running app quits first, and your settings stay ([above](#on-windows)) |
 | The macOS disk image | quit notekpr and drag the newer release's into *Applications* in place of the one there ([above](#on-macos)) |
-| The release's Flatpak | install the newer release's the same way: `flatpak install --user ./notekpr-desktop_x86_64.flatpak` |
+| The Flatpak | `flatpak update`, or your software centre (GNOME Software, KDE Discover), brings it. One installed from a release's file of 1.4.1 or older doesn't know the repository: install it once more, [from the repository](#install-it) |
 | The AUR, COPR | your system's updates bring it |
 | The release's `.deb` or `.rpm` | install the newer release's the same way: `sudo apt install ./notekpr-desktop_amd64.deb`, `sudo dnf install ./notekpr-desktop_x86_64.rpm` |
 | The `.tar.gz` | unpack the newer release's in place of the one you have |
@@ -402,6 +402,13 @@ sync first. With none running it does nothing. The Windows installer uses
 it before it replaces the app.
 
 ### The Flatpak
+
+It comes from notekpr's own Flatpak repository, `flatpak.notekpr.md`, not
+from Flathub: each release is there as soon as it is out, signed with the
+repository's key, which the file that adds the repository brings. `flatpak
+remotes` shows it as *notekpr*; `flatpak remote-add --user --if-not-exists
+notekpr https://flatpak.notekpr.md/notekpr.flatpakrepo` adds the repository
+alone. Only GNOME's runtime comes from Flathub.
 
 The Flatpak keeps the same things under `~/.var/app/md.notekpr.Notekpr/`
 (`config/notekpr-desktop/…`, `data/notekpr-desktop/…`), and works the same,

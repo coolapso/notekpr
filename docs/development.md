@@ -25,6 +25,7 @@ get it.
 | dbus-daemon | the desktop app's tests (`task test`: a private message bus, where the system's Flatpak services are played) | `dbus` | Debian, Ubuntu: `dbus` |
 | libayatana-appindicator | the desktop app's tray, when it runs | `libayatana-appindicator` | Debian, Ubuntu: `libayatana-appindicator3-dev` |
 | sway, WebKitWebDriver, dbus-run-session | the desktop app's browser test (`tests/e2e/desktop.py`; skipped without them) | `sway`, `webkit2gtk-4.1`, `dbus` | Debian, Ubuntu: `sway webkit2gtk-driver dbus` |
+| AWS CLI v2, gpg, ostree | publishing the desktop app's Flatpak to its repository (`task release`; its test, `task test:flatpak:repo`) | `aws-cli-v2`, `gnupg`, `ostree` | distro packages; AWS's own installer |
 | Hugo ≥ 0.168 (the standard edition is enough) | the docs site (`task docs:serve`, `task docs:check`, `task ci`) | `hugo` | a single binary from Hugo's GitHub releases |
 
 The `wasm-bindgen` CLI must match the `wasm-bindgen` crate pinned
@@ -412,8 +413,10 @@ as none waits for another:
 
 - both images for amd64 and arm64, `ghcr.io/coolapso/notekpr` and
   `ghcr.io/coolapso/notekpr-demo`, tagged `0.2.0` and `latest`; then the
-  CLI and the desktop app (below: `release:clients`); then their COPR
-  builds (`release:copr`), one after the other;
+  CLI and the desktop app (below: `release:clients`); then the desktop
+  app's Flatpak in its repository (`release:flatpak:repo`, "The Flatpak
+  repository"); then their COPR builds (`release:copr`), one after the
+  other;
 - the macOS files, on a remote Mac, or GitHub's macOS runner when
   it doesn't answer (`release:macos:dispatch`);
 - the docs site (`task docs:deploy`, see "The docs site").
@@ -424,8 +427,9 @@ tagged commit; each can run on its own. Before anything starts,
 `task release` (and `task release:publish`) checks every login the
 release needs, without asking for any (`release:logins`,
 `scripts/release-logins.sh`): GitHub, the images' registry (its password
-from Infisical, so Infisical's sign-in too), the AUR's SSH key, COPR's
-API token (it lasts 180 days) and Cloudflare's, for the docs site. One
+from Infisical, so Infisical's sign-in too), the AUR's SSH key, the Flatpak
+repository's bucket key and signing key, COPR's API token (it lasts 180
+days) and Cloudflare's, for the docs site. One
 that fails stops it there, saying how to sign in again. Without
 commits that make a release it does nothing. It doesn't push `main`: push it as
 usual. The working tree must be clean, untracked files included: GoReleaser
@@ -640,9 +644,10 @@ between releases work with each other.
 
 The desktop app is also a Flatpak, `md.notekpr.Notekpr`, built from source
 the way Flathub builds apps (with its builder and linter, and GNOME's
-runtime from Flathub), but not published there: each release carries it as
-one file, and a Flatpak repository of our own, with updates, is planned
-([#62](https://github.com/coolapso/notekpr/issues/62)). `packaging/flatpak`
+runtime from Flathub), but not published there: each release puts it in a
+Flatpak repository of our own, which installs take their updates from
+("The Flatpak repository", below), and carries it as one file too.
+`packaging/flatpak`
 holds its manifest (a template), `build.sh` (the app's build inside it)
 and `generate.py`, which
 fills the template in and writes `cargo-sources.json`: the build has no
@@ -664,18 +669,85 @@ task flatpak:deps          # once, and to update: GNOME's runtime and SDK, the R
 task build:flatpak         # this checkout as it is, as Flathub builds (flathub-build), into target-release/flatpak
 task test:flatpak          # Flathub's linter on the manifest and the build, then the app's --version
 task release:flatpak       # the Flatpak as one file for the release tagged at HEAD (release:clients does it)
+task release:flatpak:repo  # that build into the Flatpak repository (task release does it)
+task test:flatpak:repo     # publishing, installing and updating, against a local S3 server in Docker
 ```
 
 **On the GitHub Release.** `release:clients` first builds the Flatpak from
 the release's tag on GitHub (`generate.py --tag`, then `flathub-build`),
 on the branch apps are installed from (`stable`), and packs it into one
 file, `notekpr-desktop_<arch>.flatpak` (`flatpak build-bundle`, which
-names Flathub for GNOME's runtime); GoReleaser then attaches it to the
+names Flathub for GNOME's runtime, and our repository with its key for the
+app's updates); GoReleaser then attaches it to the
 release and lists it in the checksums. Not GoReleaser's own Flatpaks: they
 hold the binary only, without the tray's library, the desktop entry, the
 icons or the store page. It is made for the machine's architecture
 (x86_64): arm64's would be built under emulation for hours, so arm64
-takes the packages. The file doesn't update itself.
+takes the packages.
+
+**The Flatpak repository.** `https://flatpak.notekpr.md` is a Flatpak
+repository with one app, which `release:flatpak:repo`
+(`scripts/release-flatpak-repo.sh`) publishes each release to, after
+`release:clients` built it. It is static files: a bucket on Scaleway behind
+Scaleway's Edge Services, both made in notekpr-cloud (its
+`infrastructure/README.md`, "The Flatpak repository"; the Taskfile's
+`FLATPAK_*` name them). Publishing:
+
+1. downloads the repository as it is in the bucket (kept in
+   `target-release/flatpak-repo`, so the next time only what changed), or
+   starts one if the bucket is empty: the bucket is what counts, never the
+   copy here;
+2. adds the release's build to it, signed (nothing, if it is there
+   already), and has Flatpak write the rest: the store page software centres
+   show (AppStream), deltas from the versions before, so an update
+   downloads only what changed, and the signed summary; versions older than
+   the last three before it are pruned;
+3. uploads what never changes (`objects/`, `deltas/`), then what names
+   those files, the summary last, then deletes what was pruned: nobody is
+   told of a file that isn't there yet, or any more. Each file says how long
+   the cache may keep it (`Cache-Control`): a year for the first kind, five
+   minutes for the rest, so a release shows everywhere within five minutes
+   and nothing needs purging;
+4. writes the two files people use, at the bucket's root:
+   `notekpr.flatpakrepo` (adds the repository) and
+   `md.notekpr.Notekpr.flatpakref` (installs the app from it, naming Flathub
+   for GNOME's runtime).
+
+Run again, it uploads only what is missing. Its secrets come from the
+environment or, when not set there, from Infisical, read when it starts and
+given to that process only. They are notekpr's own, so they are in notekpr's
+project there (`NOTEKPR_INFISICAL_PROJECT_ID` in the Taskfile), environment
+`prod`, folder `/flatpak` (`scripts/flatpak-secret.sh`), not with the
+secrets every release shares:
+
+| Infisical (`prod`, `/flatpak`) | Environment | What |
+|---|---|---|
+| `SCALEWAY_ACCESS_KEY`, `SCALEWAY_SECRET_KEY` | `FLATPAK_ACCESS_KEY`, `FLATPAK_SECRET_KEY` | An API key of the IAM application `notekpr-flatpak`, which may write to that bucket only (made in Scaleway's console, as notekpr-cloud's README says) |
+| `GPG_KEY` | `FLATPAK_GPG_KEY` | The repository's signing key (GPG, private half, armoured), which `task flatpak:key` made |
+
+**The signing key.** Every commit and the summary are signed, and installs
+refuse anything that isn't signed with the key they got with the
+repository. `task flatpak:key` (`scripts/flatpak-key.sh`) made it, once: an
+RSA 4096 key with no passphrase (a release can't ask for one) and no expiry
+(an expired key would stop everyone's updates), its private half put
+straight into Infisical from a keyring in memory, its public half committed
+as `packaging/flatpak/notekpr.gpg`, which the two files above and the
+release's `.flatpak` carry. Publishing imports the private half into a
+keyring in memory (`XDG_RUNTIME_DIR`), removed when it ends, and stops if
+it isn't the key the committed public half belongs to. The key can't be
+replaced without everyone adding the repository again, which is why
+`flatpak:key` refuses to make a second one: keep Infisical's copy safe, and
+a copy of it somewhere else.
+
+`task test:flatpak:repo` (`scripts/test-flatpak-repo.sh`) runs all of it
+against a local Garage, an S3-compatible server, in Docker, with a small
+stand-in app and a key of its own: publish, add the repository and install
+from it as anyone would (into a Flatpak folder of the test's own), publish
+the same again (nothing new), publish a change from a computer without the
+copy and update to it, check what the cache is told, and that a key other
+than the published one is refused. It needs GNOME's SDK (`task
+flatpak:deps`), so `task ci` doesn't run it: run it after changing the
+script.
 
 `build:flatpak` runs Flathub's own build (`flathub-build`, in
 org.flatpak.Builder), which also fetches the store pictures from their

@@ -174,7 +174,9 @@ scripts/        build-web.sh, build-load-ui.sh · demo.py + demo-files/ · guide
                 docs:shots) · emoji.py, logo.py, social-card.html · licenses.py + licenses/
                 (third-party notices) · check-docs.py, docs-theme.sh (docs site) ·
                 release-publish.sh (task release's publishing), release-logins.sh,
-                release-clients.sh, release-copr.sh · ci-secret.sh (a secret from
+                release-clients.sh, release-copr.sh, release-flatpak-repo.sh (the
+                Flatpak repository; flatpak-key.sh: its key, once; flatpak-secret.sh:
+                its secrets; test-flatpak-repo.sh) · ci-secret.sh (a secret from
                 Infisical) · macos-dispatch.sh → macos-build.sh (macOS files on a
                 remote Mac) · test-s3.sh, clean-worktrees.sh
 docs/site       the docs as a website (docs.notekpr.md): Hugo with the Dockleaf theme, copied

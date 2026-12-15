@@ -7,6 +7,9 @@ version: "3"
 vars:
   CI_INFISICAL_PROJECT_ID: "7897aa98-f8e5-40f2-a83d-f4926cdba05b"
   CLI_INFISICAL_PROJECT_ID: "4f12d18e-e075-4a6c-ba6c-367bec3e62e7"
+  # notekpr's own Infisical project: the Flatpak repository's keys (prod,
+  # /flatpak; scripts/flatpak-secret.sh).
+  NOTEKPR_INFISICAL_PROJECT_ID: "375e7643-993d-474d-9b5c-deac9c8c39fa"
   LISTEN: 127.0.0.1:8080
   PUBLIC_URL: http://localhost:8080
   DATA_DIR: data
@@ -63,6 +66,15 @@ vars:
   # runtime-version) and the Rust extension of the freedesktop SDK under it.
   FLATPAK_GNOME: "51"
   FLATPAK_FREEDESKTOP: "26.08"
+  # The Flatpak repository the app is installed and updated from
+  # (release:flatpak:repo): where it is served, the bucket behind that
+  # (notekpr-cloud's infrastructure makes both), and the public half of the
+  # key it is signed with (flatpak:key).
+  FLATPAK_REPO_URL: https://flatpak.notekpr.md
+  FLATPAK_BUCKET: notekpr-flatpak
+  FLATPAK_S3_ENDPOINT: https://s3.fr-par.scw.cloud
+  FLATPAK_S3_REGION: fr-par
+  FLATPAK_PUBLIC_KEY: packaging/flatpak/notekpr.gpg
   # macOS lets a program open 256 files by default, too few for the tests
   # that start servers (many at once; they run on macOS too, as the desktop
   # app has the server inside); Linux allows 1024 or more. Those tests'
@@ -706,9 +718,56 @@ tasks:
         bundle="bundle/{{trimPrefix "v" .TAG}}"
         rm -rf bundle
         mkdir -p "$bundle"
-        # Installing it fetches GNOME's runtime from Flathub.
+        # Installing it fetches GNOME's runtime from Flathub, and names our
+        # repository, with its key, as where the app's updates come from.
         flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+          --repo-url={{.FLATPAK_REPO_URL}}/repo/ --gpg-keys="{{.ROOT_DIR}}/{{.FLATPAK_PUBLIC_KEY}}" \
           repo "$bundle/notekpr-desktop_$arch.flatpak" md.notekpr.Notekpr stable
+
+  release:flatpak:repo:
+    desc: "Publish the Flatpak of the release tagged at HEAD to the Flatpak repository ({{.FLATPAK_REPO_URL}})"
+    vars:
+      TAG:
+        sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null || true
+    preconditions:
+      - sh: test -n "{{.TAG}}"
+        msg: "HEAD has no release tag: the Flatpak is published for a release (task release)"
+    env:
+      NOTEKPR_INFISICAL_PROJECT_ID: "{{.NOTEKPR_INFISICAL_PROJECT_ID}}"
+      FLATPAK_APP: md.notekpr.Notekpr
+      FLATPAK_BRANCH: stable
+      FLATPAK_BUILD_REPO: target-release/flatpak-release/repo
+      FLATPAK_REPO_DIR: target-release/flatpak-repo
+      FLATPAK_REPO_URL: "{{.FLATPAK_REPO_URL}}"
+      FLATPAK_BUCKET: "{{.FLATPAK_BUCKET}}"
+      FLATPAK_S3_ENDPOINT: "{{.FLATPAK_S3_ENDPOINT}}"
+      FLATPAK_S3_REGION: "{{.FLATPAK_S3_REGION}}"
+      FLATPAK_PUBLIC_KEY: "{{.FLATPAK_PUBLIC_KEY}}"
+    cmds:
+      # release:flatpak's bundle folder is named after the version it built.
+      - cmd: test -d target-release/flatpak-release/bundle/{{trimPrefix "v" .TAG}} || task release:flatpak
+      - scripts/release-flatpak-repo.sh
+
+  test:flatpak:repo:
+    desc: "Publishing to the Flatpak repository, end to end, against a local Garage in Docker (after flatpak:deps)"
+    preconditions:
+      - sh: docker info >/dev/null 2>&1
+        msg: "Docker is needed (it runs Garage, an S3-compatible server)"
+      - sh: command -v aws
+        msg: "The AWS CLI is missing, which uploads the repository (Arch: sudo pacman -S aws-cli-v2)"
+    env:
+      FLATPAK_GNOME: "{{.FLATPAK_GNOME}}"
+    cmds:
+      - scripts/test-flatpak-repo.sh
+
+  flatpak:key:
+    desc: "Once: make the Flatpak repository's signing key (private half into Infisical, public half into {{.FLATPAK_PUBLIC_KEY}})"
+    env:
+      NOTEKPR_INFISICAL_PROJECT_ID: "{{.NOTEKPR_INFISICAL_PROJECT_ID}}"
+      FLATPAK_PUBLIC_KEY: "{{.FLATPAK_PUBLIC_KEY}}"
+      FLATPAK_REPO_URL: "{{.FLATPAK_REPO_URL}}"
+    cmds:
+      - scripts/flatpak-key.sh
 
   # ------------------------------------------------------------------ docker
 
@@ -830,6 +889,8 @@ tasks:
         msg: Set SEMREL_PLUGIN_TOKEN or GITHUB_TOKEN, or sign in with gh auth login before releasing.
       - sh: command -v flatpak
         msg: "flatpak is missing, which builds the desktop app's Flatpak for the release (Arch: sudo pacman -S flatpak; then task flatpak:deps)"
+      - sh: command -v aws && command -v gpg && command -v ostree
+        msg: "The AWS CLI, gpg or ostree is missing: they publish the Flatpak to its repository (Arch: sudo pacman -S aws-cli-v2 gnupg ostree)"
       - sh: command -v copr-cli
         msg: "copr-cli is missing, which publishes the CLI to Fedora's COPR (Arch: sudo pacman -S copr-cli; or task tools:copr)"
       # The docs site goes out with the release (docs:deploy).
@@ -897,14 +958,19 @@ tasks:
           FLAGS: ""
 
   release:logins:
-    desc: "Check every login a release needs, asking nothing: GitHub, GHCR (via Infisical), the AUR, COPR, Cloudflare"
+    desc: "Check every login a release needs, asking nothing: GitHub, GHCR (via Infisical), the AUR, the Flatpak repository, COPR, Cloudflare"
     env:
       CI_INFISICAL_PROJECT_ID: "{{.CI_INFISICAL_PROJECT_ID}}"
+      NOTEKPR_INFISICAL_PROJECT_ID: "{{.NOTEKPR_INFISICAL_PROJECT_ID}}"
+      FLATPAK_BUCKET: "{{.FLATPAK_BUCKET}}"
+      FLATPAK_S3_ENDPOINT: "{{.FLATPAK_S3_ENDPOINT}}"
+      FLATPAK_S3_REGION: "{{.FLATPAK_S3_REGION}}"
+      FLATPAK_PUBLIC_KEY: "{{.FLATPAK_PUBLIC_KEY}}"
     cmds:
       - scripts/release-logins.sh
 
   release:publish:
-    desc: "Publish the release tagged at HEAD (task release does): images, CLI and desktop app, COPR, macOS files, docs site"
+    desc: "Publish the release tagged at HEAD (task release does): images, CLI and desktop app, Flatpak repository, COPR, macOS files, docs site"
     preconditions:
       - sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD
         msg: "HEAD has no release tag: task release publishes a release"

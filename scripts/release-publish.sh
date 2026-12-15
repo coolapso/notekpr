@@ -4,8 +4,9 @@
 # none needs another:
 #   - here, one after the other: both images, then the CLI's and the desktop
 #     app's files and packages (release:clients: GoReleaser, the AUR), then
-#     their COPR builds (release:copr, from the source GoReleaser put on the
-#     release);
+#     the Flatpak repository (release:flatpak:repo, with the Flatpak
+#     release:clients built), then their COPR builds (release:copr, from the
+#     source GoReleaser put on the release);
 #   - the macOS files, built on a remote Mac, or GitHub's macOS
 #     runner when it doesn't answer (release:macos:dispatch);
 #   - the docs site (docs:deploy).
@@ -29,7 +30,7 @@ step docs:deploy &
 docs=$!
 
 todo=
-for s in "docker:push VERSION=$version" "docker:push:demo VERSION=$version" release:clients release:copr; do
+for s in "docker:push VERSION=$version" "docker:push:demo VERSION=$version" release:clients release:flatpak:repo release:copr; do
   if [ -z "$todo" ]; then
     # shellcheck disable=SC2086 # a task and its variables
     step $s && continue

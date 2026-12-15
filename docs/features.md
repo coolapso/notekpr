@@ -326,7 +326,8 @@ notes](writing.md) and [Drawings](drawings.md).
   signed in through your browser, that keeps running in the tray (closing
   the window hides it there), can start when you log in, and keeps your
   vaults as a two-way folder of Markdown files itself — no CLI needed for
-  that; a Flatpak and packages for Arch (AUR), Debian and Ubuntu (`.deb`)
+  that; a Flatpak from a repository of its own, which updates it, and
+  packages for Arch (AUR), Debian and Ubuntu (`.deb`)
   and Fedora (COPR), an installer for Windows and a disk image for macOS
   (not fully tested yet) ([desktop app](desktop.md)).
 * The desktop app's notifications: someone mentioning you shows as a

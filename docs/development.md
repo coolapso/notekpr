@@ -711,7 +711,10 @@ Scaleway's Edge Services, both made in notekpr-cloud (its
 4. writes the two files people use, at the bucket's root:
    `notekpr.flatpakrepo` (adds the repository) and
    `md.notekpr.Notekpr.flatpakref` (installs the app from it, naming Flathub
-   for GNOME's runtime).
+   for GNOME's runtime); and the front page someone sees who opens the
+   address in a browser, `packaging/flatpak/index.html` (hand-written, one
+   file, nothing loaded from elsewhere) with the signing key's fingerprint
+   filled in.
 
 Run again, it uploads only what is missing. Its secrets come from the
 environment or, when not set there, from Infisical, read when it starts and

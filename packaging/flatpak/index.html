@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>notekpr's Flatpak repository</title>
+<meta name="description" content="Install notekpr's desktop app on Linux with Flatpak, and get its updates, from the people who make it.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%235b5bd6'/%3E%3Cpath d='M32 12 50 32 32 52 14 32Z' fill='%23fff'/%3E%3Cpath d='M32 22 42 32 32 42 22 32Z' fill='%235b5bd6'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #ffffff; --bg-2: #f7f7f5; --fg: #22221f; --fg-2: #4a4a46; --muted: #6f6f69;
+  --border: #e6e6e1; --accent: #5b5bd6; --accent-ink: #4545b8; --code-bg: #f3f2ef;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17171b; --bg-2: #1e1e23; --fg: #ececea; --fg-2: #c8c8c3; --muted: #9a9aa2;
+    --border: #2d2d34; --accent: #8b8cf4; --accent-ink: #a9aaff; --code-bg: #232328;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 1.0625rem/1.6 var(--sans); -webkit-text-size-adjust: 100%;
+}
+main { max-width: 44rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+a { color: var(--accent-ink); text-underline-offset: 0.18em; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+.brand {
+  display: inline-flex; align-items: center; gap: 0.6rem;
+  font-weight: 700; font-size: 1.2rem; color: var(--fg); text-decoration: none;
+}
+.brand svg { width: 1.9rem; height: 1.9rem; }
+.kicker { font: 0.875rem var(--mono); color: var(--accent-ink); margin: 3.5rem 0 0.6rem; }
+h1 {
+  font-size: clamp(1.9rem, 1.3rem + 2.6vw, 2.7rem); line-height: 1.12;
+  letter-spacing: -0.02em; margin: 0 0 1rem; text-wrap: balance;
+}
+.lede { font-size: 1.2rem; color: var(--fg-2); margin: 0 0 2.5rem; max-width: 36rem; }
+h2 { font-size: 1.05rem; margin: 2.2rem 0 0.5rem; }
+p { margin: 0 0 0.9rem; color: var(--fg-2); }
+pre {
+  margin: 0 0 0.9rem; padding: 0.9rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--code-bg); border: 1px solid var(--border); border-radius: 10px;
+  font: 0.9rem/1.55 var(--mono); color: var(--fg);
+}
+code { font: 0.92em var(--mono); background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 5px; }
+pre code { background: none; padding: 0; font-size: 1em; }
+.key { font: 0.9rem var(--mono); color: var(--fg); overflow-wrap: anywhere; }
+footer {
+  margin-top: 3rem; padding-top: 1.25rem; border-top: 1px solid var(--border);
+  display: flex; flex-wrap: wrap; gap: 0.4rem 1.4rem; font-size: 0.95rem;
+}
+</style>
+</head>
+<body>
+<main>
+  <a class="brand" href="https://notekpr.md">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="var(--accent)"/><path d="M32 12 50 32 32 52 14 32Z" fill="var(--bg)"/><path d="M32 22 42 32 32 42 22 32Z" fill="var(--accent)"/></svg>
+    notekpr
+  </a>
+
+  <p class="kicker">## Flatpak</p>
+  <h1>notekpr's Flatpak repository</h1>
+  <p class="lede">The desktop app for Linux, installed with Flatpak and kept up to date from here, by the people who make it.</p>
+
+  <h2>Install the app</h2>
+  <pre><code>flatpak install --user https://flatpak.notekpr.md/md.notekpr.Notekpr.flatpakref</code></pre>
+  <p>That adds this repository, installs notekpr and brings GNOME's runtime from Flathub. It runs on x86_64, and shows in your applications as <em>notekpr</em>.</p>
+
+  <h2>Updates</h2>
+  <p>Each release is here as soon as it is out. It comes with your other Flatpak updates: <code>flatpak update</code>, GNOME Software or KDE Discover.</p>
+
+  <h2>Only add the repository</h2>
+  <pre><code>flatpak remote-add --user --if-not-exists notekpr https://flatpak.notekpr.md/notekpr.flatpakrepo
+flatpak install --user notekpr md.notekpr.Notekpr</code></pre>
+
+  <h2>Signed</h2>
+  <p>Everything here is signed with the repository's key, which both files above bring with them. Flatpak refuses anything that isn't. Its fingerprint:</p>
+  <p class="key">@FINGERPRINT@</p>
+
+  <footer>
+    <a href="https://notekpr.md">notekpr.md</a>
+    <a href="https://notekpr.md/download">Other systems</a>
+    <a href="https://docs.notekpr.md/tools/desktop/#the-flatpak">The desktop app's docs</a>
+    <a href="https://github.com/coolapso/notekpr">Source</a>
+  </footer>
+</main>
+</body>
+</html>

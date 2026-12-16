@@ -129,7 +129,7 @@ echo "== what the cache is told"
 cache() { aws_ s3api head-object --bucket $BUCKET --key "$1" --query CacheControl --output text; }
 object=$(aws_ s3api list-objects-v2 --bucket $BUCKET --prefix repo/objects/ --max-items 1 --query 'Contents[0].Key' --output text | head -1)
 [[ "$(cache "$object")" == *immutable* ]] || fail "an object isn't cached for good: $(cache "$object")"
-for file in repo/summary repo/summary.sig repo/config notekpr.flatpakrepo $APP.flatpakref; do
+for file in repo/summary repo/summary.sig repo/config notekpr.flatpakrepo $APP.flatpakref index.html; do
     [ "$(cache "$file")" = "public, max-age=300" ] || fail "$file isn't cached for five minutes: $(cache "$file")"
 done
 
@@ -137,6 +137,13 @@ echo "== the file that installs the app names the repository and Flathub"
 ref=$(curl -sf "$FLATPAK_REPO_URL/$APP.flatpakref")
 grep -q "^Url=$FLATPAK_REPO_URL/repo/$" <<<"$ref" || fail "the .flatpakref doesn't name the repository"
 grep -q "^RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo$" <<<"$ref" || fail "the .flatpakref doesn't name Flathub"
+
+echo "== the address itself shows the front page, with the key's fingerprint"
+page=$(curl -sf "$FLATPAK_REPO_URL/")
+fpr=$(gpg --batch --show-keys --with-colons "$dir/public.gpg" | awk -F: '$1 == "fpr" { print $10; exit }')
+grep -q "notekpr's Flatpak repository" <<<"$page" || fail "the address doesn't show the front page"
+grep -q "${fpr:0:4} ${fpr:4:4} ${fpr:8:4}" <<<"$page" || fail "the front page doesn't show the signing key's fingerprint"
+! grep -q "@FINGERPRINT@" <<<"$page" || fail "the front page's fingerprint wasn't filled in"
 
 echo "== a third version: the first one is pruned from the bucket"
 build three

@@ -46,7 +46,7 @@ screen.
 From 0.17.0 on, each release on
 [GitHub](https://github.com/coolapso/notekpr/releases) carries the app for
 Linux: as packages (amd64 and arm64) for systems with glibc 2.35 and
-WebKitGTK 4.1 or newer, and as a Flatpak (x86_64) for any Linux. From
+WebKitGTK 4.1 or newer, and as a Flatpak (x86_64 and arm64) for any Linux. From
 0.20.0 on, an installer for Windows and a disk image for macOS too. The
 links below are always the newest release's (from 0.20.0 on, the files'
 names have no version):
@@ -55,7 +55,7 @@ names have no version):
 |---|---|
 | Windows 10, 11 | the release's installer, [`notekpr-desktop_windows_amd64_setup.exe`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_windows_amd64_setup.exe) (x64; Windows 11 on ARM runs it too): for you only, without administrator rights ([below](#on-windows)) |
 | macOS 14 or newer, on Apple Silicon (M1 and newer) | with [Homebrew](https://brew.sh): `brew install --cask coolapso/tap/notekpr-desktop`. Or the release's disk image, [`notekpr-desktop_darwin_arm64.dmg`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_darwin_arm64.dmg): open it and drag notekpr into *Applications* ([below](#on-macos)) |
-| Any Linux | the Flatpak (x86_64), from notekpr's own Flatpak repository: `flatpak install --user https://flatpak.notekpr.md/md.notekpr.Notekpr.flatpakref` (it adds the repository, brings GNOME's runtime from Flathub, and updates with your other Flatpaks). Or the release's file, [`notekpr-desktop_x86_64.flatpak`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_x86_64.flatpak): `flatpak install --user ./notekpr-desktop_x86_64.flatpak`, which takes its updates from the same repository ([below](#the-flatpak)) |
+| Any Linux | the Flatpak, from notekpr's own Flatpak repository: `flatpak install --user https://flatpak.notekpr.md/md.notekpr.Notekpr.flatpakref` (it adds the repository, brings GNOME's runtime from Flathub, and updates with your other Flatpaks). Or the release's file, [`notekpr-desktop_x86_64.flatpak`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_x86_64.flatpak) ([`notekpr-desktop_aarch64.flatpak`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_aarch64.flatpak) on ARM): `flatpak install --user ./notekpr-desktop_x86_64.flatpak`, which takes its updates from the same repository ([below](#the-flatpak)) |
 | Arch | from the AUR: `notekpr-desktop-bin` |
 | Debian 12+, Ubuntu 22.04+, Mint 21+ | the release's [`notekpr-desktop_amd64.deb`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_amd64.deb) ([`notekpr-desktop_arm64.deb`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_arm64.deb) on ARM): `sudo apt install ./notekpr-desktop_amd64.deb` |
 | Fedora | from COPR: `sudo dnf copr enable coolapso/notekpr`, then `sudo dnf install notekpr-desktop`; or the release's [`notekpr-desktop_x86_64.rpm`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_x86_64.rpm) ([`notekpr-desktop_aarch64.rpm`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_aarch64.rpm) on ARM): `sudo dnf install ./notekpr-desktop_x86_64.rpm` |

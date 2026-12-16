@@ -1,6 +1,6 @@
 #!/bin/sh
 # Publish the CLI and the desktop app for the release tagged at HEAD with
-# GoReleaser (task release:clients, once the Flatpak file is made): their
+# GoReleaser (task release:clients, once the Flatpak files are made): their
 # files and packages on the GitHub Release, and the AUR packages.
 #
 # The AUR's SSH key, its contents in AUR_KEY: in CI the `aur` secret

@@ -25,6 +25,7 @@ get it.
 | dbus-daemon | the desktop app's tests (`task test`: a private message bus, where the system's Flatpak services are played) | `dbus` | Debian, Ubuntu: `dbus` |
 | libayatana-appindicator | the desktop app's tray, when it runs | `libayatana-appindicator` | Debian, Ubuntu: `libayatana-appindicator3-dev` |
 | sway, WebKitWebDriver, dbus-run-session | the desktop app's browser test (`tests/e2e/desktop.py`; skipped without them) | `sway`, `webkit2gtk-4.1`, `dbus` | Debian, Ubuntu: `sway webkit2gtk-driver dbus` |
+| flatpak, appstreamcli | packing the desktop app's Flatpak (`task release`, `task build:flatpak`) | `flatpak`, `appstream` | Debian, Ubuntu: `flatpak appstream` |
 | AWS CLI v2, gpg, ostree | publishing the desktop app's Flatpak to its repository (`task release`; its test, `task test:flatpak:repo`) | `aws-cli-v2`, `gnupg`, `ostree` | distro packages; AWS's own installer |
 | Hugo ≥ 0.168 (the standard edition is enough) | the docs site (`task docs:serve`, `task docs:check`, `task ci`) | `hugo` | a single binary from Hugo's GitHub releases |
 
@@ -348,8 +349,8 @@ crates' own files:
   releases are built with (the Dockerfiles'): `task licenses:std RUST=1.99.1`
   writes it from that Rust's `library/Cargo.lock` and crates.io (checked
   against the lock's checksums), and `task licenses:check` fails once the
-  Dockerfiles move to another Rust. (The Flatpak and COPR's builds use their
-  own Rust, a little older or newer: the same crates, as a rule.)
+  Dockerfiles move to another Rust. (COPR's builds use their own Rust, a
+  little older or newer: the same crates, as a rule.)
 
 Every build carries them: the web app as `/licenses.html`, which opens
 without signing in (Settings → Account links it as *Licences*;
@@ -358,7 +359,8 @@ the server's image as `/usr/share/notekpr/THIRD_PARTY_LICENSES.md`; the CLI's
 and the desktop app's packages as `THIRD_PARTY_LICENSES.md` next to `LICENSE`
 (in the archives, `/usr/share/doc/<package>/` in a .deb,
 `/usr/share/licenses/<package>/` in an .rpm and the AUR's,
-`/app/share/licenses/md.notekpr.Notekpr/notekpr-desktop/` in the Flatpak),
+`/app/share/licenses/md.notekpr.Notekpr/notekpr-desktop/` in the Flatpak,
+which has the tray libraries' own in `tray/` beside it),
 `THIRD_PARTY_LICENSES.txt` next to `LICENSE.txt` in the Windows installers and
 the macOS app. The docs site shows it as *Licences*, saying the release it was
 built from: the licences ask for the notices to travel with each copy, so the
@@ -473,7 +475,7 @@ task test:srpm          # and: build both source RPMs in Fedora, as COPR does, i
                         # (their source is the last commit, as GoReleaser's source archive is)
 task ci:clients         # all three, as CI runs them
 task release:publish    # publish the release tagged at HEAD (task release does it): all of what follows
-task release:clients    # the files and packages on the GitHub Release, the Flatpak file too, and the AUR's
+task release:clients    # the files and packages on the GitHub Release, the Flatpak files too, and the AUR's
 task release:copr       # the COPR builds (again: waits for those already started)
 task copr:project       # once: create the COPR project
 task build:macos        # on a Mac: the macOS files into dist/clients (a snapshot)
@@ -492,7 +494,7 @@ A release adds to the GitHub Release semrel made (its notes stay):
 | `notekpr-cli_{amd64,arm64}.deb`, `notekpr-cli_{x86_64,aarch64}.rpm` | the same as packages, installed from the file (no package repository yet) |
 | `notekpr-desktop_linux_{amd64,arm64}.tar.gz` | `notekpr-desktop` (glibc 2.35, WebKitGTK 4.1), its desktop entry and icons: what the AUR package installs |
 | `notekpr-desktop_{amd64,arm64}.deb`, `notekpr-desktop_{x86_64,aarch64}.rpm` | the app as packages, which depend on the system's WebKitGTK, the tray's library and xdg-utils |
-| `notekpr-desktop_x86_64.flatpak` | the app's Flatpak as one file (`task release:flatpak`, below) |
+| `notekpr-desktop_{x86_64,aarch64}.flatpak` | the app's Flatpak as one file (`task release:flatpak`, below) |
 | `notekpr-cli_windows_amd64_setup.exe` | the CLI's Windows installer: `notekpr.exe` for the current user, on their PATH |
 | `notekpr-desktop_windows_amd64_setup.exe` | the app's Windows installer: `notekpr-desktop.exe` for the current user, in the Start menu, with WebView2 if missing |
 | `notekpr-cli_darwin_arm64.tar.gz` | `notekpr` for macOS 14 or newer on Apple Silicon, and the completions |
@@ -668,48 +670,62 @@ between releases work with each other.
 
 ### The Flatpak
 
-The desktop app is also a Flatpak, `md.notekpr.Notekpr`, built from source
-the way Flathub builds apps (with its builder and linter, and GNOME's
-runtime from Flathub), but not published there: each release puts it in a
-Flatpak repository of our own, which installs take their updates from
-("The Flatpak repository", below), and carries it as one file too.
-`packaging/flatpak`
-holds its manifest (a template), `build.sh` (the app's build inside it)
-and `generate.py`, which
-fills the template in and writes `cargo-sources.json`: the build has no
-network, so that lists every crate the `Cargo.lock`s pin (the workspace's,
-`crates/diagram`'s and the wasm-bindgen CLI's) for flatpak-builder to fetch
-first. It builds with GNOME's runtime (WebKitGTK 4.1, GTK 3) and Flathub's
-Rust SDK extension, which has no standard library for wasm32, what the web
-client is built for: the manifest brings Rust's official one of the same
-version (`generate.py` checks it is the extension's very build), and
-`build.sh` puts it beside the extension's own for the web client's build.
-The tray's library is Flathub's shared module (`shared-modules`, at the
-commit `generate.py` names). Its page in app stores is
-`packaging/desktop/md.notekpr.Notekpr.metainfo.xml` (AppStream), with the
-pictures in `packaging/screenshots` (`task docs:shots -- --only
-store-note,store-drawing,store-graph` takes them again).
+The desktop app is also a Flatpak, `md.notekpr.Notekpr`, for x86_64 and
+arm64: each release puts it in a Flatpak repository of our own, which
+installs take their updates from ("The Flatpak repository", below), and
+carries it as one file for each architecture too. It isn't on Flathub.
+
+Nothing is compiled for it. `packaging/flatpak/build.sh` packs the programs
+the release build already made for the packages (`dist/clients`: GoReleaser's,
+built against Ubuntu 22.04's WebKitGTK and GTK, which the newer ones in
+GNOME's runtime take the place of), in seconds, with no runtime or SDK
+installed:
+
+- the app, its desktop entry, its icons and the licences;
+- the tray's library, which GNOME's runtime lacks: Ubuntu 22.04's own
+  packages, unchanged, with the libraries they need and their licences
+  (`packaging/flatpak/tray-libs.sh` takes them out of the clients' build
+  image while GoReleaser builds, arm64's from `/sysroot/arm64`, into
+  `target-release/flatpak-libs`);
+- its page in app stores, `packaging/desktop/md.notekpr.Notekpr.metainfo.xml`
+  (AppStream; the pictures are `packaging/screenshots`: `task docs:shots --
+  --only store-note,store-drawing,store-graph` takes them again), also as
+  the catalogue the repository gathers for software centres
+  (`appstreamcli compose`);
+- what the app may do in its sandbox (`flatpak build-finish`'s arguments in
+  `build.sh`).
+
+The GNOME runtime it runs in is the Taskfile's `FLATPAK_GNOME`. Moving to a
+newer one: change it, `task flatpak:deps`, then `task build:flatpak` and
+`task test:flatpak`, which runs the app in it.
 
 ```sh
-task flatpak:deps          # once, and to update: GNOME's runtime and SDK, the Rust extension, org.flatpak.Builder (for your user)
-task build:flatpak         # this checkout as it is, as Flathub builds (flathub-build), into target-release/flatpak
-task test:flatpak          # Flathub's linter on the manifest and the build, then the app's --version
-task release:flatpak       # the Flatpak as one file for the release tagged at HEAD (release:clients does it)
-task release:flatpak:repo  # that build into the Flatpak repository (task release does it)
+task build:flatpak         # pack dist/clients' build into target-release/flatpak (after build:clients)
+task flatpak:deps          # once, and to update: GNOME's runtime for x86_64 and arm64, which test:flatpak runs the app in (for your user)
+task test:flatpak          # what both hold, then each one's --version and that every library is there (arm64 emulated)
+task release:flatpak       # the Flatpak files for the release tagged at HEAD (release:clients does it)
+task release:flatpak:repo  # those builds into the Flatpak repository (task release does it)
 task test:flatpak:repo     # publishing, installing and updating, against a local S3 server in Docker
 ```
 
-**On the GitHub Release.** `release:clients` first builds the Flatpak from
-the release's tag on GitHub (`generate.py --tag`, then `flathub-build`),
-on the branch apps are installed from (`stable`), and packs it into one
-file, `notekpr-desktop_<arch>.flatpak` (`flatpak build-bundle`, which
-names Flathub for GNOME's runtime, and our repository with its key for the
-app's updates); GoReleaser then attaches it to the
-release and lists it in the checksums. Not GoReleaser's own Flatpaks: they
-hold the binary only, without the tray's library, the desktop entry, the
-icons or the store page. It is made for the machine's architecture
-(x86_64): arm64's would be built under emulation for hours, so arm64
-takes the packages.
+`task ci` runs none of them (CI's machines have no Flatpak): run
+`build:flatpak` and `test:flatpak` after changing the packing, a library
+the app links against or the runtime. Nothing gets installed; to try a
+build, install it for your user from the repository's folder, `flatpak
+install --user ./target-release/flatpak/repo md.notekpr.Notekpr` (the `./`
+makes it a folder: without it, flatpak looks for an app of that name on
+Flathub), then `flatpak run md.notekpr.Notekpr` (`flatpak uninstall --user
+md.notekpr.Notekpr` takes it away again).
+
+**On the GitHub Release.** `release:clients` first has GoReleaser build the
+desktop app's programs alone (`goreleaser build`), packs them
+(`release:flatpak`) on the branch apps are installed from (`stable`), and
+makes one file of each, `notekpr-desktop_<arch>.flatpak` (`flatpak
+build-bundle`, which names Flathub for GNOME's runtime, and our repository
+with its key for the app's updates). GoReleaser's release then finds the
+programs built, attaches the files and lists them in the checksums. Not
+GoReleaser's own Flatpaks: they hold the binary only, without the tray's
+library, the desktop entry, the icons or the store page.
 
 **The Flatpak repository.** `https://flatpak.notekpr.md` is a Flatpak
 repository with one app, which `release:flatpak:repo`
@@ -771,29 +787,12 @@ a copy of it somewhere else.
 
 `task test:flatpak:repo` (`scripts/test-flatpak-repo.sh`) runs all of it
 against a local Garage, an S3-compatible server, in Docker, with a small
-stand-in app and a key of its own: publish, add the repository and install
+stand-in app for both architectures and a key of its own: publish, add the repository and install
 from it as anyone would (into a Flatpak folder of the test's own), publish
 the same again (nothing new), publish a change from a computer without the
 copy and update to it, check what the cache is told, and that a key other
-than the published one is refused. It needs GNOME's SDK (`task
-flatpak:deps`), so `task ci` doesn't run it: run it after changing the
-script.
-
-`build:flatpak` runs Flathub's own build (`flathub-build`, in
-org.flatpak.Builder), which also fetches the store pictures from their
-addresses (GitHub's `main`): until new ones are pushed, the linter says
-they are missing. Nothing gets installed; to try it, install it for your
-user from the repository's folder, `flatpak install --user
-./target-release/flatpak/repo md.notekpr.Notekpr` (the `./` makes it a
-folder: without it, flatpak looks for an app of that name on Flathub),
-then `flatpak run md.notekpr.Notekpr` (`flatpak uninstall --user
-md.notekpr.Notekpr` takes it away again).
-
-**Rust.** The Rust extension moves on to a new Rust by itself, and the
-wasm32 library fits one Rust only: `build:flatpak` and `release:flatpak`
-first update the extension here (`flatpak:deps`), then `generate.py` pins
-the library for that Rust. A build with another Rust stops at once, saying
-so (`build.sh`).
+than the published one is refused. It needs Docker, so `task ci` doesn't
+run it: run it after changing the script.
 
 ## Logo and icon
 

@@ -27,6 +27,9 @@ before:
     # The notices of everyone else's code in the programs
     # (scripts/licenses.py), under the name the archives give it.
     - cp docs/licenses.md target-release/THIRD_PARTY_LICENSES.md
+    # The tray's library, which the desktop app's Flatpak brings
+    # (packaging/flatpak/build.sh packs it, after this build).
+    - packaging/flatpak/tray-libs.sh target-release/flatpak-libs
     # The web client the desktop app has inside (its build reads it from
     # TAURI_CONFIG's folder), with the release's version.
     - sh -c 'NOTEKPR_VERSION={{ .Version }} OUT=target-release/desktop-web scripts/build-web.sh > /dev/null'
@@ -182,10 +185,10 @@ source:
 checksum:
   name_template: "{{ .ProjectName }}_checksums.txt"
   extra_files: &extra_files
-    # The desktop app's Flatpak, which task release:flatpak builds before
-    # (as Flathub builds apps: not GoReleaser's own Flatpaks, which hold the binary
-    # only). The wildcard lets builds without it go on: only this version's,
-    # from the folder named after it.
+    # The desktop app's Flatpaks, which task release:flatpak packs before
+    # from this build's own programs (not GoReleaser's own Flatpaks, which
+    # hold the binary only). The wildcard lets builds without them go on:
+    # only this version's, from the folder named after it.
     - glob: "target-release/flatpak-release/bundle/{{ .Version }}/notekpr-desktop_*.flatpak"
     # The Windows installers, which the Windows builds' hooks made.
     - glob: "dist/clients/notekpr-*_windows_*_setup.exe"

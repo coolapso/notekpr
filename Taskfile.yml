@@ -62,10 +62,8 @@ vars:
     && test -f /usr/share/applications/md.notekpr.Notekpr.desktop
     && test -f /usr/share/icons/hicolor/scalable/apps/md.notekpr.Notekpr.svg
     && { dpkg -L notekpr-desktop 2>/dev/null || rpm -ql notekpr-desktop; } | grep -q /THIRD_PARTY_LICENSES.md
-  # The desktop app's Flatpak is built with GNOME's runtime (packaging/flatpak's
-  # runtime-version) and the Rust extension of the freedesktop SDK under it.
+  # The GNOME runtime the desktop app's Flatpak runs in (packaging/flatpak/build.sh).
   FLATPAK_GNOME: "51"
-  FLATPAK_FREEDESKTOP: "26.08"
   # The Flatpak repository the app is installed and updated from
   # (release:flatpak:repo): where it is served, the bucket behind that
   # (notekpr-cloud's infrastructure makes both), and the public half of the
@@ -670,70 +668,90 @@ tasks:
         --instructions "sudo dnf copr enable {{.COPR_PROJECT}} && sudo dnf install notekpr-desktop (the app) or notekpr-cli (the command line)"
 
   # ------------------------------------------------------------------ the desktop app's Flatpak
-  # flatpak-builder with Flathub's GNOME runtime and Rust extension, installed
-  # for your user (packaging/flatpak, docs/development.md "The Flatpak").
+  # Packed from the release build's own programs, for x86_64 and arm64
+  # (packaging/flatpak/build.sh, docs/development.md "The Flatpak"): nothing
+  # is compiled, and flatpak and appstreamcli are all it needs.
 
   flatpak:deps:
-    desc: "Install or update the Flatpak's build tools for your user: GNOME {{.FLATPAK_GNOME}} SDK, Rust extension, builder (a few GB)"
+    desc: "Install or update GNOME {{.FLATPAK_GNOME}}'s runtime for your user, for x86_64 and arm64: what test:flatpak runs the Flatpak in (about 1 GB each)"
     cmds:
       - flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-      - >-
-        flatpak install --user -y --noninteractive --or-update flathub
-        org.gnome.Sdk//{{.FLATPAK_GNOME}} org.gnome.Platform//{{.FLATPAK_GNOME}}
-        org.freedesktop.Sdk.Extension.rust-stable//{{.FLATPAK_FREEDESKTOP}} org.flatpak.Builder
+      - for: [x86_64, aarch64]
+        cmd: flatpak install --user -y --noninteractive --or-update --arch={{.ITEM}} flathub org.gnome.Platform//{{.FLATPAK_GNOME}}
 
   build:flatpak:
-    desc: "Build the desktop app's Flatpak from this checkout as Flathub does, into target-release/flatpak (nothing installed)"
+    desc: "Pack the desktop app's Flatpak from dist/clients into target-release/flatpak, for x86_64 and arm64 (after build:clients; nothing installed)"
+    env:
+      FLATPAK_GNOME: "{{.FLATPAK_GNOME}}"
     cmds:
-      - task: flatpak:deps
-      - packaging/flatpak/generate.py target-release/flatpak --local
-      - cd target-release/flatpak && flatpak run --command=flathub-build org.flatpak.Builder md.notekpr.Notekpr.yml
+      - packaging/flatpak/build.sh target-release/flatpak
 
   test:flatpak:
-    desc: "Lint the desktop app's Flatpak as Flathub does, run it and check what it holds (after build:flatpak)"
+    desc: "Check what the desktop app's Flatpak holds and run it in GNOME's runtime (after build:flatpak and flatpak:deps)"
     dir: target-release/flatpak
     cmds:
-      - flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest md.notekpr.Notekpr.yml
-      - flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo repo
-      # The app runs, with the tray's library beside it and nothing of the build's own left.
-      - flatpak build builddir notekpr-desktop --version
-      - >-
-        flatpak build builddir sh -c 'test -e /app/lib/libayatana-appindicator3.so.1
-        && test -e /app/share/metainfo/md.notekpr.Notekpr.metainfo.xml && ! test -e /app/tools
-        && test -e /app/share/licenses/md.notekpr.Notekpr/notekpr-desktop/LICENSE
-        && test -e /app/share/licenses/md.notekpr.Notekpr/notekpr-desktop/THIRD_PARTY_LICENSES.md'
+      - appstreamcli validate --no-net x86_64/files/share/metainfo/md.notekpr.Notekpr.metainfo.xml
+      # What it holds; then the app runs, and every library it and the
+      # tray's library need is there. arm64 runs emulated.
+      - |
+        set -eu
+        for arch in x86_64 aarch64; do
+          files=$arch/files
+          test -x $files/bin/notekpr-desktop
+          test -e $files/lib/libayatana-appindicator3.so.1
+          test -e $files/share/app-info/xmls/md.notekpr.Notekpr.xml.gz
+          test -e $files/share/licenses/md.notekpr.Notekpr/notekpr-desktop/LICENSE
+          test -e $files/share/licenses/md.notekpr.Notekpr/notekpr-desktop/THIRD_PARTY_LICENSES.md
+          test -e $files/share/licenses/md.notekpr.Notekpr/tray/README
+          if ! flatpak build -r $arch true > /dev/null 2>&1; then
+            if [ $arch = "$(flatpak --default-arch)" ]; then
+              echo "test:flatpak: GNOME's runtime for $arch is missing: task flatpak:deps" >&2
+              exit 1
+            fi
+            echo "test:flatpak: can't run $arch here (it needs GNOME's runtime for it: task flatpak:deps; and qemu-user with binfmt): skipped"
+            continue
+          fi
+          echo "test:flatpak: $arch"
+          flatpak build -r $arch notekpr-desktop --version
+          if flatpak build -r $arch sh -c 'ldd /app/bin/notekpr-desktop /app/lib/*.so.?' 2>&1 | grep "not found"; then
+            echo "test:flatpak: $arch lacks the libraries above" >&2
+            exit 1
+          fi
+        done
 
   release:flatpak:
-    desc: "Build the Flatpak file for the release tagged at HEAD into target-release/flatpak-release/bundle (release:clients does)"
+    desc: "Pack the Flatpak files for the release tagged at HEAD into target-release/flatpak-release/bundle (release:clients does)"
     vars:
       TAG:
         sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null || true
+      VERSION: '{{trimPrefix "v" .TAG}}'
     preconditions:
       - sh: test -n "{{.TAG}}"
-        msg: "HEAD has no release tag: the Flatpak file is made for a release (task release)"
+        msg: "HEAD has no release tag: the Flatpak files are made for a release (task release)"
+    env:
+      FLATPAK_GNOME: "{{.FLATPAK_GNOME}}"
     cmds:
-      - task: flatpak:deps
-      - packaging/flatpak/generate.py target-release/flatpak-release --tag {{.TAG}}
+      # The release's own programs: built now, unless dist/clients has them
+      # already. GoReleaser, publishing after this, finds them built.
+      - cmd: grep -q '"version":"{{.VERSION}}"' dist/clients/metadata.json 2>/dev/null || packaging/run.sh goreleaser build --clean --id desktop
+      - packaging/flatpak/build.sh target-release/flatpak-release
       - |
         set -eu
         cd target-release/flatpak-release
-        flatpak run --command=flathub-build org.flatpak.Builder md.notekpr.Notekpr.yml
-        # On the branch apps are installed from (stable), not the build's own (master).
-        arch=$(flatpak --default-arch)
-        flatpak build-commit-from --src-ref="app/md.notekpr.Notekpr/$arch/master" repo "app/md.notekpr.Notekpr/$arch/stable"
         # In a folder named after the version: GoReleaser attaches only
-        # this release's (its name has no version).
-        bundle="bundle/{{trimPrefix "v" .TAG}}"
-        rm -rf bundle
+        # this release's (their names have no version).
+        bundle="bundle/{{.VERSION}}"
         mkdir -p "$bundle"
-        # Installing it fetches GNOME's runtime from Flathub, and names our
+        # Installing one fetches GNOME's runtime from Flathub, and names our
         # repository, with its key, as where the app's updates come from.
-        flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-          --repo-url={{.FLATPAK_REPO_URL}}/repo/ --gpg-keys="{{.ROOT_DIR}}/{{.FLATPAK_PUBLIC_KEY}}" \
-          repo "$bundle/notekpr-desktop_$arch.flatpak" md.notekpr.Notekpr stable
+        for arch in x86_64 aarch64; do
+          flatpak build-bundle --arch=$arch --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+            --repo-url={{.FLATPAK_REPO_URL}}/repo/ --gpg-keys="{{.ROOT_DIR}}/{{.FLATPAK_PUBLIC_KEY}}" \
+            repo "$bundle/notekpr-desktop_$arch.flatpak" md.notekpr.Notekpr stable
+        done
 
   release:flatpak:repo:
-    desc: "Publish the Flatpak of the release tagged at HEAD to the Flatpak repository ({{.FLATPAK_REPO_URL}})"
+    desc: "Publish the Flatpaks of the release tagged at HEAD, x86_64 and arm64, to the Flatpak repository ({{.FLATPAK_REPO_URL}})"
     vars:
       TAG:
         sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null || true
@@ -757,14 +775,12 @@ tasks:
       - scripts/release-flatpak-repo.sh
 
   test:flatpak:repo:
-    desc: "Publishing to the Flatpak repository, end to end, against a local Garage in Docker (after flatpak:deps)"
+    desc: "Publishing to the Flatpak repository, end to end, against a local Garage in Docker"
     preconditions:
       - sh: docker info >/dev/null 2>&1
         msg: "Docker is needed (it runs Garage, an S3-compatible server)"
       - sh: command -v aws
         msg: "The AWS CLI is missing, which uploads the repository (Arch: sudo pacman -S aws-cli-v2)"
-    env:
-      FLATPAK_GNOME: "{{.FLATPAK_GNOME}}"
     cmds:
       - scripts/test-flatpak-repo.sh
 
@@ -907,7 +923,9 @@ tasks:
       - sh: 'test -n "${SEMREL_PLUGIN_TOKEN:-${GITHUB_TOKEN:-}}" || gh auth status >/dev/null 2>&1'
         msg: Set SEMREL_PLUGIN_TOKEN or GITHUB_TOKEN, or sign in with gh auth login before releasing.
       - sh: command -v flatpak
-        msg: "flatpak is missing, which builds the desktop app's Flatpak for the release (Arch: sudo pacman -S flatpak; then task flatpak:deps)"
+        msg: "flatpak is missing, which packs the desktop app's Flatpak for the release (Arch: sudo pacman -S flatpak)"
+      - sh: command -v appstreamcli
+        msg: "appstreamcli is missing, which writes the Flatpak's store page (Arch: sudo pacman -S appstream)"
       - sh: command -v aws && command -v gpg && command -v ostree
         msg: "The AWS CLI, gpg or ostree is missing: they publish the Flatpak to its repository (Arch: sudo pacman -S aws-cli-v2 gnupg ostree)"
       - sh: command -v copr-cli
@@ -1007,7 +1025,7 @@ tasks:
     env:
       CI_INFISICAL_PROJECT_ID: "{{.CI_INFISICAL_PROJECT_ID}}"
     cmds:
-      # The Flatpak as a file, which GoReleaser attaches to the release.
+      # The Flatpak as files, which GoReleaser attaches to the release.
       - task: release:flatpak
       # GoReleaser, with the AUR's SSH key (the script says where it comes from).
       - scripts/release-clients.sh

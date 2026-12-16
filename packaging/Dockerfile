@@ -29,12 +29,14 @@ FROM rust:1.99-slim-trixie AS rust
 # WebKitGTK and GTK with their headers, installed in an arm64 Ubuntu (Docker
 # emulates it) and copied below as /sysroot/arm64, which the app's arm64
 # build compiles and links against (.goreleaser.yaml). Ubuntu's development
-# packages for amd64 and arm64 can't be installed side by side.
+# packages for amd64 and arm64 can't be installed side by side. The tray's
+# library too, which the Flatpak brings (packaging/flatpak/tray-libs.sh).
 FROM --platform=linux/arm64 ubuntu:22.04 AS arm64-sysroot
 # Its links made relative (symlinks -c): absolute ones would point outside
 # the copy, and the linker would pass over the libraries they name.
 RUN apt-get update \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libc6-dev libwebkit2gtk-4.1-dev symlinks \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libc6-dev libwebkit2gtk-4.1-dev \
+      libayatana-appindicator3-1 symlinks \
  && symlinks -rc /usr/lib > /dev/null \
  && rm -rf /var/lib/apt/lists/*
 
@@ -49,7 +51,7 @@ COPY --from=rust /usr/local/cargo /usr/local/cargo
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates curl xz-utils git openssh-client rpm gcc libc6-dev pkg-config \
-      libwebkit2gtk-4.1-dev gcc-aarch64-linux-gnu clang lld llvm nasm nsis \
+      libwebkit2gtk-4.1-dev libayatana-appindicator3-1 gcc-aarch64-linux-gnu clang lld llvm nasm nsis \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=arm64-sysroot /usr/include /sysroot/arm64/usr/include

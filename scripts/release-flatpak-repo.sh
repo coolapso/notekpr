@@ -2,8 +2,9 @@
 # Publish the desktop app's Flatpak to the Flatpak repository people install
 # it and get its updates from (task release:flatpak:repo, which passes the
 # settings below in the environment; docs/development.md, "The Flatpak
-# repository"). It takes the build release:flatpak made, adds it, signed, to
-# the repository as it is in the bucket, and uploads what changed.
+# repository"). It takes the builds release:flatpak made, one for each
+# architecture, adds them, signed, to the repository as it is in the bucket,
+# and uploads what changed.
 #
 # The repository is static files in an S3 bucket behind a cache that follows
 # each file's Cache-Control: what never changes (objects, deltas) is cached
@@ -34,16 +35,18 @@ public_key=${FLATPAK_PUBLIC_KEY:?the public half of the signing key, from the Ta
 # summary is minutes old, or who updates from an older version, still finds
 # its files.
 keep=${FLATPAK_KEEP:-3}
+# The architectures the build has the app for.
+arches=${FLATPAK_ARCHES:-x86_64 aarch64}
 
 for tool in flatpak ostree gpg aws; do
   command -v "$tool" >/dev/null || { echo "$tool is missing, which publishing the Flatpak needs" >&2; exit 1; }
 done
-arch=$(flatpak --default-arch)
-ref=app/$app/$arch/$branch
-ostree --repo="$build" rev-parse "$ref" >/dev/null 2>&1 || {
-  echo "No build of $ref in $build: task release:flatpak makes it" >&2
-  exit 1
-}
+for arch in $arches; do
+  ostree --repo="$build" rev-parse "app/$app/$arch/$branch" >/dev/null 2>&1 || {
+    echo "No build of app/$app/$arch/$branch in $build: task release:flatpak makes it" >&2
+    exit 1
+  }
+done
 [ -f "$public_key" ] || { echo "No $public_key, the signing key's public half: task flatpak:key makes the key, once" >&2; exit 1; }
 
 secret() {
@@ -99,11 +102,14 @@ else
   ostree init --mode=archive-z2 --repo="$repo"
 fi
 
-# The build, signed, on top of what is there (nothing new if it already is),
-# then the repository's own files: the store page software centres show
+# The builds, signed, on top of what is there (nothing new if they already
+# are), then the repository's own files: the store page software centres show
 # (AppStream), deltas from older versions, the summary; older versions go.
-flatpak build-commit-from --no-update-summary --gpg-sign="$key" --gpg-homedir="$tmp/gnupg" \
-  --src-repo="$build" --src-ref="$ref" "$repo" "$ref"
+for arch in $arches; do
+  ref=app/$app/$arch/$branch
+  flatpak build-commit-from --no-update-summary --gpg-sign="$key" --gpg-homedir="$tmp/gnupg" \
+    --src-repo="$build" --src-ref="$ref" "$repo" "$ref"
+done
 flatpak build-update-repo --gpg-sign="$key" --gpg-homedir="$tmp/gnupg" \
   --title="notekpr" --comment="notekpr's desktop app" --homepage="https://notekpr.md" \
   --default-branch="$branch" --generate-static-deltas --prune --prune-depth="$keep" "$repo"
@@ -163,5 +169,7 @@ FLATPAK_ACCESS_KEY=$AWS_ACCESS_KEY_ID FLATPAK_SECRET_KEY=$AWS_SECRET_ACCESS_KEY 
 # shellcheck disable=SC2086 # one argument per word
 aws s3 sync "$repo" "$s3" $own --size-only --delete --cache-control "$minutes" --only-show-errors
 
-commit=$(ostree --repo="$repo" rev-parse "$ref")
-echo "The Flatpak repository at $url has $ref at $commit"
+for arch in $arches; do
+  ref=app/$app/$arch/$branch
+  echo "The Flatpak repository at $url has $ref at $(ostree --repo="$repo" rev-parse "$ref")"
+done

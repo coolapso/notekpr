@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # Publishing to the Flatpak repository (scripts/release-flatpak-repo.sh), end
 # to end, against a local Garage, an S3-compatible server, in Docker: a small
-# stand-in app is published, installed from the repository as anyone would,
+# stand-in app, for both architectures, is published, installed from the repository as anyone would,
 # published again changed, and updated. Nothing of yours is touched: the app
 # is installed into a Flatpak folder of the test's own, the signing key is
-# made for the test, and everything is removed afterwards.
-#
-# Needs GNOME's SDK for your user (task flatpak:deps): its version in
-# FLATPAK_GNOME, which task test:flatpak:repo passes.
+# made for the test, and everything is removed afterwards. No runtime is
+# needed: the stand-in app is never run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,7 +14,6 @@ NAME="notekpr-test-flatpak-$$"
 # Garage's web server answers for the bucket named as the host asked for.
 BUCKET=localhost
 APP=md.notekpr.Notekpr
-gnome=${FLATPAK_GNOME:?the GNOME runtime version, from the Taskfile}
 
 hex() { od -An -tx1 -N"$1" /dev/urandom | tr -d ' \n'; }
 
@@ -81,23 +78,29 @@ export FLATPAK_ACCESS_KEY="$key" FLATPAK_SECRET_KEY="$secret"
 FLATPAK_GPG_KEY=$(gpg --homedir "$dir/gnupg" --batch --armor --export-secret-keys)
 export FLATPAK_GPG_KEY
 
-# The stand-in app: one file saying its version, exported the way a build is.
+# The stand-in app: one file saying its version, exported for each
+# architecture the way packaging/flatpak/build.sh exports the app.
 build() {
-    rm -rf "$dir/app"
-    flatpak build-init "$dir/app" $APP org.gnome.Sdk org.gnome.Platform "$gnome" >/dev/null
-    mkdir -p "$dir/app/files/bin"
-    echo "$1" >"$dir/app/files/bin/version"
-    # Something bigger that stays the same, for a delta to leave out.
-    head -c 2000000 /dev/zero | tr '\0' 'n' >"$dir/app/files/bin/same"
-    flatpak build-finish "$dir/app" --command=true >/dev/null
-    flatpak build-export "$dir/build" "$dir/app" stable >/dev/null
+    local arch
+    for arch in x86_64 aarch64; do
+        rm -rf "$dir/app"
+        mkdir -p "$dir/app/files/bin" "$dir/app/var"
+        printf '[Application]\nname=%s\nruntime=org.gnome.Platform/%s/1\nsdk=org.gnome.Sdk/%s/1\n' \
+            $APP "$arch" "$arch" >"$dir/app/metadata"
+        echo "$1 $arch" >"$dir/app/files/bin/version"
+        # Something bigger that stays the same, for a delta to leave out.
+        head -c 2000000 /dev/zero | tr '\0' 'n' >"$dir/app/files/bin/same"
+        flatpak build-finish "$dir/app" --command=true >/dev/null
+        flatpak build-export --arch="$arch" "$dir/build" "$dir/app" stable >/dev/null
+    done
 }
 publish() { scripts/release-flatpak-repo.sh; }
 aws_() {
     AWS_ACCESS_KEY_ID=$key AWS_SECRET_ACCESS_KEY=$secret AWS_ENDPOINT_URL=$FLATPAK_S3_ENDPOINT \
         AWS_DEFAULT_REGION=garage AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null aws "$@"
 }
-commit() { ostree --repo="$dir/repo" rev-parse "app/$APP/$(flatpak --default-arch)/stable"; }
+host=$(flatpak --default-arch)
+commit() { ostree --repo="$dir/repo" rev-parse "app/$APP/$host/stable"; }
 # Flatpak as someone else's computer: an installation of the test's own.
 fp() { FLATPAK_USER_DIR="$dir/flatpak" flatpak --user "$@"; }
 installed() { cat "$dir/flatpak/app/$APP/current/active/files/bin/version"; }
@@ -109,7 +112,10 @@ publish
 first=$(commit)
 fp remote-add notekpr "$FLATPAK_REPO_URL/notekpr.flatpakrepo"
 fp install -y --noninteractive --no-deps --no-related notekpr $APP >/dev/null
-[ "$(installed)" = one ] || fail "the first version isn't what got installed"
+[ "$(installed)" = "one $host" ] || fail "the first version isn't what got installed"
+for arch in x86_64 aarch64; do
+    [ "$(fp remote-ls --arch="$arch" --columns=application notekpr)" = $APP ] || fail "the repository has no app for $arch"
+done
 
 echo "== published again unchanged: nothing new"
 publish
@@ -123,7 +129,7 @@ second=$(commit)
 [ "$second" != "$first" ] || fail "the changed build made no new version"
 ls "$dir/repo/deltas"/*/* >/dev/null 2>&1 || fail "no delta from the first version to the second"
 fp update -y --noninteractive --no-deps --no-related $APP >/dev/null
-[ "$(installed)" = two ] || fail "the update didn't bring the second version"
+[ "$(installed)" = "two $host" ] || fail "the update didn't bring the second version"
 
 echo "== what the cache is told"
 cache() { aws_ s3api head-object --bucket $BUCKET --key "$1" --query CacheControl --output text; }
@@ -149,7 +155,7 @@ echo "== a third version: the first one is pruned from the bucket"
 build three
 publish
 fp update -y --noninteractive --no-deps --no-related $APP >/dev/null
-[ "$(installed)" = three ] || fail "the update didn't bring the third version"
+[ "$(installed)" = "three $host" ] || fail "the update didn't bring the third version"
 gone="repo/objects/${first:0:2}/${first:2}.commit"
 if aws_ s3api head-object --bucket $BUCKET --key "$gone" >/dev/null 2>&1; then
     fail "the first version is still in the bucket"

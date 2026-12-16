@@ -714,7 +714,8 @@ Scaleway's Edge Services, both made in notekpr-cloud (its
    for GNOME's runtime); and the front page someone sees who opens the
    address in a browser, `packaging/flatpak/index.html` (hand-written, one
    file, nothing loaded from elsewhere) with the signing key's fingerprint
-   filled in.
+   filled in. `task flatpak:page` uploads the page alone, for a change to it
+   between releases.
 
 Run again, it uploads only what is missing. Its secrets come from the
 environment or, when not set there, from Infisical, read when it starts and

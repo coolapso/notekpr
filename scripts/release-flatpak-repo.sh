@@ -135,10 +135,6 @@ IsRuntime=false
 GPGKey=$gpg_base64
 EOF
 
-# The front page, for someone who opens the address in a browser, with the
-# key's fingerprint in groups of four.
-sed "s/@FINGERPRINT@/$(printf '%s' "$key" | sed 's/..../& /g; s/ $//')/" packaging/flatpak/index.html > "$tmp/site/index.html"
-
 year="public, max-age=31536000, immutable"
 minutes="public, max-age=300"
 # What ostree keeps for itself stays here.
@@ -161,8 +157,8 @@ aws s3 cp "$tmp/site/notekpr.flatpakrepo" "s3://$bucket/notekpr.flatpakrepo" \
   --content-type application/vnd.flatpak.repo --cache-control "$minutes" --only-show-errors
 aws s3 cp "$tmp/site/$app.flatpakref" "s3://$bucket/$app.flatpakref" \
   --content-type application/vnd.flatpak.ref --cache-control "$minutes" --only-show-errors
-aws s3 cp "$tmp/site/index.html" "s3://$bucket/index.html" \
-  --content-type "text/html; charset=utf-8" --cache-control "$minutes" --only-show-errors
+# The front page, for someone who opens the address in a browser.
+FLATPAK_ACCESS_KEY=$AWS_ACCESS_KEY_ID FLATPAK_SECRET_KEY=$AWS_SECRET_ACCESS_KEY scripts/flatpak-page.sh
 # 3. What was pruned, now that nothing names it.
 # shellcheck disable=SC2086 # one argument per word
 aws s3 sync "$repo" "$s3" $own --size-only --delete --cache-control "$minutes" --only-show-errors

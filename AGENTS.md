@@ -175,7 +175,8 @@ scripts/        build-web.sh, build-load-ui.sh · demo.py + demo-files/ · guide
                 (third-party notices) · check-docs.py, docs-theme.sh (docs site) ·
                 release-publish.sh (task release's publishing), release-logins.sh,
                 release-clients.sh, release-copr.sh, release-flatpak-repo.sh (the
-                Flatpak repository; flatpak-key.sh: its key, once; flatpak-secret.sh:
+                Flatpak repository; flatpak-key.sh: its key, once; flatpak-page.sh: its
+                front page; flatpak-secret.sh:
                 its secrets; test-flatpak-repo.sh) · ci-secret.sh (a secret from
                 Infisical) · macos-dispatch.sh → macos-build.sh (macOS files on a
                 remote Mac) · test-s3.sh, clean-worktrees.sh

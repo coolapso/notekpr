@@ -760,6 +760,17 @@ tasks:
     cmds:
       - scripts/test-flatpak-repo.sh
 
+  flatpak:page:
+    desc: "Upload the Flatpak repository's front page (packaging/flatpak/index.html); each release does it too"
+    env:
+      NOTEKPR_INFISICAL_PROJECT_ID: "{{.NOTEKPR_INFISICAL_PROJECT_ID}}"
+      FLATPAK_BUCKET: "{{.FLATPAK_BUCKET}}"
+      FLATPAK_S3_ENDPOINT: "{{.FLATPAK_S3_ENDPOINT}}"
+      FLATPAK_S3_REGION: "{{.FLATPAK_S3_REGION}}"
+      FLATPAK_PUBLIC_KEY: "{{.FLATPAK_PUBLIC_KEY}}"
+    cmds:
+      - scripts/flatpak-page.sh
+
   flatpak:key:
     desc: "Once: make the Flatpak repository's signing key (private half into Infisical, public half into {{.FLATPAK_PUBLIC_KEY}})"
     env:

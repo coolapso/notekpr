@@ -10,6 +10,8 @@
 #   - the macOS files, built on a remote Mac, or GitHub's macOS
 #     runner when it doesn't answer (release:macos:dispatch);
 #   - the docs site (docs:deploy).
+# Last, once the CLI's files and the macOS ones are on the release, the
+# Homebrew formula and cask, made from both (release:homebrew).
 # Each step is a task that can run again on its own. One that fails stops
 # only what comes after it in its own part; at the end, what isn't out is
 # listed as the tasks to run again once fixed.
@@ -42,6 +44,14 @@ wait "$macos" || todo="$todo
   task release:macos:dispatch"
 wait "$docs" || todo="$todo
   task docs:deploy"
+
+# Homebrew's needs the checksum lists of both parts.
+case $todo in
+  *release:clients* | *release:macos:dispatch*) todo="$todo
+  task release:homebrew" ;;
+  *) step release:homebrew || todo="$todo
+  task release:homebrew" ;;
+esac
 
 if [ -n "$todo" ]; then
   printf '\nNot all of %s is out. Once fixed, run these on the tagged commit, in this order:%s\n' "$tag" "$todo" >&2

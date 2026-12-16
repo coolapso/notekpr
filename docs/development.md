@@ -421,6 +421,9 @@ as none waits for another:
   it doesn't answer (`release:macos:dispatch`);
 - the docs site (`task docs:deploy`, see "The docs site").
 
+Last, once the CLI's files and the macOS ones are on the release, the
+Homebrew formula and cask (`release:homebrew`, "Homebrew" below).
+
 A step that fails stops only what comes after it in its own part. At the
 end, it lists what isn't out as the tasks to run again, once fixed, on the
 tagged commit; each can run on its own. Before anything starts,
@@ -429,7 +432,7 @@ release needs, without asking for any (`release:logins`,
 `scripts/release-logins.sh`): GitHub, the images' registry (its password
 from Infisical, so Infisical's sign-in too), the AUR's SSH key, the Flatpak
 repository's bucket key and signing key, COPR's API token (it lasts 180
-days) and Cloudflare's, for the docs site. One
+days), the Homebrew tap's token and Cloudflare's, for the docs site. One
 that fails stops it there, saying how to sign in again. Without
 commits that make a release it does nothing. It doesn't push `main`: push it as
 usual. The working tree must be clean, untracked files included: GoReleaser
@@ -477,6 +480,8 @@ task build:macos        # on a Mac: the macOS files into dist/clients (a snapsho
 task ci:macos           # on a Mac: every Rust test, then build:macos
 task ci:macos:dispatch  # ci:macos for this checkout as it is, on a remote Mac (or GitHub's macOS runner)
 task release:macos:dispatch  # the macOS files for the release tag at HEAD, the same way (again: follows a build still going)
+task release:homebrew   # the Homebrew formula and cask of that release, into the tap (TAG=v1.2.3: of another)
+task test:homebrew      # the formula and the cask of the newest release, checked in Homebrew's image; the CLI installed from it
 ```
 
 A release adds to the GitHub Release semrel made (its notes stay):
@@ -600,6 +605,29 @@ configuration are there before it releases anything.
 `task copr:project` creates the project, once: every Fedora release and
 rawhide, amd64 and arm64; COPR adds each new release when Fedora branches
 it.
+
+**Homebrew.** The CLI is a formula and the desktop app a cask in a tap,
+https://github.com/coolapso/homebrew-tap (`brew install
+coolapso/tap/notekpr-cli`, `brew install --cask
+coolapso/tap/notekpr-desktop`). Both install the release's own files: the
+formula the CLI's archives (macOS on Apple Silicon; Linux, amd64 and
+arm64), the cask the disk image. The macOS files aren't GoReleaser's, so
+its Homebrew pipe can't make them: `packaging/homebrew` holds them as
+templates, which `generate.sh` fills in with the version and the files'
+SHA-256 sums from the release's two checksum lists. `task
+release:homebrew` (`scripts/release-homebrew.sh`) does that for the
+release tagged at HEAD (`TAG=v1.2.3`: for that one) and pushes them to the
+tap as one commit; run again, it changes nothing. It pushes with a GitHub
+token that may write to the tap: the `homebrew_tap` secret in Infisical
+(`HOMEBREW_TAP_TOKEN` in the environment takes precedence), which git is
+given for that push only. The app isn't signed with an Apple Developer ID
+(#33), so the cask takes macOS's quarantine mark off it once installed:
+it opens without *Open Anyway*. `task test:homebrew`
+(`scripts/test-homebrew.sh`) makes both for a release that is out and, in
+Homebrew's image, runs `brew style` and `brew audit` on them and installs
+and tests the CLI from the formula. The cask installs on macOS only: after
+changing it, try `brew install --cask coolapso/tap/notekpr-desktop` on a
+Mac.
 
 If publishing fails halfway, fix it and run the tasks `task
 release:publish` listed at its end, on the tagged commit (the working tree

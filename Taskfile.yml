@@ -627,6 +627,14 @@ tasks:
           run fedora:latest sh -c 'dnf -y -q install /p/notekpr-desktop_$(uname -m).rpm > /dev/null && {{.DESKTOP_PACKAGE_CHECK}}'
         done
 
+  test:homebrew:
+    desc: "Check the Homebrew formula and cask as made for a release that is out, and install the CLI from it, in Homebrew's image (VERSION=x.y.z; default: the newest; Docker)"
+    preconditions:
+      - sh: docker info >/dev/null 2>&1
+        msg: "Docker is needed (it runs Homebrew's own image)"
+    cmds:
+      - scripts/test-homebrew.sh {{.VERSION}}
+
   test:srpm:
     desc: "Build dist/clients' source RPMs in Fedora as COPR does, install and run them (FEDORA=latest; after build:clients)"
     vars:
@@ -969,7 +977,7 @@ tasks:
           FLAGS: ""
 
   release:logins:
-    desc: "Check every login a release needs, asking nothing: GitHub, GHCR (via Infisical), the AUR, the Flatpak repository, COPR, Cloudflare"
+    desc: "Check every login a release needs, asking nothing: GitHub, GHCR (via Infisical), the AUR, the Flatpak repository, COPR, the Homebrew tap, Cloudflare"
     env:
       CI_INFISICAL_PROJECT_ID: "{{.CI_INFISICAL_PROJECT_ID}}"
       NOTEKPR_INFISICAL_PROJECT_ID: "{{.NOTEKPR_INFISICAL_PROJECT_ID}}"
@@ -981,7 +989,7 @@ tasks:
       - scripts/release-logins.sh
 
   release:publish:
-    desc: "Publish the release tagged at HEAD (task release does): images, CLI and desktop app, Flatpak repository, COPR, macOS files, docs site"
+    desc: "Publish the release tagged at HEAD (task release does): images, CLI and desktop app, Flatpak repository, COPR, macOS files, Homebrew, docs site"
     preconditions:
       - sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD
         msg: "HEAD has no release tag: task release publishes a release"
@@ -1034,6 +1042,16 @@ tasks:
     desc: "Have a Mac run release:macos for the release tagged at HEAD and wait for it (MAC_HOST=…; follows one still going)"
     cmds:
       - scripts/macos-dispatch.sh release
+
+  release:homebrew:
+    desc: "Publish the Homebrew formula (CLI) and cask (desktop app) of the release tagged at HEAD to coolapso/homebrew-tap (TAG=v1.2.3: of that release)"
+    preconditions:
+      - sh: 'test -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" || gh auth status >/dev/null 2>&1'
+        msg: Set GITHUB_TOKEN, or sign in with gh auth login.
+    env:
+      CI_INFISICAL_PROJECT_ID: "{{.CI_INFISICAL_PROJECT_ID}}"
+    cmds:
+      - scripts/release-homebrew.sh {{.TAG}}
 
   release:copr:
     desc: "Have COPR ({{.COPR_PROJECT}}) build the CLI and the desktop app for the release tagged at HEAD, and wait for them"

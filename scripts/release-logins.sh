@@ -4,7 +4,8 @@
 # saying what to do, instead of halfway through publishing it. Each check
 # does what its step will, without asking anything: no terminal, no browser.
 # Where a step takes a secret from the environment or, in CI, from Infisical,
-# so does its check (AUR_KEY, COPR_CONFIG, GHCR_PASSWORD, FLATPAK_*).
+# so does its check (AUR_KEY, COPR_CONFIG, GHCR_PASSWORD, FLATPAK_*,
+# HOMEBREW_TAP_TOKEN).
 set -u
 : "${CI_INFISICAL_PROJECT_ID:?the Infisical project, from the Taskfile}"
 : "${NOTEKPR_INFISICAL_PROJECT_ID:?the Infisical project of notekpr itself, from the Taskfile}"
@@ -142,6 +143,20 @@ elif copr_takes "$config"; then
   ok "COPR"
 else
   no "COPR refused copr-cli's token (it lasts 180 days): save a new configuration from https://copr.fedorainfracloud.org/api/ as ~/.config/copr"
+fi
+
+# The Homebrew tap (release:homebrew): the token that pushes to it, asked of
+# GitHub as a push asks; it goes to curl on stdin.
+tap_token=${HOMEBREW_TAP_TOKEN:-}
+[ -n "$tap_token" ] || tap_token=$(secret homebrew_tap) || tap_token=
+if [ -z "$tap_token" ]; then
+  no "The Homebrew tap: no token for it: the homebrew_tap secret in Infisical (or HOMEBREW_TAP_TOKEN in the environment)"
+elif printf 'user = "x-access-token:%s"\n' "$tap_token" |
+  curl -sf -K - -o /dev/null --max-time 30 \
+    "https://github.com/coolapso/homebrew-tap.git/info/refs?service=git-receive-pack"; then
+  ok "The Homebrew tap"
+else
+  no "The Homebrew tap refused the token, the homebrew_tap secret in Infisical (a GitHub token that may push to coolapso/homebrew-tap)"
 fi
 
 # Cloudflare (docs:deploy).

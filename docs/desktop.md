@@ -54,7 +54,7 @@ names have no version):
 | System | Install |
 |---|---|
 | Windows 10, 11 | the release's installer, [`notekpr-desktop_windows_amd64_setup.exe`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_windows_amd64_setup.exe) (x64; Windows 11 on ARM runs it too): for you only, without administrator rights ([below](#on-windows)) |
-| macOS 14 or newer, on Apple Silicon (M1 and newer) | with [Homebrew](https://brew.sh): `brew install --cask coolapso/tap/notekpr-desktop`. Or the release's disk image, [`notekpr-desktop_darwin_arm64.dmg`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_darwin_arm64.dmg): open it and drag notekpr into *Applications*. Not fully tested yet ([below](#on-macos)) |
+| macOS 14 or newer, on Apple Silicon (M1 and newer) | with [Homebrew](https://brew.sh): `brew install --cask coolapso/tap/notekpr-desktop`. Or the release's disk image, [`notekpr-desktop_darwin_arm64.dmg`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_darwin_arm64.dmg): open it and drag notekpr into *Applications* ([below](#on-macos)) |
 | Any Linux | the Flatpak (x86_64), from notekpr's own Flatpak repository: `flatpak install --user https://flatpak.notekpr.md/md.notekpr.Notekpr.flatpakref` (it adds the repository, brings GNOME's runtime from Flathub, and updates with your other Flatpaks). Or the release's file, [`notekpr-desktop_x86_64.flatpak`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_x86_64.flatpak): `flatpak install --user ./notekpr-desktop_x86_64.flatpak`, which takes its updates from the same repository ([below](#the-flatpak)) |
 | Arch | from the AUR: `notekpr-desktop-bin` |
 | Debian 12+, Ubuntu 22.04+, Mint 21+ | the release's [`notekpr-desktop_amd64.deb`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_amd64.deb) ([`notekpr-desktop_arm64.deb`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_arm64.deb) on ARM): `sudo apt install ./notekpr-desktop_amd64.deb` |
@@ -87,16 +87,10 @@ silently with `/S`.
 
 ### On macOS
 
-**Not fully tested yet.** The macOS app is built and its automatic tests
-run on a Mac, but nobody has tried it on one by hand yet, so something on
-this page may not work as it says. If it doesn't, please say so in a
-[discussion](https://github.com/coolapso/notekpr/discussions).
-
 With [Homebrew](https://brew.sh), `brew install --cask
-coolapso/tap/notekpr-desktop` puts notekpr in *Applications* and lets it
-open right away: nothing to allow first. `brew upgrade` updates it (a
-running app quits first), and `brew uninstall --cask notekpr-desktop`
-removes it; your settings and data (below) and your Markdown folder stay.
+coolapso/tap/notekpr-desktop` puts notekpr in *Applications*. `brew
+upgrade` updates it (a running app quits first), and `brew uninstall
+--cask notekpr-desktop` removes it; your settings and data (below) and your Markdown folder stay.
 
 Without Homebrew, drag notekpr from the disk image into *Applications*, and open it from
 there (Launchpad, Spotlight). It isn't signed by Apple yet, so the first

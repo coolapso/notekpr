@@ -329,7 +329,7 @@ notes](writing.md) and [Drawings](drawings.md).
   that; a Flatpak from a repository of its own, which updates it, and
   packages for Arch (AUR), Debian and Ubuntu (`.deb`)
   and Fedora (COPR), an installer for Windows, and for macOS a disk image and a Homebrew
-  cask (not fully tested yet) ([desktop app](desktop.md)).
+  cask ([desktop app](desktop.md)).
 * The desktop app's notifications: someone mentioning you shows as a
   notification from your system while its window isn't in front or is in
   the tray; clicking it opens the thread ([notifications](desktop.md#notifications)).

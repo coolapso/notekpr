@@ -573,9 +573,7 @@ are), which `git push` sends over SSH to the Mac's clone
 (`refs/checks/latest`), so nothing goes to GitHub. GitHub's runner can
 only check a branch as it is on GitHub: without the Mac, there must be no
 uncommitted changes and the branch must be pushed. `task release:check`,
-and so `task release`, runs it beside CI's checks. Nobody has tried the app or the CLI on a Mac by
-hand yet, so the docs say macOS isn't fully tested; take that out once
-someone has. They
+and so `task release`, runs it beside CI's checks. The macOS files
 aren't signed with an Apple Developer ID or notarized (#33), so macOS asks
 people to allow the app once (*Privacy & Security → Open Anyway*), and the
 CLI runs only when downloaded with curl, not a browser.
@@ -621,8 +619,8 @@ tap as one commit; run again, it changes nothing. It pushes with a GitHub
 token that may write to the tap: the `homebrew_tap` secret in Infisical
 (`HOMEBREW_TAP_TOKEN` in the environment takes precedence), which git is
 given for that push only. The app isn't signed with an Apple Developer ID
-(#33), so the cask takes macOS's quarantine mark off it once installed:
-it opens without *Open Anyway*. `task test:homebrew`
+(#33), so the cask takes macOS's quarantine mark off it once installed,
+for it to open without *Open Anyway*. `task test:homebrew`
 (`scripts/test-homebrew.sh`) makes both for a release that is out and, in
 Homebrew's image, runs `brew style` and `brew audit` on them and installs
 and tests the CLI from the formula. The cask installs on macOS only: after

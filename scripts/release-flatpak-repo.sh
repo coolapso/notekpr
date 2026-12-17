@@ -6,18 +6,19 @@
 # architecture, adds them, signed, to the repository as it is in the bucket,
 # and uploads what changed.
 #
-# The repository is static files in an S3 bucket behind a cache that follows
-# each file's Cache-Control: what never changes (objects, deltas) is cached
+# The repository is static files in a bucket (Cloudflare R2, which speaks
+# S3) behind a cache that follows each file's Cache-Control: what never changes (objects, deltas) is cached
 # for a year, the rest (summary, refs, the files that add the repository)
 # for five minutes. The files go up before the summary that names them, and
 # what was pruned is deleted last, so nobody is told of a file that isn't
 # there. Run again, it uploads only what is missing.
 #
 # Secrets, each from the environment if set, else from notekpr's Infisical
-# project (scripts/flatpak-secret.sh: prod, /flatpak): the bucket's key
-# (FLATPAK_ACCESS_KEY, FLATPAK_SECRET_KEY: SCALEWAY_ACCESS_KEY,
-# SCALEWAY_SECRET_KEY) and the repository's signing key (FLATPAK_GPG_KEY:
-# GPG_KEY; task flatpak:key made it). The signing key is imported into a keyring in memory
+# project (scripts/notekpr-secret.sh: prod): the bucket's key
+# (FLATPAK_ACCESS_KEY, FLATPAK_SECRET_KEY: /cloudflare/R2_ACCESS_KEY_ID,
+# /cloudflare/R2_SECRET_ACCESS_KEY), its S3 endpoint (FLATPAK_S3_ENDPOINT:
+# /cloudflare/R2_ENDPOINT) and the repository's signing key
+# (FLATPAK_GPG_KEY: /flatpak/GPG_KEY; task flatpak:key made it). The signing key is imported into a keyring in memory
 # (XDG_RUNTIME_DIR), removed when this ends.
 set -eu
 cd "$(dirname "$0")/.."
@@ -28,7 +29,6 @@ build=${FLATPAK_BUILD_REPO:?the build to publish, from the Taskfile}
 repo=${FLATPAK_REPO_DIR:?where the repository is kept here, from the Taskfile}
 url=${FLATPAK_REPO_URL:?the address the repository is served at, from the Taskfile}
 bucket=${FLATPAK_BUCKET:?the bucket, from the Taskfile}
-endpoint=${FLATPAK_S3_ENDPOINT:?the S3 endpoint of the bucket, from the Taskfile}
 region=${FLATPAK_S3_REGION:?the region of the bucket, from the Taskfile}
 public_key=${FLATPAK_PUBLIC_KEY:?the public half of the signing key, from the Taskfile}
 # How many versions before the newest stay: someone whose copy of the
@@ -53,14 +53,16 @@ secret() {
   # $1: the variable, $2: its name in Infisical.
   eval "value=\${$1:-}"
   # shellcheck disable=SC2154 # set by eval
-  [ -n "$value" ] || value=$(scripts/flatpak-secret.sh "$2")
+  [ -n "$value" ] || value=$(scripts/notekpr-secret.sh "$2")
   # Infisical gives nothing, without an error, for a secret that isn't there.
-  [ -n "$value" ] || { echo "No /flatpak/$2 in Infisical (or $1 in the environment)" >&2; return 1; }
+  [ -n "$value" ] || { echo "No $2 in Infisical (or $1 in the environment)" >&2; return 1; }
   printf '%s' "$value"
 }
-AWS_ACCESS_KEY_ID=$(secret FLATPAK_ACCESS_KEY SCALEWAY_ACCESS_KEY)
-AWS_SECRET_ACCESS_KEY=$(secret FLATPAK_SECRET_KEY SCALEWAY_SECRET_KEY)
-gpg_key=$(secret FLATPAK_GPG_KEY GPG_KEY)
+AWS_ACCESS_KEY_ID=$(secret FLATPAK_ACCESS_KEY /cloudflare/R2_ACCESS_KEY_ID)
+AWS_SECRET_ACCESS_KEY=$(secret FLATPAK_SECRET_KEY /cloudflare/R2_SECRET_ACCESS_KEY)
+# The bucket's S3 endpoint, which names the account.
+endpoint=$(secret FLATPAK_S3_ENDPOINT /cloudflare/R2_ENDPOINT)
+gpg_key=$(secret FLATPAK_GPG_KEY /flatpak/GPG_KEY)
 # Only this bucket, with only this key: nothing of your own AWS settings.
 # The checksum settings: S3 servers other than Amazon's refuse the ones the
 # AWS CLI otherwise adds.
@@ -164,7 +166,8 @@ aws s3 cp "$tmp/site/notekpr.flatpakrepo" "s3://$bucket/notekpr.flatpakrepo" \
 aws s3 cp "$tmp/site/$app.flatpakref" "s3://$bucket/$app.flatpakref" \
   --content-type application/vnd.flatpak.ref --cache-control "$minutes" --only-show-errors
 # The front page, for someone who opens the address in a browser.
-FLATPAK_ACCESS_KEY=$AWS_ACCESS_KEY_ID FLATPAK_SECRET_KEY=$AWS_SECRET_ACCESS_KEY scripts/flatpak-page.sh
+FLATPAK_ACCESS_KEY=$AWS_ACCESS_KEY_ID FLATPAK_SECRET_KEY=$AWS_SECRET_ACCESS_KEY FLATPAK_S3_ENDPOINT=$endpoint \
+  scripts/flatpak-page.sh
 # 3. What was pruned, now that nothing names it.
 # shellcheck disable=SC2086 # one argument per word
 aws s3 sync "$repo" "$s3" $own --size-only --delete --cache-control "$minutes" --only-show-errors

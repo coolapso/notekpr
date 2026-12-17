@@ -27,7 +27,7 @@ if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
 fi
 # Before making a key: that Infisical has none yet (a secret that isn't
 # there comes back empty, without an error).
-if [ -n "$(scripts/flatpak-secret.sh --no-ask GPG_KEY 2>/dev/null)" ]; then
+if [ -n "$(scripts/notekpr-secret.sh --no-ask /flatpak/GPG_KEY 2>/dev/null)" ]; then
   echo "Infisical already has /flatpak/GPG_KEY, without its public half here: restore $public_key from it, or delete the secret first" >&2
   exit 1
 fi

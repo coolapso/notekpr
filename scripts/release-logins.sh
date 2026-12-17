@@ -77,27 +77,31 @@ fi
 # listing the bucket as publishing does, and the signing key, which must be
 # the one whose public half is in the repository (installs trust that one).
 # Both from the environment or notekpr's own Infisical project
-# (scripts/flatpak-secret.sh); the signing key is imported into a keyring in
+# (scripts/notekpr-secret.sh); the signing key is imported into a keyring in
 # memory, or in the folder removed above where there is none.
-flatpak_secret() { "$(dirname "$0")/flatpak-secret.sh" --no-ask "$1"; }
+flatpak_secret() { "$(dirname "$0")/notekpr-secret.sh" --no-ask "$1"; }
 access=${FLATPAK_ACCESS_KEY:-}
-[ -n "$access" ] || access=$(flatpak_secret SCALEWAY_ACCESS_KEY) || access=
+[ -n "$access" ] || access=$(flatpak_secret /cloudflare/R2_ACCESS_KEY_ID) || access=
 secret_key=${FLATPAK_SECRET_KEY:-}
-[ -n "$secret_key" ] || secret_key=$(flatpak_secret SCALEWAY_SECRET_KEY) || secret_key=
+[ -n "$secret_key" ] || secret_key=$(flatpak_secret /cloudflare/R2_SECRET_ACCESS_KEY) || secret_key=
+endpoint=${FLATPAK_S3_ENDPOINT:-}
+[ -n "$endpoint" ] || endpoint=$(flatpak_secret /cloudflare/R2_ENDPOINT) || endpoint=
 if ! command -v aws >/dev/null; then
   no "The Flatpak repository: the AWS CLI is missing, which uploads it (Arch: sudo pacman -S aws-cli-v2)"
 elif [ -z "$access" ] || [ -z "$secret_key" ]; then
-  no "The Flatpak repository: no key for its bucket: /flatpak/SCALEWAY_ACCESS_KEY and /flatpak/SCALEWAY_SECRET_KEY in notekpr's Infisical project, prod (or FLATPAK_ACCESS_KEY and FLATPAK_SECRET_KEY in the environment)"
+  no "The Flatpak repository: no key for its bucket: /cloudflare/R2_ACCESS_KEY_ID and /cloudflare/R2_SECRET_ACCESS_KEY in notekpr's Infisical project, prod (or FLATPAK_ACCESS_KEY and FLATPAK_SECRET_KEY in the environment)"
+elif [ -z "$endpoint" ]; then
+  no "The Flatpak repository: no S3 endpoint for its bucket: /cloudflare/R2_ENDPOINT in notekpr's Infisical project, prod (or FLATPAK_S3_ENDPOINT in the environment)"
 elif err=$(AWS_ACCESS_KEY_ID=$access AWS_SECRET_ACCESS_KEY=$secret_key \
-  AWS_ENDPOINT_URL=${FLATPAK_S3_ENDPOINT:?} AWS_DEFAULT_REGION=${FLATPAK_S3_REGION:?} \
+  AWS_ENDPOINT_URL=$endpoint AWS_DEFAULT_REGION=${FLATPAK_S3_REGION:?} \
   AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
   aws s3api list-objects-v2 --bucket "${FLATPAK_BUCKET:?}" --max-keys 1 2>&1 >/dev/null); then
   ok "The Flatpak repository's bucket"
 else
-  no "The Flatpak repository's bucket refused the key (/flatpak/SCALEWAY_ACCESS_KEY, /flatpak/SCALEWAY_SECRET_KEY): $(printf '%s' "$err" | tail -1)"
+  no "The Flatpak repository's bucket refused the key (/cloudflare/R2_ACCESS_KEY_ID, /cloudflare/R2_SECRET_ACCESS_KEY): $(printf '%s' "$err" | tail -1)"
 fi
 gpg_key=${FLATPAK_GPG_KEY:-}
-[ -n "$gpg_key" ] || gpg_key=$(flatpak_secret GPG_KEY) || gpg_key=
+[ -n "$gpg_key" ] || gpg_key=$(flatpak_secret /flatpak/GPG_KEY) || gpg_key=
 public_key=${FLATPAK_PUBLIC_KEY:?}
 fingerprint() { awk -F: '$1 == "fpr" { print $10; exit }'; }
 if [ ! -f "$public_key" ]; then

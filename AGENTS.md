@@ -177,10 +177,10 @@ scripts/        build-web.sh, build-load-ui.sh · demo.py + demo-files/ · guide
                 release-clients.sh, release-copr.sh, release-homebrew.sh (the formula and
                 cask into the tap; test-homebrew.sh), release-flatpak-repo.sh (the
                 Flatpak repository; flatpak-key.sh: its key, once; flatpak-page.sh: its
-                front page; flatpak-secret.sh:
-                its secrets; test-flatpak-repo.sh) · ci-secret.sh (a secret from
-                Infisical) · macos-dispatch.sh → macos-build.sh (macOS files on a
-                remote Mac) · test-s3.sh, clean-worktrees.sh
+                front page; test-flatpak-repo.sh) · ci-secret.sh (a secret every release
+                shares, from Infisical), notekpr-secret.sh (one of notekpr's own) ·
+                macos-dispatch.sh → macos-build.sh (macOS files on a remote Mac) ·
+                test-s3.sh, clean-worktrees.sh
 docs/site       the docs as a website (docs.notekpr.md): Hugo with the Dockleaf theme, copied
                 into themes/dockleaf; data/docs.yaml lists its pages
 packaging/      the CLI's and the desktop app's release builds: GoReleaser in Docker (Dockerfile:

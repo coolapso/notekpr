@@ -8,7 +8,7 @@ vars:
   CI_INFISICAL_PROJECT_ID: "7897aa98-f8e5-40f2-a83d-f4926cdba05b"
   CLI_INFISICAL_PROJECT_ID: "4f12d18e-e075-4a6c-ba6c-367bec3e62e7"
   # notekpr's own Infisical project: the Flatpak repository's keys (prod,
-  # /flatpak; scripts/flatpak-secret.sh).
+  # /flatpak and /cloudflare; scripts/notekpr-secret.sh).
   NOTEKPR_INFISICAL_PROJECT_ID: "375e7643-993d-474d-9b5c-deac9c8c39fa"
   LISTEN: 127.0.0.1:8080
   PUBLIC_URL: http://localhost:8080
@@ -66,12 +66,12 @@ vars:
   FLATPAK_GNOME: "51"
   # The Flatpak repository the app is installed and updated from
   # (release:flatpak:repo): where it is served, the bucket behind that
-  # (notekpr-cloud's infrastructure makes both), and the public half of the
-  # key it is signed with (flatpak:key).
+  # (Cloudflare R2, over its S3 API: "auto" is R2's only region; its
+  # endpoint names the account, so it is in Infisical with the bucket's
+  # key), and the public half of the key it is signed with (flatpak:key).
   FLATPAK_REPO_URL: https://flatpak.notekpr.md
-  FLATPAK_BUCKET: notekpr-flatpak
-  FLATPAK_S3_ENDPOINT: https://s3.fr-par.scw.cloud
-  FLATPAK_S3_REGION: fr-par
+  FLATPAK_BUCKET: flatpak-notekpr
+  FLATPAK_S3_REGION: auto
   FLATPAK_PUBLIC_KEY: packaging/flatpak/notekpr.gpg
   # macOS lets a program open 256 files by default, too few for the tests
   # that start servers (many at once; they run on macOS too, as the desktop
@@ -766,7 +766,6 @@ tasks:
       FLATPAK_REPO_DIR: target-release/flatpak-repo
       FLATPAK_REPO_URL: "{{.FLATPAK_REPO_URL}}"
       FLATPAK_BUCKET: "{{.FLATPAK_BUCKET}}"
-      FLATPAK_S3_ENDPOINT: "{{.FLATPAK_S3_ENDPOINT}}"
       FLATPAK_S3_REGION: "{{.FLATPAK_S3_REGION}}"
       FLATPAK_PUBLIC_KEY: "{{.FLATPAK_PUBLIC_KEY}}"
     cmds:
@@ -789,7 +788,6 @@ tasks:
     env:
       NOTEKPR_INFISICAL_PROJECT_ID: "{{.NOTEKPR_INFISICAL_PROJECT_ID}}"
       FLATPAK_BUCKET: "{{.FLATPAK_BUCKET}}"
-      FLATPAK_S3_ENDPOINT: "{{.FLATPAK_S3_ENDPOINT}}"
       FLATPAK_S3_REGION: "{{.FLATPAK_S3_REGION}}"
       FLATPAK_PUBLIC_KEY: "{{.FLATPAK_PUBLIC_KEY}}"
     cmds:
@@ -1000,7 +998,6 @@ tasks:
       CI_INFISICAL_PROJECT_ID: "{{.CI_INFISICAL_PROJECT_ID}}"
       NOTEKPR_INFISICAL_PROJECT_ID: "{{.NOTEKPR_INFISICAL_PROJECT_ID}}"
       FLATPAK_BUCKET: "{{.FLATPAK_BUCKET}}"
-      FLATPAK_S3_ENDPOINT: "{{.FLATPAK_S3_ENDPOINT}}"
       FLATPAK_S3_REGION: "{{.FLATPAK_S3_REGION}}"
       FLATPAK_PUBLIC_KEY: "{{.FLATPAK_PUBLIC_KEY}}"
     cmds:

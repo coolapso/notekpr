@@ -4,14 +4,14 @@
 # Each release does it (scripts/release-flatpak-repo.sh); task flatpak:page
 # does it alone, for a change to the page between releases.
 #
-# The bucket's key comes from the environment if set (FLATPAK_ACCESS_KEY,
-# FLATPAK_SECRET_KEY), else from notekpr's Infisical project
-# (scripts/flatpak-secret.sh).
+# The bucket's key and S3 endpoint come from the environment if set
+# (FLATPAK_ACCESS_KEY, FLATPAK_SECRET_KEY, FLATPAK_S3_ENDPOINT), else from
+# notekpr's Infisical project
+# (scripts/notekpr-secret.sh).
 set -eu
 cd "$(dirname "$0")/.."
 
 bucket=${FLATPAK_BUCKET:?the bucket, from the Taskfile}
-endpoint=${FLATPAK_S3_ENDPOINT:?the S3 endpoint of the bucket, from the Taskfile}
 region=${FLATPAK_S3_REGION:?the region of the bucket, from the Taskfile}
 public_key=${FLATPAK_PUBLIC_KEY:?the public half of the signing key, from the Taskfile}
 
@@ -24,13 +24,15 @@ secret() {
   # $1: the variable, $2: its name in Infisical.
   eval "value=\${$1:-}"
   # shellcheck disable=SC2154 # set by eval
-  [ -n "$value" ] || value=$(scripts/flatpak-secret.sh "$2")
+  [ -n "$value" ] || value=$(scripts/notekpr-secret.sh "$2")
   # Infisical gives nothing, without an error, for a secret that isn't there.
-  [ -n "$value" ] || { echo "No /flatpak/$2 in Infisical (or $1 in the environment)" >&2; return 1; }
+  [ -n "$value" ] || { echo "No $2 in Infisical (or $1 in the environment)" >&2; return 1; }
   printf '%s' "$value"
 }
-AWS_ACCESS_KEY_ID=$(secret FLATPAK_ACCESS_KEY SCALEWAY_ACCESS_KEY)
-AWS_SECRET_ACCESS_KEY=$(secret FLATPAK_SECRET_KEY SCALEWAY_SECRET_KEY)
+AWS_ACCESS_KEY_ID=$(secret FLATPAK_ACCESS_KEY /cloudflare/R2_ACCESS_KEY_ID)
+AWS_SECRET_ACCESS_KEY=$(secret FLATPAK_SECRET_KEY /cloudflare/R2_SECRET_ACCESS_KEY)
+# The bucket's S3 endpoint, which names the account.
+endpoint=$(secret FLATPAK_S3_ENDPOINT /cloudflare/R2_ENDPOINT)
 # Only this bucket, with only this key (release-flatpak-repo.sh says why).
 export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 export AWS_ENDPOINT_URL="$endpoint" AWS_DEFAULT_REGION="$region"

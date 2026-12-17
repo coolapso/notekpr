@@ -730,10 +730,10 @@ library, the desktop entry, the icons or the store page.
 **The Flatpak repository.** `https://flatpak.notekpr.md` is a Flatpak
 repository with one app, which `release:flatpak:repo`
 (`scripts/release-flatpak-repo.sh`) publishes each release to, after
-`release:clients` built it. It is static files: a bucket on Scaleway behind
-Scaleway's Edge Services, both made in notekpr-cloud (its
-`infrastructure/README.md`, "The Flatpak repository"; the Taskfile's
-`FLATPAK_*` name them). Publishing:
+`release:clients` built it. It is static files: a bucket in Cloudflare R2,
+served at that address through Cloudflare's cache (notekpr-cloud's
+`infrastructure/README.md`, "The Flatpak repository", says how both are set
+up; the Taskfile's `FLATPAK_*` name them). Publishing:
 
 1. downloads the repository as it is in the bucket (kept in
    `target-release/flatpak-repo`, so the next time only what changed), or
@@ -763,13 +763,14 @@ Run again, it uploads only what is missing. Its secrets come from the
 environment or, when not set there, from Infisical, read when it starts and
 given to that process only. They are notekpr's own, so they are in notekpr's
 project there (`NOTEKPR_INFISICAL_PROJECT_ID` in the Taskfile), environment
-`prod`, folder `/flatpak` (`scripts/flatpak-secret.sh`), not with the
-secrets every release shares:
+`prod` (`scripts/notekpr-secret.sh`), not with the secrets every release
+shares:
 
-| Infisical (`prod`, `/flatpak`) | Environment | What |
+| Infisical (`prod`) | Environment | What |
 |---|---|---|
-| `SCALEWAY_ACCESS_KEY`, `SCALEWAY_SECRET_KEY` | `FLATPAK_ACCESS_KEY`, `FLATPAK_SECRET_KEY` | An API key of the IAM application `notekpr-flatpak`, which may write to that bucket only (made in Scaleway's console, as notekpr-cloud's README says) |
-| `GPG_KEY` | `FLATPAK_GPG_KEY` | The repository's signing key (GPG, private half, armoured), which `task flatpak:key` made |
+| `/cloudflare/R2_ACCESS_KEY_ID`, `/cloudflare/R2_SECRET_ACCESS_KEY` | `FLATPAK_ACCESS_KEY`, `FLATPAK_SECRET_KEY` | An R2 API token's S3 key, which may read and write objects in that bucket (made in Cloudflare's dashboard, as notekpr-cloud's README says) |
+| `/cloudflare/R2_ENDPOINT` | `FLATPAK_S3_ENDPOINT` | The bucket's S3 endpoint (`https://<account id>.eu.r2.cloudflarestorage.com`), kept there because it names the account |
+| `/flatpak/GPG_KEY` | `FLATPAK_GPG_KEY` | The repository's signing key (GPG, private half, armoured), which `task flatpak:key` made |
 
 **The signing key.** Every commit and the summary are signed, and installs
 refuse anything that isn't signed with the key they got with the

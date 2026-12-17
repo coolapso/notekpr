@@ -65,14 +65,20 @@ vars:
   # The GNOME runtime the desktop app's Flatpak runs in (packaging/flatpak/build.sh).
   FLATPAK_GNOME: "51"
   # The Flatpak repository the app is installed and updated from
-  # (release:flatpak:repo): where it is served, the bucket behind that
-  # (Cloudflare R2, over its S3 API: "auto" is R2's only region; its
-  # endpoint names the account, so it is in Infisical with the bucket's
-  # key), and the public half of the key it is signed with (flatpak:key).
+  # (release:flatpak:repo): where it is served, the bucket behind that, and
+  # the public half of the key it is signed with (flatpak:key).
   FLATPAK_REPO_URL: https://flatpak.notekpr.md
   FLATPAK_BUCKET: flatpak-notekpr
-  FLATPAK_S3_REGION: auto
   FLATPAK_PUBLIC_KEY: packaging/flatpak/notekpr.gpg
+  # The apt repository the .deb packages are installed and updated from
+  # (release:apt:repo), the same way; its key: apt:key.
+  APT_REPO_URL: https://apt.notekpr.md
+  APT_BUCKET: apt-notekpr
+  APT_PUBLIC_KEY: packaging/apt/notekpr.gpg
+  # Both buckets are Cloudflare R2's, over its S3 API: "auto" is R2's only
+  # region; its endpoint names the account, so it is in Infisical with the
+  # buckets' key.
+  REPO_S3_REGION: auto
   # macOS lets a program open 256 files by default, too few for the tests
   # that start servers (many at once; they run on macOS too, as the desktop
   # app has the server inside); Linux allows 1024 or more. Those tests'
@@ -766,7 +772,7 @@ tasks:
       FLATPAK_REPO_DIR: target-release/flatpak-repo
       FLATPAK_REPO_URL: "{{.FLATPAK_REPO_URL}}"
       FLATPAK_BUCKET: "{{.FLATPAK_BUCKET}}"
-      FLATPAK_S3_REGION: "{{.FLATPAK_S3_REGION}}"
+      REPO_S3_REGION: "{{.REPO_S3_REGION}}"
       FLATPAK_PUBLIC_KEY: "{{.FLATPAK_PUBLIC_KEY}}"
     cmds:
       # release:flatpak's bundle folder is named after the version it built.
@@ -787,20 +793,84 @@ tasks:
     desc: "Upload the Flatpak repository's front page (packaging/flatpak/index.html); each release does it too"
     env:
       NOTEKPR_INFISICAL_PROJECT_ID: "{{.NOTEKPR_INFISICAL_PROJECT_ID}}"
-      FLATPAK_BUCKET: "{{.FLATPAK_BUCKET}}"
-      FLATPAK_S3_REGION: "{{.FLATPAK_S3_REGION}}"
-      FLATPAK_PUBLIC_KEY: "{{.FLATPAK_PUBLIC_KEY}}"
+      REPO_PAGE: packaging/flatpak/index.html
+      REPO_BUCKET: "{{.FLATPAK_BUCKET}}"
+      REPO_S3_REGION: "{{.REPO_S3_REGION}}"
+      REPO_PUBLIC_KEY: "{{.FLATPAK_PUBLIC_KEY}}"
     cmds:
-      - scripts/flatpak-page.sh
+      - scripts/repo-page.sh
 
   flatpak:key:
     desc: "Once: make the Flatpak repository's signing key (private half into Infisical, public half into {{.FLATPAK_PUBLIC_KEY}})"
     env:
       NOTEKPR_INFISICAL_PROJECT_ID: "{{.NOTEKPR_INFISICAL_PROJECT_ID}}"
-      FLATPAK_PUBLIC_KEY: "{{.FLATPAK_PUBLIC_KEY}}"
-      FLATPAK_REPO_URL: "{{.FLATPAK_REPO_URL}}"
+      REPO_KEY_NAME: 'notekpr Flatpak repository ({{trimPrefix "https://" .FLATPAK_REPO_URL}})'
+      REPO_KEY_SECRET: /flatpak/GPG_KEY
+      REPO_PUBLIC_KEY: "{{.FLATPAK_PUBLIC_KEY}}"
     cmds:
-      - scripts/flatpak-key.sh
+      - scripts/repo-key.sh
+
+  # The apt repository (docs/development.md, "The apt repository"): the
+  # release's .deb packages, for Debian and Ubuntu to install and update.
+
+  release:apt:repo:
+    desc: "Publish the .deb packages of the release tagged at HEAD to the apt repository ({{.APT_REPO_URL}}); VERSION=x.y.z: another release's"
+    vars:
+      TAG:
+        sh: git describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null || true
+      # RELEASE, not VERSION alone: see release:copr.
+      RELEASE: '{{.VERSION | default (trimPrefix "v" .TAG)}}'
+    preconditions:
+      - sh: test -n "{{.RELEASE}}"
+        msg: "HEAD has no release tag: the packages are published for a release (task release), or for VERSION=x.y.z"
+      - sh: 'test -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" || gh auth status >/dev/null 2>&1'
+        msg: Set GITHUB_TOKEN, or sign in with gh auth login.
+    env:
+      NOTEKPR_INFISICAL_PROJECT_ID: "{{.NOTEKPR_INFISICAL_PROJECT_ID}}"
+      APT_VERSION: "{{.RELEASE}}"
+      APT_DEBS: target-release/apt-release/{{.RELEASE}}
+      APT_REPO_DIR: target-release/apt-repo
+      APT_REPO_URL: "{{.APT_REPO_URL}}"
+      APT_BUCKET: "{{.APT_BUCKET}}"
+      REPO_S3_REGION: "{{.REPO_S3_REGION}}"
+      APT_PUBLIC_KEY: "{{.APT_PUBLIC_KEY}}"
+    cmds:
+      # The packages as the release has them: what people download from it
+      # and what apt brings are the same files.
+      - mkdir -p target-release/apt-release/{{.RELEASE}}
+      - gh release download v{{.RELEASE}} --repo coolapso/notekpr --pattern '*.deb' --dir target-release/apt-release/{{.RELEASE}} --clobber
+      - scripts/release-apt-repo.sh
+
+  test:apt:repo:
+    desc: "Publishing to the apt repository, end to end, against a local Garage in Docker: apt in Debian and Ubuntu installs and updates from it"
+    preconditions:
+      - sh: docker info >/dev/null 2>&1
+        msg: "Docker is needed (it runs Garage, an S3-compatible server, and Debian and Ubuntu)"
+      - sh: command -v aws
+        msg: "The AWS CLI is missing, which uploads the repository (Arch: sudo pacman -S aws-cli-v2)"
+    cmds:
+      - scripts/test-apt-repo.sh
+
+  apt:page:
+    desc: "Upload the apt repository's front page (packaging/apt/index.html); each release does it too"
+    env:
+      NOTEKPR_INFISICAL_PROJECT_ID: "{{.NOTEKPR_INFISICAL_PROJECT_ID}}"
+      REPO_PAGE: packaging/apt/index.html
+      REPO_BUCKET: "{{.APT_BUCKET}}"
+      REPO_S3_REGION: "{{.REPO_S3_REGION}}"
+      REPO_PUBLIC_KEY: "{{.APT_PUBLIC_KEY}}"
+    cmds:
+      - scripts/repo-page.sh
+
+  apt:key:
+    desc: "Once: make the apt repository's signing key (private half into Infisical, public half into {{.APT_PUBLIC_KEY}})"
+    env:
+      NOTEKPR_INFISICAL_PROJECT_ID: "{{.NOTEKPR_INFISICAL_PROJECT_ID}}"
+      REPO_KEY_NAME: 'notekpr apt repository ({{trimPrefix "https://" .APT_REPO_URL}})'
+      REPO_KEY_SECRET: /apt/GPG_KEY
+      REPO_PUBLIC_KEY: "{{.APT_PUBLIC_KEY}}"
+    cmds:
+      - scripts/repo-key.sh
 
   # ------------------------------------------------------------------ docker
 
@@ -993,13 +1063,15 @@ tasks:
           FLAGS: ""
 
   release:logins:
-    desc: "Check every login a release needs, asking nothing: GitHub, GHCR (via Infisical), the AUR, the Flatpak repository, COPR, the Homebrew tap, Cloudflare"
+    desc: "Check every login a release needs, asking nothing: GitHub, GHCR (via Infisical), the AUR, the Flatpak and apt repositories, COPR, the Homebrew tap, Cloudflare"
     env:
       CI_INFISICAL_PROJECT_ID: "{{.CI_INFISICAL_PROJECT_ID}}"
       NOTEKPR_INFISICAL_PROJECT_ID: "{{.NOTEKPR_INFISICAL_PROJECT_ID}}"
       FLATPAK_BUCKET: "{{.FLATPAK_BUCKET}}"
-      FLATPAK_S3_REGION: "{{.FLATPAK_S3_REGION}}"
       FLATPAK_PUBLIC_KEY: "{{.FLATPAK_PUBLIC_KEY}}"
+      APT_BUCKET: "{{.APT_BUCKET}}"
+      APT_PUBLIC_KEY: "{{.APT_PUBLIC_KEY}}"
+      REPO_S3_REGION: "{{.REPO_S3_REGION}}"
     cmds:
       - scripts/release-logins.sh
 

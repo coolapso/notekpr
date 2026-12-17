@@ -57,17 +57,34 @@ names have no version):
 | macOS 14 or newer, on Apple Silicon (M1 and newer) | with [Homebrew](https://brew.sh): `brew install --cask coolapso/tap/notekpr-desktop`. Or the release's disk image, [`notekpr-desktop_darwin_arm64.dmg`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_darwin_arm64.dmg): open it and drag notekpr into *Applications* ([below](#on-macos)) |
 | Any Linux | the Flatpak, from notekpr's own Flatpak repository: `flatpak install --user https://flatpak.notekpr.md/md.notekpr.Notekpr.flatpakref` (it adds the repository, brings GNOME's runtime from Flathub, and updates with your other Flatpaks). Or the release's file, [`notekpr-desktop_x86_64.flatpak`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_x86_64.flatpak) ([`notekpr-desktop_aarch64.flatpak`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_aarch64.flatpak) on ARM): `flatpak install --user ./notekpr-desktop_x86_64.flatpak`, which takes its updates from the same repository ([below](#the-flatpak)) |
 | Arch | from the AUR: `notekpr-desktop-bin` |
-| Debian 12+, Ubuntu 22.04+, Mint 21+ | the release's [`notekpr-desktop_amd64.deb`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_amd64.deb) ([`notekpr-desktop_arm64.deb`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_arm64.deb) on ARM): `sudo apt install ./notekpr-desktop_amd64.deb` |
+| Debian 12+, Ubuntu 22.04+, Mint 21+ | from notekpr's apt repository, once it is added ([below](#on-debian-and-ubuntu)): `sudo apt install notekpr-desktop`. Or the release's [`notekpr-desktop_amd64.deb`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_amd64.deb) ([`notekpr-desktop_arm64.deb`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_arm64.deb) on ARM): `sudo apt install ./notekpr-desktop_amd64.deb` |
 | Fedora | from COPR: `sudo dnf copr enable coolapso/notekpr`, then `sudo dnf install notekpr-desktop`; or the release's [`notekpr-desktop_x86_64.rpm`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_x86_64.rpm) ([`notekpr-desktop_aarch64.rpm`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_aarch64.rpm) on ARM): `sudo dnf install ./notekpr-desktop_x86_64.rpm` |
 | Other Linux | the release's [`notekpr-desktop_linux_amd64.tar.gz`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_linux_amd64.tar.gz) ([`notekpr-desktop_linux_arm64.tar.gz`](https://github.com/coolapso/notekpr/releases/latest/download/notekpr-desktop_linux_arm64.tar.gz) on ARM; the app, its desktop entry and icons; it needs WebKitGTK 4.1 and libayatana-appindicator installed), or [build it from source](#build-it) |
 
 It shows in your applications as *notekpr*. COPR's package updates with the
-rest of Fedora; the release's `.deb` doesn't update itself (no package
-repository yet): install a newer release's the same way. The packages
+rest of Fedora, the apt repository's with the rest of Debian or Ubuntu; the
+release's `.deb` file doesn't update itself unless the apt repository is
+added: install a newer release's the same way. The packages
 bring what the app needs from your system's own: WebKitGTK, the tray's
 library (libayatana-appindicator) and xdg-utils. The CLI is a package of
 its own (`notekpr-cli`, [cli.md](cli.md#packages)), and you don't need it
 for the app.
+
+### On Debian and Ubuntu
+
+notekpr's apt repository, `https://apt.notekpr.md`, has the app
+(`notekpr-desktop`) and the CLI (`notekpr-cli`) for amd64 and arm64. Add it
+once, its signing key and where it is:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo wget -qO /etc/apt/keyrings/notekpr.gpg https://apt.notekpr.md/notekpr.gpg
+sudo wget -qO /etc/apt/sources.list.d/notekpr.sources https://apt.notekpr.md/notekpr.sources
+sudo apt update
+```
+
+Then `sudo apt install notekpr-desktop`. Each release is there as soon as it
+is out, and comes with your system's other updates.
 
 ### On Windows
 
@@ -132,8 +149,8 @@ Install the new version the way you installed the app (the links
 | Homebrew | `brew upgrade` brings it |
 | The macOS disk image | quit notekpr and drag the newer release's into *Applications* in place of the one there ([above](#on-macos)) |
 | The Flatpak | `flatpak update`, or your software centre (GNOME Software, KDE Discover), brings it. One installed from a release's file of 1.4.1 or older doesn't know the repository: install it once more, [from the repository](#install-it) |
-| The AUR, COPR | your system's updates bring it |
-| The release's `.deb` or `.rpm` | install the newer release's the same way: `sudo apt install ./notekpr-desktop_amd64.deb`, `sudo dnf install ./notekpr-desktop_x86_64.rpm` |
+| The AUR, COPR, the apt repository | your system's updates bring it |
+| The release's `.deb` or `.rpm` | install the newer release's the same way: `sudo apt install ./notekpr-desktop_amd64.deb`, `sudo dnf install ./notekpr-desktop_x86_64.rpm`. With the [apt repository](#on-debian-and-ubuntu) added, your system's updates bring the `.deb`'s |
 | The `.tar.gz` | unpack the newer release's in place of the one you have |
 
 ## Getting started

@@ -4,8 +4,8 @@
 # saying what to do, instead of halfway through publishing it. Each check
 # does what its step will, without asking anything: no terminal, no browser.
 # Where a step takes a secret from the environment or, in CI, from Infisical,
-# so does its check (AUR_KEY, COPR_CONFIG, GHCR_PASSWORD, FLATPAK_*,
-# HOMEBREW_TAP_TOKEN).
+# so does its check (AUR_KEY, COPR_CONFIG, GHCR_PASSWORD, REPO_*,
+# FLATPAK_GPG_KEY, APT_GPG_KEY, HOMEBREW_TAP_TOKEN).
 set -u
 : "${CI_INFISICAL_PROJECT_ID:?the Infisical project, from the Taskfile}"
 : "${NOTEKPR_INFISICAL_PROJECT_ID:?the Infisical project of notekpr itself, from the Taskfile}"
@@ -73,53 +73,60 @@ else
   no "AUR refused the SSH key $key (or it has a passphrase, which GoReleaser can't give)"
 fi
 
-# The Flatpak repository (release:flatpak:repo): the bucket's key, tried by
-# listing the bucket as publishing does, and the signing key, which must be
-# the one whose public half is in the repository (installs trust that one).
-# Both from the environment or notekpr's own Infisical project
-# (scripts/notekpr-secret.sh); the signing key is imported into a keyring in
-# memory, or in the folder removed above where there is none.
-flatpak_secret() { "$(dirname "$0")/notekpr-secret.sh" --no-ask "$1"; }
-access=${FLATPAK_ACCESS_KEY:-}
-[ -n "$access" ] || access=$(flatpak_secret /cloudflare/R2_ACCESS_KEY_ID) || access=
-secret_key=${FLATPAK_SECRET_KEY:-}
-[ -n "$secret_key" ] || secret_key=$(flatpak_secret /cloudflare/R2_SECRET_ACCESS_KEY) || secret_key=
-endpoint=${FLATPAK_S3_ENDPOINT:-}
-[ -n "$endpoint" ] || endpoint=$(flatpak_secret /cloudflare/R2_ENDPOINT) || endpoint=
-if ! command -v aws >/dev/null; then
-  no "The Flatpak repository: the AWS CLI is missing, which uploads it (Arch: sudo pacman -S aws-cli-v2)"
-elif [ -z "$access" ] || [ -z "$secret_key" ]; then
-  no "The Flatpak repository: no key for its bucket: /cloudflare/R2_ACCESS_KEY_ID and /cloudflare/R2_SECRET_ACCESS_KEY in notekpr's Infisical project, prod (or FLATPAK_ACCESS_KEY and FLATPAK_SECRET_KEY in the environment)"
-elif [ -z "$endpoint" ]; then
-  no "The Flatpak repository: no S3 endpoint for its bucket: /cloudflare/R2_ENDPOINT in notekpr's Infisical project, prod (or FLATPAK_S3_ENDPOINT in the environment)"
-elif err=$(AWS_ACCESS_KEY_ID=$access AWS_SECRET_ACCESS_KEY=$secret_key \
-  AWS_ENDPOINT_URL=$endpoint AWS_DEFAULT_REGION=${FLATPAK_S3_REGION:?} \
-  AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
-  aws s3api list-objects-v2 --bucket "${FLATPAK_BUCKET:?}" --max-keys 1 2>&1 >/dev/null); then
-  ok "The Flatpak repository's bucket"
-else
-  no "The Flatpak repository's bucket refused the key (/cloudflare/R2_ACCESS_KEY_ID, /cloudflare/R2_SECRET_ACCESS_KEY): $(printf '%s' "$err" | tail -1)"
-fi
-gpg_key=${FLATPAK_GPG_KEY:-}
-[ -n "$gpg_key" ] || gpg_key=$(flatpak_secret /flatpak/GPG_KEY) || gpg_key=
-public_key=${FLATPAK_PUBLIC_KEY:?}
+# The Flatpak and apt repositories (release:flatpak:repo, release:apt:repo):
+# the buckets' key, tried by listing each bucket as publishing does, and each
+# one's signing key, which must be the one whose public half is in the
+# repository (installs trust that one). All from the environment or notekpr's
+# own Infisical project (scripts/notekpr-secret.sh); a signing key is
+# imported into a keyring in memory, or in the folder removed above where
+# there is none.
+own_secret() { "$(dirname "$0")/notekpr-secret.sh" --no-ask "$1"; }
+access=${REPO_ACCESS_KEY:-}
+[ -n "$access" ] || access=$(own_secret /cloudflare/R2_ACCESS_KEY_ID) || access=
+secret_key=${REPO_SECRET_KEY:-}
+[ -n "$secret_key" ] || secret_key=$(own_secret /cloudflare/R2_SECRET_ACCESS_KEY) || secret_key=
+endpoint=${REPO_S3_ENDPOINT:-}
+[ -n "$endpoint" ] || endpoint=$(own_secret /cloudflare/R2_ENDPOINT) || endpoint=
 fingerprint() { awk -F: '$1 == "fpr" { print $10; exit }'; }
-if [ ! -f "$public_key" ]; then
-  no "The Flatpak repository: no signing key yet ($public_key): task flatpak:key makes it, once"
-elif [ -z "$gpg_key" ]; then
-  no "The Flatpak repository: no signing key: /flatpak/GPG_KEY in notekpr's Infisical project, prod (or FLATPAK_GPG_KEY in the environment)"
-else
-  gnupg=$(mktemp -d "${XDG_RUNTIME_DIR:-$tmp}/notekpr-logins.XXXXXX")
-  printf '%s\n' "$gpg_key" | gpg --homedir "$gnupg" --batch --quiet --import 2>/dev/null
-  have=$(gpg --homedir "$gnupg" --batch --list-secret-keys --with-colons 2>/dev/null | fingerprint)
-  gpgconf --homedir "$gnupg" --kill all >/dev/null 2>&1
-  rm -rf "$gnupg"
-  if [ -n "$have" ] && [ "$have" = "$(gpg --batch --show-keys --with-colons "$public_key" 2>/dev/null | fingerprint)" ]; then
-    ok "The Flatpak repository's signing key"
+repository() {
+  # $1: its name, $2: its bucket, $3: its signing key, if the environment
+  # has it, $4: the key's place in Infisical, $5: the key's public half,
+  # $6: the task that makes the key.
+  if ! command -v aws >/dev/null; then
+    no "$1: the AWS CLI is missing, which uploads it (Arch: sudo pacman -S aws-cli-v2)"
+  elif [ -z "$access" ] || [ -z "$secret_key" ]; then
+    no "$1: no key for its bucket: /cloudflare/R2_ACCESS_KEY_ID and /cloudflare/R2_SECRET_ACCESS_KEY in notekpr's Infisical project, prod (or REPO_ACCESS_KEY and REPO_SECRET_KEY in the environment)"
+  elif [ -z "$endpoint" ]; then
+    no "$1: no S3 endpoint for its bucket: /cloudflare/R2_ENDPOINT in notekpr's Infisical project, prod (or REPO_S3_ENDPOINT in the environment)"
+  elif err=$(AWS_ACCESS_KEY_ID=$access AWS_SECRET_ACCESS_KEY=$secret_key \
+    AWS_ENDPOINT_URL=$endpoint AWS_DEFAULT_REGION=${REPO_S3_REGION:?} \
+    AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+    aws s3api list-objects-v2 --bucket "$2" --max-keys 1 2>&1 >/dev/null); then
+    ok "$1's bucket"
   else
-    no "The Flatpak repository: the signing key (/flatpak/GPG_KEY) isn't the one $public_key is the public half of"
+    no "$1's bucket refused the key (/cloudflare/R2_ACCESS_KEY_ID, /cloudflare/R2_SECRET_ACCESS_KEY): $(printf '%s' "$err" | tail -1)"
   fi
-fi
+  gpg_key=$3
+  [ -n "$gpg_key" ] || gpg_key=$(own_secret "$4") || gpg_key=
+  if [ ! -f "$5" ]; then
+    no "$1: no signing key yet ($5): task $6 makes it, once"
+  elif [ -z "$gpg_key" ]; then
+    no "$1: no signing key: $4 in notekpr's Infisical project, prod"
+  else
+    gnupg=$(mktemp -d "${XDG_RUNTIME_DIR:-$tmp}/notekpr-logins.XXXXXX")
+    printf '%s\n' "$gpg_key" | gpg --homedir "$gnupg" --batch --quiet --import 2>/dev/null
+    have=$(gpg --homedir "$gnupg" --batch --list-secret-keys --with-colons 2>/dev/null | fingerprint)
+    gpgconf --homedir "$gnupg" --kill all >/dev/null 2>&1
+    rm -rf "$gnupg"
+    if [ -n "$have" ] && [ "$have" = "$(gpg --batch --show-keys --with-colons "$5" 2>/dev/null | fingerprint)" ]; then
+      ok "$1's signing key"
+    else
+      no "$1: the signing key ($4) isn't the one $5 is the public half of"
+    fi
+  fi
+}
+repository "The Flatpak repository" "${FLATPAK_BUCKET:?}" "${FLATPAK_GPG_KEY:-}" /flatpak/GPG_KEY "${FLATPAK_PUBLIC_KEY:?}" flatpak:key
+repository "The apt repository" "${APT_BUCKET:?}" "${APT_GPG_KEY:-}" /apt/GPG_KEY "${APT_PUBLIC_KEY:?}" apt:key
 
 # COPR (release:copr): its API token lasts 180 days. copr-cli has no command
 # that checks it (whoami reads the name from the file), so COPR's API is

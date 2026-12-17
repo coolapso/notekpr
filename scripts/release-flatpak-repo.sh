@@ -15,8 +15,8 @@
 #
 # Secrets, each from the environment if set, else from notekpr's Infisical
 # project (scripts/notekpr-secret.sh: prod): the bucket's key
-# (FLATPAK_ACCESS_KEY, FLATPAK_SECRET_KEY: /cloudflare/R2_ACCESS_KEY_ID,
-# /cloudflare/R2_SECRET_ACCESS_KEY), its S3 endpoint (FLATPAK_S3_ENDPOINT:
+# (REPO_ACCESS_KEY, REPO_SECRET_KEY: /cloudflare/R2_ACCESS_KEY_ID,
+# /cloudflare/R2_SECRET_ACCESS_KEY), its S3 endpoint (REPO_S3_ENDPOINT:
 # /cloudflare/R2_ENDPOINT) and the repository's signing key
 # (FLATPAK_GPG_KEY: /flatpak/GPG_KEY; task flatpak:key made it). The signing key is imported into a keyring in memory
 # (XDG_RUNTIME_DIR), removed when this ends.
@@ -29,7 +29,7 @@ build=${FLATPAK_BUILD_REPO:?the build to publish, from the Taskfile}
 repo=${FLATPAK_REPO_DIR:?where the repository is kept here, from the Taskfile}
 url=${FLATPAK_REPO_URL:?the address the repository is served at, from the Taskfile}
 bucket=${FLATPAK_BUCKET:?the bucket, from the Taskfile}
-region=${FLATPAK_S3_REGION:?the region of the bucket, from the Taskfile}
+region=${REPO_S3_REGION:?the region of the bucket, from the Taskfile}
 public_key=${FLATPAK_PUBLIC_KEY:?the public half of the signing key, from the Taskfile}
 # How many versions before the newest stay: someone whose copy of the
 # summary is minutes old, or who updates from an older version, still finds
@@ -58,10 +58,10 @@ secret() {
   [ -n "$value" ] || { echo "No $2 in Infisical (or $1 in the environment)" >&2; return 1; }
   printf '%s' "$value"
 }
-AWS_ACCESS_KEY_ID=$(secret FLATPAK_ACCESS_KEY /cloudflare/R2_ACCESS_KEY_ID)
-AWS_SECRET_ACCESS_KEY=$(secret FLATPAK_SECRET_KEY /cloudflare/R2_SECRET_ACCESS_KEY)
+AWS_ACCESS_KEY_ID=$(secret REPO_ACCESS_KEY /cloudflare/R2_ACCESS_KEY_ID)
+AWS_SECRET_ACCESS_KEY=$(secret REPO_SECRET_KEY /cloudflare/R2_SECRET_ACCESS_KEY)
 # The bucket's S3 endpoint, which names the account.
-endpoint=$(secret FLATPAK_S3_ENDPOINT /cloudflare/R2_ENDPOINT)
+endpoint=$(secret REPO_S3_ENDPOINT /cloudflare/R2_ENDPOINT)
 gpg_key=$(secret FLATPAK_GPG_KEY /flatpak/GPG_KEY)
 # Only this bucket, with only this key: nothing of your own AWS settings.
 # The checksum settings: S3 servers other than Amazon's refuse the ones the
@@ -166,8 +166,9 @@ aws s3 cp "$tmp/site/notekpr.flatpakrepo" "s3://$bucket/notekpr.flatpakrepo" \
 aws s3 cp "$tmp/site/$app.flatpakref" "s3://$bucket/$app.flatpakref" \
   --content-type application/vnd.flatpak.ref --cache-control "$minutes" --only-show-errors
 # The front page, for someone who opens the address in a browser.
-FLATPAK_ACCESS_KEY=$AWS_ACCESS_KEY_ID FLATPAK_SECRET_KEY=$AWS_SECRET_ACCESS_KEY FLATPAK_S3_ENDPOINT=$endpoint \
-  scripts/flatpak-page.sh
+REPO_ACCESS_KEY=$AWS_ACCESS_KEY_ID REPO_SECRET_KEY=$AWS_SECRET_ACCESS_KEY REPO_S3_ENDPOINT=$endpoint \
+  REPO_PAGE=packaging/flatpak/index.html REPO_BUCKET=$bucket REPO_S3_REGION=$region REPO_PUBLIC_KEY=$public_key \
+  scripts/repo-page.sh
 # 3. What was pruned, now that nothing names it.
 # shellcheck disable=SC2086 # one argument per word
 aws s3 sync "$repo" "$s3" $own --size-only --delete --cache-control "$minutes" --only-show-errors

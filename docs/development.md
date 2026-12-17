@@ -26,7 +26,7 @@ get it.
 | libayatana-appindicator | the desktop app's tray, when it runs | `libayatana-appindicator` | Debian, Ubuntu: `libayatana-appindicator3-dev` |
 | sway, WebKitWebDriver, dbus-run-session | the desktop app's browser test (`tests/e2e/desktop.py`; skipped without them) | `sway`, `webkit2gtk-4.1`, `dbus` | Debian, Ubuntu: `sway webkit2gtk-driver dbus` |
 | flatpak, appstreamcli | packing the desktop app's Flatpak (`task release`, `task build:flatpak`) | `flatpak`, `appstream` | Debian, Ubuntu: `flatpak appstream` |
-| AWS CLI v2, gpg, ostree | publishing the desktop app's Flatpak to its repository (`task release`; its test, `task test:flatpak:repo`) | `aws-cli-v2`, `gnupg`, `ostree` | distro packages; AWS's own installer |
+| AWS CLI v2, gpg, ostree | publishing the desktop app's Flatpak and the `.deb` packages to their repositories (`task release`; their tests, `task test:flatpak:repo`, `task test:apt:repo`; ostree: the Flatpak's only) | `aws-cli-v2`, `gnupg`, `ostree` | distro packages; AWS's own installer |
 | Hugo ≥ 0.168 (the standard edition is enough) | the docs site (`task docs:serve`, `task docs:check`, `task ci`) | `hugo` | a single binary from Hugo's GitHub releases |
 
 The `wasm-bindgen` CLI must match the `wasm-bindgen` crate pinned
@@ -417,8 +417,9 @@ as none waits for another:
   `ghcr.io/coolapso/notekpr-demo`, tagged `0.2.0` and `latest`; then the
   CLI and the desktop app (below: `release:clients`); then the desktop
   app's Flatpak in its repository (`release:flatpak:repo`, "The Flatpak
-  repository"); then their COPR builds (`release:copr`), one after the
-  other;
+  repository"); then the `.deb` packages in theirs (`release:apt:repo`,
+  "The apt repository"); then their COPR builds (`release:copr`), one after
+  the other;
 - the macOS files, on a remote Mac, or GitHub's macOS runner when
   it doesn't answer (`release:macos:dispatch`);
 - the docs site (`task docs:deploy`, see "The docs site").
@@ -476,6 +477,8 @@ task test:srpm          # and: build both source RPMs in Fedora, as COPR does, i
 task ci:clients         # all three, as CI runs them
 task release:publish    # publish the release tagged at HEAD (task release does it): all of what follows
 task release:clients    # the files and packages on the GitHub Release, the Flatpak files too, and the AUR's
+task release:apt:repo   # the release's .deb packages into the apt repository (VERSION=x.y.z: another release's)
+task test:apt:repo      # publishing them, and apt installing and updating, against a local S3 server in Docker
 task release:copr       # the COPR builds (again: waits for those already started)
 task copr:project       # once: create the COPR project
 task build:macos        # on a Mac: the macOS files into dist/clients (a snapshot)
@@ -491,7 +494,7 @@ A release adds to the GitHub Release semrel made (its notes stay):
 | File | What |
 |---|---|
 | `notekpr-cli_linux_{amd64,arm64}.tar.gz` | `notekpr` (glibc 2.28 or newer), completions, the systemd user unit |
-| `notekpr-cli_{amd64,arm64}.deb`, `notekpr-cli_{x86_64,aarch64}.rpm` | the same as packages, installed from the file (no package repository yet) |
+| `notekpr-cli_{amd64,arm64}.deb`, `notekpr-cli_{x86_64,aarch64}.rpm` | the same as packages; the `.deb` files are also what the apt repository holds (below) |
 | `notekpr-desktop_linux_{amd64,arm64}.tar.gz` | `notekpr-desktop` (glibc 2.35, WebKitGTK 4.1), its desktop entry and icons: what the AUR package installs |
 | `notekpr-desktop_{amd64,arm64}.deb`, `notekpr-desktop_{x86_64,aarch64}.rpm` | the app as packages, which depend on the system's WebKitGTK, the tray's library and xdg-utils |
 | `notekpr-desktop_{x86_64,aarch64}.flatpak` | the app's Flatpak as one file (`task release:flatpak`, below) |
@@ -768,13 +771,13 @@ shares:
 
 | Infisical (`prod`) | Environment | What |
 |---|---|---|
-| `/cloudflare/R2_ACCESS_KEY_ID`, `/cloudflare/R2_SECRET_ACCESS_KEY` | `FLATPAK_ACCESS_KEY`, `FLATPAK_SECRET_KEY` | An R2 API token's S3 key, which may read and write objects in that bucket (made in Cloudflare's dashboard, as notekpr-cloud's README says) |
-| `/cloudflare/R2_ENDPOINT` | `FLATPAK_S3_ENDPOINT` | The bucket's S3 endpoint (`https://<account id>.eu.r2.cloudflarestorage.com`), kept there because it names the account |
+| `/cloudflare/R2_ACCESS_KEY_ID`, `/cloudflare/R2_SECRET_ACCESS_KEY` | `REPO_ACCESS_KEY`, `REPO_SECRET_KEY` | An R2 API token's S3 key, which may read and write objects in that bucket (made in Cloudflare's dashboard, as notekpr-cloud's README says) |
+| `/cloudflare/R2_ENDPOINT` | `REPO_S3_ENDPOINT` | The bucket's S3 endpoint (`https://<account id>.eu.r2.cloudflarestorage.com`), kept there because it names the account |
 | `/flatpak/GPG_KEY` | `FLATPAK_GPG_KEY` | The repository's signing key (GPG, private half, armoured), which `task flatpak:key` made |
 
 **The signing key.** Every commit and the summary are signed, and installs
 refuse anything that isn't signed with the key they got with the
-repository. `task flatpak:key` (`scripts/flatpak-key.sh`) made it, once: an
+repository. `task flatpak:key` (`scripts/repo-key.sh`) made it, once: an
 RSA 4096 key with no passphrase (a release can't ask for one) and no expiry
 (an expired key would stop everyone's updates), its private half put
 straight into Infisical from a keyring in memory, its public half committed
@@ -794,6 +797,64 @@ the same again (nothing new), publish a change from a computer without the
 copy and update to it, check what the cache is told, and that a key other
 than the published one is refused. It needs Docker, so `task ci` doesn't
 run it: run it after changing the script.
+
+### The apt repository
+
+`https://apt.notekpr.md` is an apt repository with the CLI's and the desktop
+app's `.deb` packages, for amd64 and arm64, which `release:apt:repo`
+(`scripts/release-apt-repo.sh`) publishes each release to, after
+`release:clients` put them on the GitHub Release. Fedora has COPR; there is
+no rpm repository. Like the Flatpak repository it is static files in a
+Cloudflare R2 bucket behind Cloudflare's cache, with the same bucket key
+and endpoint (the table above; the Taskfile's `APT_*` name the rest), and a
+signing key of its own. One suite, `stable`, with one component, `main`,
+for every Debian and Ubuntu: the packages are the same for all of them.
+Publishing:
+
+1. downloads the release's `.deb` files from GitHub (the files people
+   download there and the ones apt brings are the same), and the repository
+   as it is in the bucket (kept in `target-release/apt-repo`): the bucket is
+   what counts, never the copy here;
+2. adds the packages to the pool under the names apt expects
+   (`pool/main/n/notekpr-cli/notekpr-cli_1.4.2_amd64.deb`), drops versions
+   older than the last three before the newest, and writes what apt reads
+   again from what the pool holds (`scripts/apt-index.py`, which needs none
+   of Debian's tools): each architecture's `Packages`, plain and compressed,
+   and `Release`, which names them by checksum. A package that is published
+   already stays as it is, even if this build of it differs: caches hold it
+   for good under that name;
+3. signs `Release`, both ways apt looks for (`InRelease`, `Release.gpg`),
+   only when it changed: publishing twice changes nothing;
+4. uploads what never changes (the pool, and the indexes under `by-hash/`,
+   named after their contents), then what names those files, the signed
+   `Release` last, then deletes what was pruned. `Cache-Control` is a year
+   for the first kind and five minutes for the rest. apt asks for an index
+   by the hash its `Release` gives (`Acquire-By-Hash`), so a `Release` the
+   cache still holds from before finds the index it was made with: those
+   copies are a few kB a release and stay;
+5. writes the two files people add the repository with, at the bucket's
+   root: `notekpr.gpg` (the signing key's public half) and
+   `notekpr.sources` (where the repository is, and that this key signs it);
+   and the front page, `packaging/apt/index.html`, with the key's
+   fingerprint filled in (`task apt:page` uploads it alone).
+
+Its signing key is `/apt/GPG_KEY` in notekpr's Infisical project
+(`APT_GPG_KEY` in the environment wins), made once by `task apt:key` the way
+the Flatpak repository's was (`scripts/repo-key.sh` makes both), its public
+half committed as `packaging/apt/notekpr.gpg`. People's computers keep that
+key in `/etc/apt/keyrings`: it can't be replaced without everyone fetching
+the new one, so keep Infisical's copy safe, and a copy of it somewhere else.
+
+`task test:apt:repo` (`scripts/test-apt-repo.sh`) runs all of it against a
+local Garage in Docker, with small stand-in packages and a key of its own:
+publish, add the repository in Debian and in Ubuntu 22.04 the way the docs
+say and install from it with apt, publish the same again (nothing is signed
+again), publish a newer version from a computer without the copy and
+upgrade to it, publish a version that is out already built again (the
+published one stays), and check that another version than the release's
+and a key other than the published one are refused, what the cache is told,
+and that old versions are pruned. It needs Docker, so `task ci` doesn't run
+it: run it after changing the scripts.
 
 ## Logo and icon
 

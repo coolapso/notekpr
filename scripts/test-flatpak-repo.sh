@@ -72,9 +72,9 @@ gpg --homedir "$dir/gnupg" --batch --export >"$dir/public.gpg"
 export FLATPAK_APP=$APP FLATPAK_BRANCH=stable
 export FLATPAK_BUILD_REPO="$dir/build" FLATPAK_REPO_DIR="$dir/repo"
 export FLATPAK_REPO_URL="http://localhost:$web_port" FLATPAK_BUCKET=$BUCKET
-export FLATPAK_S3_ENDPOINT="http://127.0.0.1:$s3_port" FLATPAK_S3_REGION=garage
+export REPO_S3_ENDPOINT="http://127.0.0.1:$s3_port" REPO_S3_REGION=garage
 export FLATPAK_PUBLIC_KEY="$dir/public.gpg" FLATPAK_KEEP=1
-export FLATPAK_ACCESS_KEY="$key" FLATPAK_SECRET_KEY="$secret"
+export REPO_ACCESS_KEY="$key" REPO_SECRET_KEY="$secret"
 FLATPAK_GPG_KEY=$(gpg --homedir "$dir/gnupg" --batch --armor --export-secret-keys)
 export FLATPAK_GPG_KEY
 
@@ -96,7 +96,7 @@ build() {
 }
 publish() { scripts/release-flatpak-repo.sh; }
 aws_() {
-    AWS_ACCESS_KEY_ID=$key AWS_SECRET_ACCESS_KEY=$secret AWS_ENDPOINT_URL=$FLATPAK_S3_ENDPOINT \
+    AWS_ACCESS_KEY_ID=$key AWS_SECRET_ACCESS_KEY=$secret AWS_ENDPOINT_URL=$REPO_S3_ENDPOINT \
         AWS_DEFAULT_REGION=garage AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null aws "$@"
 }
 host=$(flatpak --default-arch)

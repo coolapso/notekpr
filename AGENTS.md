@@ -176,8 +176,9 @@ scripts/        build-web.sh, build-load-ui.sh · demo.py + demo-files/ · guide
                 release-publish.sh (task release's publishing), release-logins.sh,
                 release-clients.sh, release-copr.sh, release-homebrew.sh (the formula and
                 cask into the tap; test-homebrew.sh), release-flatpak-repo.sh (the
-                Flatpak repository; flatpak-key.sh: its key, once; flatpak-page.sh: its
-                front page; test-flatpak-repo.sh) · ci-secret.sh (a secret every release
+                Flatpak repository; test-flatpak-repo.sh), release-apt-repo.sh (the apt
+                repository; apt-index.py: what apt reads; test-apt-repo.sh), repo-key.sh
+                (either one's signing key, once), repo-page.sh (its front page) · ci-secret.sh (a secret every release
                 shares, from Infisical), notekpr-secret.sh (one of notekpr's own) ·
                 macos-dispatch.sh → macos-build.sh (macOS files on a remote Mac) ·
                 test-s3.sh, clean-worktrees.sh
@@ -185,9 +186,10 @@ docs/site       the docs as a website (docs.notekpr.md): Hugo with the Dockleaf 
                 into themes/dockleaf; data/docs.yaml lists its pages
 packaging/      the CLI's and the desktop app's release builds: GoReleaser in Docker (Dockerfile:
                 Ubuntu 22.04, the oldest the app is for; run.sh) · systemd/, desktop/, rpm/
-                (COPR), flatpak/, homebrew/ (the tap's formula and cask), windows/ (NSIS),
-                macos/ (on a Mac: task build:macos; GitHub's runner as fallback:
-                .github/workflows/macos.yml) · screenshots/
+                (COPR), flatpak/, apt/ (its repository's key and front page), homebrew/
+                (the tap's formula and cask), windows/ (NSIS), macos/ (on a Mac: task
+                build:macos; GitHub's runner as fallback: .github/workflows/macos.yml) ·
+                screenshots/
 fuzz/           fuzz targets, a separate workspace (fuzz/run.sh, task fuzz)
 vendor/yrs      yrs 0.28 with fixes for panics found by fuzzing, via [patch.crates-io]; the
                 changes are in vendor/yrs/NOTEKPR.md — re-apply on upgrade
